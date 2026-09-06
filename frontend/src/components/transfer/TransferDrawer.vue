@@ -105,7 +105,7 @@ function onUp() {
           {{ statusText(t.status) }}
         </span>
         <span class="shrink-0 w-[180px]">
-          <div class="h-1.5 w-full overflow-hidden rounded bg-black/40">
+          <div class="h-1.5 w-full overflow-hidden rounded bg-overlay/40">
             <div
               class="h-full bg-primary transition-all"
               :style="{width: t.totalBytes ? Math.min(100, (t.transferredBytes / t.totalBytes) * 100) + '%' : '0%'}"
@@ -138,7 +138,7 @@ function onUp() {
   color: var(--tl-text-sub);
 }
 .icon-btn:hover {
-  background: rgba(61, 139, 255, 0.15);
+  background: rgb(var(--tl-primary-rgb) / 0.15);
   color: var(--tl-primary);
 }
 .status-chip {

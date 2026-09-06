@@ -127,7 +127,7 @@ onBeforeUnmount(() => {
           @click="selectedLog = id"
         >{{ list.find((x) => x.id === id)?.name }}</button>
       </div>
-      <div class="max-h-[150px] overflow-y-auto rounded border border-line bg-black/20 p-2 text-[10px] text-text-sub">
+      <div class="max-h-[150px] overflow-y-auto rounded border border-line bg-overlay/20 p-2 text-[10px] text-text-sub">
         <div v-for="(l, i) in (selectedLog ? logMap[selectedLog] || [] : [])" :key="i" style="font-family: Consolas, monospace">{{ l }}</div>
         <div v-if="!selectedLog" class="py-4 text-center text-text-dim">选择左侧运行中的服务器查看日志</div>
       </div>

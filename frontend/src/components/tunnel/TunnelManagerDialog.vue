@@ -168,7 +168,7 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} è
   border: 0;
 }
 .icon-btn:hover {
-  background: rgba(61, 139, 255, 0.15);
+  background: rgb(var(--tl-primary-rgb) / 0.15);
   color: var(--tl-primary);
 }
 </style>

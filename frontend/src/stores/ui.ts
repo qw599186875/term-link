@@ -1,16 +1,26 @@
 import {defineStore} from 'pinia'
-import {ref} from 'vue'
+import {computed, ref} from 'vue'
 import {GetSettings, SaveSettings} from '@/bridge'
 import {model} from '../../wailsjs/go/models'
-import {palette} from '@/theme'
+import {
+  applySkinCssVars, buildCustomPalette, buildPalette, SKIN_PRESETS, CUSTOM_SKIN_ID,
+  type SkinMode, type SkinPalette, type ToneId
+} from '@/theme'
 
 type AppSettings = model.AppSettings
 
 export type LeftTab = 'session' | 'command' | 'macro' | 'note'
 
+const PRESET_BY_ID = new Map(SKIN_PRESETS.map((s) => [s.id, s]))
+
 export const useUiStore = defineStore('ui', () => {
-  const theme = ref<'dark' | 'light'>('dark')
   const settings = ref<AppSettings | null>(null)
+
+  /* ---- 皮肤状态: skinId(预设 id 或 'custom') + 自定义色/模式 ---- */
+  const skinId = ref<string>('blue-dark')
+  const customColor = ref<string>('#3D8BFF')
+  const customMode = ref<SkinMode>('dark')
+
   const leftTab = ref<LeftTab>('session')
   const leftCollapsed = ref(false)
   const fontSize = ref(14)
@@ -42,30 +52,101 @@ export const useUiStore = defineStore('ui', () => {
   }
   function toggleTransfer() { transferCollapsed.value = !transferCollapsed.value }
 
+  /* ---- 皮肤派生 ---- */
+  const activeMode = computed<SkinMode>(() => {
+    if (skinId.value === CUSTOM_SKIN_ID) return customMode.value
+    return PRESET_BY_ID.get(skinId.value)?.mode ?? 'dark'
+  })
+
+  const activeToneName = computed(() =>
+    PRESET_BY_ID.get(skinId.value)?.toneName ?? '自定义'
+  )
+
+  const activePalette = computed<SkinPalette>(() =>
+    skinId.value === CUSTOM_SKIN_ID
+      ? buildCustomPalette(customColor.value, customMode.value)
+      : buildPalette(
+          (PRESET_BY_ID.get(skinId.value)?.tone ?? 'blue') as ToneId,
+          activeMode.value
+        )
+  )
+
+  const isDark = computed(() => activeMode.value === 'dark')
+
+  function persistSettings() {
+    if (!settings.value) return
+    try {
+      void SaveSettings(settings.value)
+    } catch {
+      /* 静默失败, 界面已切换 */
+    }
+  }
+
+  /** 选择预设皮肤(含深/浅), 立即应用并持久化。 */
+  function selectSkin(id: string) {
+    const meta = PRESET_BY_ID.get(id)
+    if (!meta) return
+    skinId.value = id
+    applyCSS()
+    if (settings.value) {
+      settings.value.skin = id
+      settings.value.skinColor = ''
+      settings.value.theme = meta.mode
+      persistSettings()
+    }
+  }
+
+  /** 应用自定义主色 + 深浅模式, 立即生效并持久化。 */
+  function applyCustom(color: string, mode: SkinMode) {
+    customColor.value = color || '#3D8BFF'
+    customMode.value = mode
+    skinId.value = CUSTOM_SKIN_ID
+    applyCSS()
+    if (settings.value) {
+      settings.value.skin = CUSTOM_SKIN_ID
+      settings.value.skinColor = customColor.value
+      settings.value.theme = mode
+      persistSettings()
+    }
+  }
+
+  /** 快速切换深浅(状态栏/快捷入口): 保持当前色系翻转 mode。 */
+  function toggleMode() {
+    if (skinId.value === CUSTOM_SKIN_ID) {
+      applyCustom(customColor.value, activeMode.value === 'dark' ? 'light' : 'dark')
+      return
+    }
+    const meta = PRESET_BY_ID.get(skinId.value)
+    if (!meta) return
+    selectSkin(`${meta.tone}-${meta.mode === 'dark' ? 'light' : 'dark'}`)
+  }
+
+  function applyCSS() {
+    applySkinCssVars(activePalette.value)
+  }
+
   async function init() {
     try {
       settings.value = await GetSettings()
-      if (settings.value?.theme === 'light') {
-        theme.value = 'light'
+      // 皮肤解析: 优先新字段 skin; 旧数据按 theme 兜底映射
+      if (settings.value) {
+        const s = settings.value.skin || ''
+        if (s === CUSTOM_SKIN_ID) {
+          skinId.value = s
+          customColor.value = settings.value.skinColor || '#3D8BFF'
+          customMode.value = settings.value.theme === 'light' ? 'light' : 'dark'
+        } else if (PRESET_BY_ID.has(s)) {
+          skinId.value = s
+        } else {
+          skinId.value = settings.value.theme === 'light' ? 'blue-light' : 'blue-dark'
+        }
       }
       fontSize.value = settings.value?.fontSize || 14
       document.documentElement.style.fontSize = fontSize.value + 'px'
     } catch {
       settings.value = null
     }
-  }
-
-  async function toggleTheme() {
-    const next = theme.value === 'dark' ? 'light' : 'dark'
-    theme.value = next
-    if (settings.value) {
-      settings.value.theme = next
-      try {
-        await SaveSettings(settings.value)
-      } catch {
-        /* 静默失败, 界面已切换 */
-      }
-    }
+    applyCSS()
   }
 
   async function applyFontSize(size: number) {
@@ -90,18 +171,25 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   return {
-    theme,
     settings,
+    skinId,
+    customColor,
+    customMode,
+    activeMode,
+    activeToneName,
+    activePalette,
+    isDark,
     leftTab,
     leftCollapsed,
     fontSize,
-    palette,
     sftpPanelVisible,
     sftpPanelWidth,
     transferHeight,
     transferCollapsed,
     init,
-    toggleTheme,
+    selectSkin,
+    applyCustom,
+    toggleMode,
     applyFontSize,
     setLeftTab,
     toggleLeft,

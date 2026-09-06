@@ -531,7 +531,7 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
               @click="transfer.cancel(t.id)"
             ><X :size="10"/></button>
           </div>
-          <div class="mt-0.5 h-1 w-full overflow-hidden rounded bg-black/30">
+          <div class="mt-0.5 h-1 w-full overflow-hidden rounded bg-overlay/30">
             <div
               class="h-full bg-primary transition-all"
               :style="{width: t.totalBytes ? Math.min(100, (t.transferredBytes / t.totalBytes) * 100) + '%' : '0%'}"
@@ -558,7 +558,7 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
   border: 0;
 }
 .icon-btn:hover:not(:disabled) {
-  background: rgba(61, 139, 255, 0.15);
+  background: rgb(var(--tl-primary-rgb) / 0.15);
   color: var(--tl-primary);
 }
 .icon-btn:disabled {
@@ -567,11 +567,11 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
 }
 .crumbs button + button::before {
   content: '/';
-  color: var(--text-dim);
+  color: var(--tl-text-dim);
   margin: 0 2px;
 }
 .path-input::selection {
-  background: rgba(61, 139, 255, 0.35);
+  background: rgb(var(--tl-primary-rgb) / 0.35);
 }
 .file-scroll {
   scrollbar-width: thin;

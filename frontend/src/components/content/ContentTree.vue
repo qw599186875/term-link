@@ -2,7 +2,8 @@
 import {computed, ref} from 'vue'
 import type {Component} from 'vue'
 import {
-  ClipboardPaste, Download, Folder, FolderPlus, Pencil, Play, Plus, Search, Star, Trash2, Upload
+  ClipboardPaste, Download, Folder, FolderPlus, Pencil, Play, Plus, RefreshCw, Search, Star,
+  Trash2, Upload
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import ContextMenu from '@/components/common/ContextMenu.vue'
@@ -54,6 +55,8 @@ const props = defineProps<{
   onMoveLeaf?: (leafId: string, targetFolderPath: string) => Promise<void> | void
   onImport?: () => void
   onExport?: () => void
+  /** 手动刷新数据(重新读盘), 传入后在按钮行显示刷新按钮 */
+  onRefresh?: () => void | Promise<void>
   emptyText?: string
 }>()
 
@@ -129,7 +132,7 @@ const rows = computed<Row[]>(() => {
   const walk = (parent: string, depth: number) => {
     const folders = fChild.get(parent) || []
     for (const fp of folders) {
-      const open = forceOpen || expanded.value[fp] !== false
+      const open = forceOpen || expanded.value[fp] === true
       out.push({kind: 'f', key: 'f:' + fp, id: fp, name: fp.slice(fp.lastIndexOf('/') + 1), folderPath: fp, depth, open})
       if (open) walk(fp, depth + 1)
     }
@@ -149,7 +152,7 @@ const rows = computed<Row[]>(() => {
 
 function toggle(row: Row) {
   if (row.kind !== 'f') return
-  expanded.value[row.id] = expanded.value[row.id] !== false ? false : true
+  expanded.value[row.id] = expanded.value[row.id] !== true
 }
 function setExpanded(row: Row, open: boolean) {
   if (row.kind === 'f') expanded.value[row.id] = open
@@ -287,6 +290,14 @@ function starCb(row: Row) {
   if (props.starKind && row.leaf) void session.toggleStar(props.starKind, row.id)
 }
 
+/** 手动刷新(重新读盘)。 */
+function doRefresh() {
+  if (!props.onRefresh) return
+  Promise.resolve(props.onRefresh())
+    .then(() => message.success('已刷新'))
+    .catch((e) => message.error(String(e)))
+}
+
 // ---- 拖拽(移入文件夹 / 根) ----
 interface DragData {k: 'f' | 'l'; id?: string; path?: string}
 function onDragStart(row: Row, ev: DragEvent) {
@@ -333,9 +344,9 @@ async function onDropTo(target: string, ev: DragEvent) {
 
 <template>
   <div class="flex h-full flex-col">
-    <!-- 工具行: 搜索 + 导入导出/录制 + 新建 -->
-    <div class="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1">
-      <div class="relative flex-1">
+    <!-- 第一行: 搜索(独立整行) -->
+    <div class="shrink-0 border-b border-line px-2 pt-1.5 pb-1">
+      <div class="relative">
         <Search :size="12" class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-text-dim"/>
         <input
           v-model="filter"
@@ -343,6 +354,15 @@ async function onDropTo(target: string, ev: DragEvent) {
           placeholder="搜索..."
         />
       </div>
+    </div>
+    <!-- 第二行: 操作按钮(刷新/导入/导出/录制/新建) -->
+    <div class="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1">
+      <button
+        v-if="onRefresh"
+        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/10 hover:text-text-main"
+        title="刷新数据"
+        @click="doRefresh"
+      ><RefreshCw :size="13"/></button>
       <button
         v-if="onImport"
         class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/10 hover:text-text-main"
@@ -356,18 +376,20 @@ async function onDropTo(target: string, ev: DragEvent) {
         @click="onExport"
       ><Download :size="13"/></button>
       <slot name="toolbar"/>
-      <button
-        v-if="onCreate"
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-primary/10 hover:text-primary"
-        title="新建"
-        @click="newLeaf('')"
-      ><Plus :size="14"/></button>
-      <button
-        v-if="folderApi"
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/10 hover:text-text-main"
-        title="新建文件夹"
-        @click="newFolder('')"
-      ><FolderPlus :size="14"/></button>
+      <span class="ml-auto flex items-center gap-1">
+        <button
+          v-if="onCreate"
+          class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-primary/10 hover:text-primary"
+          title="新建"
+          @click="newLeaf('')"
+        ><Plus :size="14"/></button>
+        <button
+          v-if="folderApi"
+          class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/10 hover:text-text-main"
+          title="新建文件夹"
+          @click="newFolder('')"
+        ><FolderPlus :size="14"/></button>
+      </span>
     </div>
 
     <!-- 树区 -->
@@ -416,7 +438,7 @@ async function onDropTo(target: string, ev: DragEvent) {
           @contextmenu.stop.prevent="ctx($event, row)"
         >
           <component :is="leafIcon" :size="13" class="shrink-0 text-text-sub"/>
-          <span class="tl-ellipsis flex-1 text-[#C9D1DF]">{{ row.name }}</span>
+          <span class="tl-ellipsis flex-1 text-text-2">{{ row.name }}</span>
           <Star
             v-if="starKind"
             :size="12"

@@ -141,17 +141,17 @@ function barStyle(pct: number | undefined) {
       <div class="grid grid-cols-2 gap-2">
         <div class="card">
           <div class="flex justify-between text-[11px]"><span class="text-text-sub">CPU</span><span class="text-text-main">{{ snap ? bar(snap.cpuPercent) : '—' }}</span></div>
-          <div class="mt-1 h-1.5 rounded bg-black/30"><div class="h-full rounded bg-primary transition-all" :style="barStyle(snap?.cpuPercent)"/></div>
+          <div class="mt-1 h-1.5 rounded bg-overlay/30"><div class="h-full rounded bg-primary transition-all" :style="barStyle(snap?.cpuPercent)"/></div>
           <div class="mt-0.5 text-[10px] text-text-dim">{{ snap?.cpuCores?.length ? snap.cpuCores.length + ' 核心' : '' }} 负载 {{ snap ? `${snap.load1?.toFixed(2) ?? '0'} / ${snap.load5?.toFixed(2) ?? '0'} / ${snap.load15?.toFixed(2) ?? '0'}` : '—' }}</div>
         </div>
         <div class="card">
           <div class="flex justify-between text-[11px]"><span class="text-text-sub">内存</span><span class="text-text-main">{{ snap ? bar(snap.memPercent) : '—' }}</span></div>
-          <div class="mt-1 h-1.5 rounded bg-black/30"><div class="h-full rounded bg-accent transition-all" :style="barStyle(snap?.memPercent)"/></div>
+          <div class="mt-1 h-1.5 rounded bg-overlay/30"><div class="h-full rounded bg-accent transition-all" :style="barStyle(snap?.memPercent)"/></div>
           <div class="mt-0.5 text-[10px] text-text-dim">{{ snap ? `${snap.memUsedMb?.toFixed(0) ?? 0} / ${snap.memTotalMb?.toFixed(0) ?? 0} MB` : '' }}</div>
         </div>
         <div class="card">
           <div class="flex justify-between text-[11px]"><span class="text-text-sub">磁盘 /</span><span class="text-text-main">{{ snap ? bar(snap.diskPercent) : '—' }}</span></div>
-          <div class="mt-1 h-1.5 rounded bg-black/30"><div class="h-full rounded bg-warn transition-all" :style="barStyle(snap?.diskPercent)"/></div>
+          <div class="mt-1 h-1.5 rounded bg-overlay/30"><div class="h-full rounded bg-warn transition-all" :style="barStyle(snap?.diskPercent)"/></div>
           <div class="mt-0.5 text-[10px] text-text-dim">{{ snap ? `${snap.diskUsedGb?.toFixed(1) ?? 0} / ${snap.diskTotalGb?.toFixed(1) ?? 0} GB` : '' }} (inode {{ snap ? bar(snap.diskInodePercent) : '—' }})</div>
         </div>
         <div class="card">

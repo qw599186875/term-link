@@ -47,7 +47,7 @@ function onDblClick(ev: MouseEvent) {
   >
     <div class="flex items-center gap-2 pl-3 pr-2">
       <div
-        class="flex h-5 w-5 items-center justify-center rounded bg-gradient-to-br from-primary to-violet text-[#0B0F14]"
+        class="flex h-5 w-5 items-center justify-center rounded bg-gradient-to-br from-primary to-violet text-[color:var(--tl-icon-fg)]"
       >
         <Terminal :size="13" :stroke-width="2.4"/>
       </div>

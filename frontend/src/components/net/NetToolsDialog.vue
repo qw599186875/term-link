@@ -48,7 +48,7 @@ async function run(kind: 'ping' | 'trace' | 'ns') {
       <NButton :loading="busy === 'trace'" @click="run('trace')">Traceroute</NButton>
       <NButton :loading="busy === 'ns'" @click="run('ns')">Nslookup</NButton>
     </div>
-    <div class="mt-2 rounded border border-line bg-black/20 p-2" style="min-height: 320px">
+    <div class="mt-2 rounded border border-line bg-overlay/20 p-2" style="min-height: 320px">
       <pre class="whitespace-pre-wrap text-[11px] leading-5 text-text-main" style="font-family: Consolas, monospace">{{ output }}</pre>
       <div v-if="!output" class="flex h-[300px] items-center justify-center text-xs text-text-dim">
         <NSpace align="center">

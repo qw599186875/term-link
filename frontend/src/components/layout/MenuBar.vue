@@ -1,9 +1,16 @@
 <script lang="ts" setup>
-import {useMessage} from 'naive-ui'
-import {ChevronDown, Globe, Keyboard, Layout, Monitor, Network, Server, Settings, Terminal} from 'lucide-vue-next'
+import {computed, ref} from 'vue'
+import {NButton, NColorPicker, NModal, NRadioButton, NRadioGroup, useMessage} from 'naive-ui'
+import {
+  Check, ChevronDown, ChevronRight, Globe, Layout, Monitor, Network, Palette, Server,
+  Settings, Terminal
+} from 'lucide-vue-next'
+import {useUiStore} from '@/stores/ui'
+import {buildCustomPalette, buildPalette, CUSTOM_SKIN_ID, SKIN_PRESETS, type SkinMode, type ToneId} from '@/theme/skins'
 
 const message = useMessage()
 const emit = defineEmits<{action: [action: string]}>()
+const ui = useUiStore()
 
 /** 已接入功能的菜单项 label → action key。 */
 const actionMap: Record<string, string> = {
@@ -21,6 +28,8 @@ interface MenuItem {
   hint?: string
   divider?: boolean
   icon?: typeof Terminal
+  /** 该行挂皮肤二级菜单 */
+  skinSub?: boolean
 }
 
 interface Menu {
@@ -37,8 +46,8 @@ const menus: Menu[] = [
     icon: Terminal,
     items: [
       {label: '新建 SSH 会话', hint: 'Ctrl+T'},
-      {label: '本地终端', hint: 'Cmd/PowerShell/WSL'},
-      {label: '批量执行', hint: '向多 SSH 会话发送'},
+      {label: '本地终端'},
+      {label: '批量执行'},
       {divider: true},
       {label: '关闭当前标签', hint: 'Ctrl+W'},
       {label: '退出', hint: 'Alt+F4'}
@@ -61,11 +70,11 @@ const menus: Menu[] = [
     label: '工具',
     icon: Server,
     items: [
-      {label: '内置服务器', icon: Server, hint: 'HTTP/FTP/SSH/Cron…'},
-      {label: '网络工具', icon: Network, hint: 'Ping/Traceroute/Nslookup'},
-      {label: '远程监控', icon: Monitor, hint: 'CPU/内存/进程'},
-      {label: '宏管理', icon: Keyboard, hint: '录制与回放'},
-      {label: 'SSH 隧道', icon: Globe, hint: 'Local/Remote/Dynamic'}
+      {label: '内置服务器', icon: Server},
+      {label: '网络工具', icon: Network},
+      {label: '远程监控', icon: Monitor},
+      {label: '宏管理', icon: Terminal},
+      {label: 'SSH 隧道', icon: Globe}
     ]
   },
   {
@@ -73,7 +82,6 @@ const menus: Menu[] = [
     label: '查看',
     icon: Monitor,
     items: [
-      {label: '切换暗色/亮色', hint: '主题'},
       {label: '字体大小…'},
       {divider: true},
       {label: '显示/隐藏左侧面板', hint: 'Ctrl+B'}
@@ -84,9 +92,9 @@ const menus: Menu[] = [
     label: '设置',
     icon: Settings,
     items: [
-      {label: '全局设置…', hint: '主题/语言/加密/X11/监控'},
-      {label: '主密码管理…', hint: '启用/修改/移除'},
-      {label: '锁定数据', hint: '主密码上锁'},
+      {label: '全局设置…'},
+      {label: '主密码管理…'},
+      {label: '锁定数据'},
       {label: '密钥管理…'},
       {label: '数据目录…'}
     ]
@@ -96,6 +104,8 @@ const menus: Menu[] = [
     label: '帮助',
     icon: Globe,
     items: [
+      {label: '皮肤', skinSub: true},
+      {divider: true},
       {label: '关于 TermLink…'},
       {label: '检查更新…'}
     ]
@@ -103,12 +113,83 @@ const menus: Menu[] = [
 ]
 
 function onPick(m: Menu, item: MenuItem) {
-  if (item.divider) return
+  if (item.divider || item.skinSub) return
   if (item.label && actionMap[item.label]) {
     emit('action', actionMap[item.label])
     return
   }
   message.info(`${m.label} → ${item.label}（待后续里程碑接入）`)
+}
+
+/* ---- 皮肤二级菜单 ---- */
+const customDialog = ref(false)
+const draftColor = ref('#3D8BFF')
+const draftMode = ref<SkinMode>('dark')
+let snap: {id: string; color: string; mode: SkinMode} = {id: 'blue-dark', color: '#3D8BFF', mode: 'dark'}
+
+/** 皮肤主色圆点: 预设取 tone 主色, custom 取自定义主色 */
+function toneColor(id: string): string {
+  if (id === CUSTOM_SKIN_ID) return ui.customColor
+  const m = SKIN_PRESETS.find((s) => s.id === id)
+  return m ? buildPalette(m.tone as ToneId, m.mode).primary : '#3D8BFF'
+}
+
+/** 按色系分组: [{toneName, presets:[{id,name,mode}]}] */
+const skinGroups = computed(() => {
+  const groups: {toneName: string; items: {id: string; name: string; mode: SkinMode}[]}[] = []
+  for (const s of SKIN_PRESETS) {
+    const g = groups.find((x) => x.toneName === s.toneName)
+    const it = {id: s.id, name: s.mode === 'dark' ? '深色' : '浅色', mode: s.mode}
+    if (g) g.items.push(it)
+    else groups.push({toneName: s.toneName, items: [it]})
+  }
+  return groups
+})
+
+function isActiveSkin(id: string): boolean {
+  return ui.skinId === id
+}
+
+function chooseSkin(id: string) {
+  ui.selectSkin(id)
+}
+
+function openCustomDialog() {
+  const cur = ui.skinId === CUSTOM_SKIN_ID
+    ? {color: ui.customColor, mode: ui.customMode}
+    : {color: ui.activePalette.primary, mode: ui.activeMode}
+  snap = {id: ui.skinId, color: cur.color, mode: cur.mode}
+  draftColor.value = cur.color
+  draftMode.value = cur.mode
+  customDialog.value = true
+}
+
+function applyCustomPreview() {
+  // 即时预览(每次都持久化, 取消时回滚到快照)
+  ui.applyCustom(draftColor.value, draftMode.value)
+}
+
+function confirmCustom() {
+  ui.applyCustom(draftColor.value, draftMode.value)
+  customDialog.value = false
+}
+
+function cancelCustom() {
+  customDialog.value = false
+  // 回滚到打开前快照
+  if (snap.id === CUSTOM_SKIN_ID) ui.applyCustom(snap.color, snap.mode)
+  else ui.selectSkin(snap.id)
+}
+
+/** 调色条(用于 NColorPicker 预览小样) */
+function customSwatch(): string {
+  const p = buildCustomPalette(draftColor.value, draftMode.value)
+  return `linear-gradient(90deg, ${p.primary}, ${p.violet})`
+}
+
+// 供模板渲染色块
+function chipStyle(color: string) {
+  return {background: color}
 }
 </script>
 
@@ -116,30 +197,102 @@ function onPick(m: Menu, item: MenuItem) {
   <div class="flex h-[30px] shrink-0 items-center border-b border-line bg-raised px-2 text-xs">
     <div v-for="m in menus" :key="m.key" class="group relative">
       <button
-        class="flex h-full items-center gap-1 px-2 text-text-sub transition-colors hover:bg-white/10 hover:text-text-main"
+        class="flex h-full items-center gap-1 whitespace-nowrap px-2 text-text-sub transition-colors hover:bg-white/10 hover:text-text-main"
       >
         <component v-if="m.icon" :is="m.icon" :size="13" class="opacity-70"/>
         {{ m.label }}
         <ChevronDown :size="11" class="opacity-50"/>
       </button>
       <div
-        class="invisible absolute left-0 top-[30px] z-[900] min-w-[200px] rounded-lg border border-line bg-raised p-1 opacity-0 shadow-2xl shadow-black/50 transition-all group-hover:visible group-hover:opacity-100"
+        class="invisible absolute left-0 top-[30px] z-[900] min-w-[190px] rounded-lg border border-line bg-panel p-1 opacity-0 shadow-2xl shadow-black/50 transition-all group-hover:visible group-hover:opacity-100"
       >
         <template v-for="(it, i) in m.items" :key="i">
           <div v-if="it.divider" class="my-1 border-t border-line"/>
-          <button
-            v-else
-            class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-text-main transition-colors hover:bg-primary/10 hover:text-primary"
-            @click="onPick(m, it)"
-          >
-            <span>{{ it.label }}</span>
-            <span class="ml-3 text-[11px] text-text-dim">{{ it.hint || '' }}</span>
-          </button>
+          <div v-else :class="it.skinSub ? 'group/skin relative rounded-md' : ''">
+            <button
+              class="flex w-full items-center justify-between whitespace-nowrap rounded-md px-2 py-1.5 text-left text-text-main transition-colors hover:bg-primary/10 hover:text-primary"
+              @click="onPick(m, it)"
+            >
+              <span class="flex items-center gap-1.5">
+                <component v-if="it.icon" :is="it.icon" :size="12" class="shrink-0 opacity-70"/>
+                {{ it.label }}
+              </span>
+              <span v-if="it.skinSub" class="ml-3 flex shrink-0 items-center text-text-dim">
+                <span class="mr-1 text-[11px]">{{ ui.isDark ? '深' : '浅' }} · {{ ui.activeToneName }}</span>
+                <ChevronRight :size="11"/>
+              </span>
+              <span v-else-if="it.hint" class="ml-3 shrink-0 text-[11px] text-text-dim">{{ it.hint }}</span>
+            </button>
+
+            <!-- 皮肤二级子菜单(向左展开, 避免超出窗口右缘) -->
+            <div
+              class="invisible absolute right-full top-0 z-[901] mr-1 max-h-[min(560px,80vh)] w-[168px] overflow-y-auto rounded-lg border border-line bg-panel p-1 opacity-0 shadow-2xl shadow-black/50 transition-all group-hover/skin:visible group-hover/skin:opacity-100"
+            >
+              <div v-for="g in skinGroups" :key="g.toneName">
+                <div class="px-2 py-1 text-[10px] font-semibold tracking-wide text-text-dim">{{ g.toneName }}</div>
+                <button
+                  v-for="s in g.items"
+                  :key="s.id"
+                  class="flex w-full items-center gap-2 whitespace-nowrap rounded px-2 py-1 text-left text-xs text-text-main transition-colors hover:bg-primary/10 hover:text-primary"
+                  @click="chooseSkin(s.id)"
+                >
+                  <span class="h-2.5 w-2.5 shrink-0 rounded-full" :style="chipStyle(toneColor(s.id))"/>
+                  <span class="flex-1">{{ s.name }}</span>
+                  <Check
+                    v-if="isActiveSkin(s.id)"
+                    :size="11"
+                    class="shrink-0 text-primary"
+                  />
+                </button>
+              </div>
+              <div class="my-1 border-t border-line"/>
+              <button
+                class="flex w-full items-center gap-2 whitespace-nowrap rounded px-2 py-1 text-left text-xs text-text-sub transition-colors hover:bg-primary/10 hover:text-primary"
+                @click="openCustomDialog"
+              >
+                <Palette :size="12" class="shrink-0"/>
+                <span class="flex-1">自定义主色…</span>
+                <span v-if="ui.skinId === CUSTOM_SKIN_ID" class="text-[10px] text-primary">使用中</span>
+              </button>
+            </div>
+          </div>
         </template>
       </div>
     </div>
     <div class="ml-auto flex items-center gap-2 text-text-dim">
-      <span>运维终端 · Windows 优先</span>
+      <span class="whitespace-nowrap">运维终端 · Windows 优先</span>
     </div>
   </div>
+
+  <!-- 自定义主色弹窗 -->
+  <n-modal
+    v-model:show="customDialog"
+    preset="card"
+    :title="'自定义主色'"
+    style="width: 380px"
+    :bordered="false"
+    :mask-closable="false"
+    @update:show="(v: boolean) => !v && cancelCustom()"
+  >
+    <div class="flex items-center gap-3">
+      <n-color-picker v-model:value="draftColor" :show-alpha="false" @update:value="applyCustomPreview"/>
+      <div
+        class="h-8 flex-1 rounded-md border border-line"
+        :style="{background: customSwatch()}"
+      />
+    </div>
+    <div class="mt-3 flex items-center gap-2 text-xs text-text-sub">
+      <span class="shrink-0">基底</span>
+      <n-radio-group v-model:value="draftMode" size="small" @update:value="applyCustomPreview">
+        <n-radio-button value="dark">深色</n-radio-button>
+        <n-radio-button value="light">浅色</n-radio-button>
+      </n-radio-group>
+    </div>
+    <template #footer>
+      <div class="flex justify-end gap-2">
+        <n-button size="small" @click="cancelCustom">取消</n-button>
+        <n-button size="small" type="primary" @click="confirmCustom">应用</n-button>
+      </div>
+    </template>
+  </n-modal>
 </template>

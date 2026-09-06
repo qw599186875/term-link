@@ -4,20 +4,22 @@ export default {
   theme: {
     extend: {
       colors: {
-        primary: '#3D8BFF',
-        accent: '#2DD4BF',
-        violet: '#7C5CFF',
-        success: '#34D399',
-        warn: '#FBBF24',
-        danger: '#F87171',
-        info: '#60A5FA',
-        canvas: '#0B0F14',
-        panel: '#121822',
-        raised: '#1A2230',
-        line: '#232D3F',
-        'text-main': '#E5EAF3',
-        'text-sub': '#8B95A7',
-        'text-dim': '#5B6472'
+        primary: 'rgb(var(--tl-primary-rgb) / <alpha-value>)',
+        accent: 'rgb(var(--tl-accent-rgb) / <alpha-value>)',
+        violet: 'rgb(var(--tl-violet-rgb) / <alpha-value>)',
+        success: 'rgb(var(--tl-success-rgb) / <alpha-value>)',
+        warn: 'rgb(var(--tl-warn-rgb) / <alpha-value>)',
+        danger: 'rgb(var(--tl-danger-rgb) / <alpha-value>)',
+        info: 'rgb(var(--tl-info-rgb) / <alpha-value>)',
+        canvas: 'rgb(var(--tl-bg-rgb) / <alpha-value>)',
+        panel: 'rgb(var(--tl-panel-rgb) / <alpha-value>)',
+        raised: 'rgb(var(--tl-raised-rgb) / <alpha-value>)',
+        line: 'rgb(var(--tl-line-rgb) / <alpha-value>)',
+        'text-main': 'rgb(var(--tl-text-main-rgb) / <alpha-value>)',
+        'text-2': 'rgb(var(--tl-text-2-rgb) / <alpha-value>)',
+        'text-sub': 'rgb(var(--tl-text-sub-rgb) / <alpha-value>)',
+        'text-dim': 'rgb(var(--tl-text-dim-rgb) / <alpha-value>)',
+        overlay: 'rgb(var(--tl-overlay-rgb) / <alpha-value>)'
       },
       fontSize: {
         '2xs': ['11px', '16px'],

@@ -156,6 +156,7 @@ function joinFolder(parent: string, name: string): string {
     :on-move-leaf="moveLeaf"
     :on-import="importDomain"
     :on-export="exportDomain"
+    :on-refresh="() => session.refreshNotes()"
     empty-text="暂无笔记 — 点击 + 新建"
   />
 

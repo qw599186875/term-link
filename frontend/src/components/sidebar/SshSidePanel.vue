@@ -118,7 +118,7 @@ function selectTab(k: TabKey) {
 }
 .vtab.active {
   border-left-color: var(--tl-primary);
-  background: linear-gradient(90deg, rgba(61, 139, 255, 0.16), rgba(61, 139, 255, 0.04));
+  background: linear-gradient(90deg, rgb(var(--tl-primary-rgb) / 0.16), rgb(var(--tl-primary-rgb) / 0.04));
   color: var(--tl-primary);
 }
 </style>

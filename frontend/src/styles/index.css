@@ -2,16 +2,49 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * 全局颜色变量(皮肤基石)。
+ * 变量在 html 根上由 theme/skins.ts 按皮肤运行时下发; 此处 :root 为「蓝紫·深」默认兜底,
+ * 避免首帧/无 JS 场景颜色错误。
+ * 每色两份: --tl-x(hex, 组件 scoped style/box-shadow/accent-color 直读) 与 --tl-x-rgb(tailwind <alpha-value>)。
+ */
 :root {
   --tl-bg: #0B0F14;
+  --tl-bg-rgb: 11 15 20;
   --tl-panel: #121822;
+  --tl-panel-rgb: 18 24 34;
   --tl-raised: #1A2230;
+  --tl-raised-rgb: 26 34 48;
   --tl-line: #232D3F;
+  --tl-line-rgb: 35 45 63;
   --tl-primary: #3D8BFF;
+  --tl-primary-rgb: 61 139 255;
   --tl-accent: #2DD4BF;
+  --tl-accent-rgb: 45 212 191;
+  --tl-violet: #7C5CFF;
+  --tl-violet-rgb: 124 92 255;
+  --tl-success: #34D399;
+  --tl-success-rgb: 52 211 153;
+  --tl-warn: #FBBF24;
+  --tl-warn-rgb: 251 191 36;
+  --tl-danger: #F87171;
+  --tl-danger-rgb: 248 113 113;
+  --tl-info: #60A5FA;
+  --tl-info-rgb: 96 165 250;
   --tl-text: #E5EAF3;
+  --tl-text-rgb: 229 234 243;
+  --tl-text-2: #C9D1DF;
+  --tl-text-2-rgb: 201 209 223;
+  --tl-text-main: #E5EAF3;
+  --tl-text-main-rgb: 229 234 243;
   --tl-text-sub: #8B95A7;
+  --tl-text-sub-rgb: 139 149 167;
   --tl-text-dim: #5B6472;
+  --tl-text-dim-rgb: 91 100 114;
+  --tl-icon-fg: #0B0F14;
+  --tl-icon-fg-rgb: 11 15 20;
+  --tl-overlay: #000000;
+  --tl-overlay-rgb: 0 0 0;
 }
 
 html,
@@ -55,11 +88,11 @@ input,
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #26303F;
+  background: var(--tl-text-dim);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #2E3A4C;
+  filter: brightness(1.25);
 }
 ::-webkit-scrollbar-corner,
 ::-webkit-scrollbar-track {
@@ -81,26 +114,3 @@ input,
 .tl-breathe {
   animation: tl-breathe 1.6s ease-in-out infinite;
 }
-
-/* ---- 亮色主题: 用 CSS 变量覆盖结构色(Tailwind 类由后代选择器提升优先级) ---- */
-.light-theme {
-  --tl-bg: #f3f6fa;
-  --tl-panel: #ffffff;
-  --tl-raised: #e9eef4;
-  --tl-line: #d5dee8;
-  --tl-text: #1f2a3a;
-  --tl-text-sub: #55627a;
-  --tl-text-dim: #8a96a9;
-}
-
-.light-theme .bg-canvas { background-color: #f3f6fa; }
-.light-theme .bg-panel { background-color: #ffffff; }
-.light-theme .bg-raised { background-color: #e9eef4; }
-.light-theme .border-line { border-color: #d5dee8; }
-.light-theme .text-text-main { color: #1f2a3a; }
-.light-theme .text-text-sub { color: #55627a; }
-.light-theme .text-text-dim { color: #8a96a9; }
-.light-theme .bg-black\/40,
-.light-theme .bg-black\/60 { background-color: rgba(31, 42, 58, 0.35); }
-.light-theme ::-webkit-scrollbar-thumb { background: #c3cdd9; }
-.light-theme ::-webkit-scrollbar-thumb:hover { background: #aebccd; }

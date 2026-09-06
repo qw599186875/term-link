@@ -1,6 +1,6 @@
-import type {Component, Ref} from 'vue'
+/** 输入弹窗单例注册与调用。由 App.vue 挂载 PromptDialog(Naive UI) 后注册, 全站统一走 Naive 弹层。 */
 
-interface PromptDialogInstance {
+export interface PromptDialogInstance {
   open(opts: {title: string; message?: string; defaultValue?: string; placeholder?: string}): Promise<string | null>
 }
 
@@ -11,6 +11,9 @@ export function registerPromptDialog(instance: PromptDialogInstance) {
 }
 
 export function promptForInput(opts: {title: string; message?: string; defaultValue?: string; placeholder?: string}): Promise<string | null> {
-  if (!singleton.current) return Promise.resolve(window.prompt(opts.message || opts.title, opts.defaultValue || '') || null)
+  // 未注册即为接线缺陷: 显式抛错而非退回 window.prompt, 避免浏览器原生丑陋弹窗
+  if (!singleton.current) {
+    return Promise.reject(new Error('PromptDialog 未注册, 请确认 App.vue 已挂载并注册'))
+  }
   return singleton.current.open(opts)
 }

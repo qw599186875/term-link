@@ -2,7 +2,7 @@
 import {computed, reactive, ref} from 'vue'
 import {
   ChevronRight, ClipboardPaste, Copy, Download, Folder, FolderPlus, Pencil, Plug, Plus,
-  Search, Star, Trash2, Upload
+  RefreshCw, Search, Star, Trash2, Upload
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import ContextMenu from '@/components/common/ContextMenu.vue'
@@ -76,7 +76,7 @@ const rows = computed<Row[]>(() => {
   const appendFolder = (f: Folder, depth: number) => {
     const kids = sorted(foldersBy.get(f.id) || [], (x) => x.sortOrder || 0)
     const leaves = sorted(leavesBy.get(f.id) || [], (x) => x.sortOrder || 0)
-    const open = forceOpen || expanded.value[f.id] !== false
+    const open = forceOpen || expanded.value[f.id] === true
     out.push({
       kind: 'folder', id: f.id, name: f.name, depth, folder: f,
       expanded: open
@@ -98,8 +98,7 @@ const rows = computed<Row[]>(() => {
 
 function toggle(row: Row) {
   if (row.kind !== 'folder' || !row.folder) return
-  const open = expanded.value[row.id] !== false
-  expanded.value[row.id] = !open
+  expanded.value[row.id] = expanded.value[row.id] !== true
 }
 
 function setExpanded(row: Row, open: boolean) {
@@ -172,6 +171,16 @@ async function importAll() {
     await sessionStore.loadAll()
     message.success(`已导入 ${path}`)
   } else message.info('已取消导入')
+}
+
+/** 手动刷新会话与文件夹(重新读盘)。 */
+async function refreshAll() {
+  try {
+    await Promise.all([sessionStore.refreshSessions(), sessionStore.refreshFolders()])
+    message.success('会话数据已刷新')
+  } catch (e) {
+    message.error(String(e))
+  }
 }
 
 // ---- 文件夹操作 ----
@@ -359,9 +368,9 @@ async function onDropInto(folderId: string, ev: DragEvent) {
 
 <template>
   <div class="flex h-full flex-col">
-    <!-- 工具行 -->
-    <div class="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1">
-      <div class="relative flex-1">
+    <!-- 第一行: 搜索(独立整行) -->
+    <div class="shrink-0 border-b border-line px-2 pt-1.5 pb-1">
+      <div class="relative">
         <Search :size="12" class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-text-dim"/>
         <input
           v-model="filter"
@@ -369,6 +378,17 @@ async function onDropInto(folderId: string, ev: DragEvent) {
           placeholder="搜索会话..."
         />
       </div>
+    </div>
+    <!-- 第二行: 操作按钮(含刷新) -->
+    <div class="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1">
+      <button
+        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/10 hover:text-text-main"
+        title="刷新会话/文件夹"
+        @click="refreshAll"
+      >
+        <RefreshCw :size="13"/>
+      </button>
+      <span class="mx-0.5 h-4 w-px shrink-0 bg-line"/>
       <button
         class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-primary/10 hover:text-primary"
         title="新建会话"
@@ -453,7 +473,7 @@ async function onDropInto(folderId: string, ev: DragEvent) {
             class="flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-[9px] font-bold text-black"
             :style="{background: protocolMeta(row.protocol || 'ssh').color}"
           >{{ (row.protocol || 'ssh').slice(0, 3).toUpperCase() }}</span>
-          <span class="tl-ellipsis flex-1 text-[#C9D1DF]">{{ row.name }}</span>
+          <span class="tl-ellipsis flex-1 text-text-2">{{ row.name }}</span>
           <Star
             :size="12"
             class="shrink-0 cursor-pointer transition"

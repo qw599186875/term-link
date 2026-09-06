@@ -238,7 +238,7 @@ void connect()
   border: 0;
 }
 .icon-btn:hover:not(:disabled) {
-  background: rgba(61, 139, 255, 0.15);
+  background: rgb(var(--tl-primary-rgb) / 0.15);
   color: var(--tl-primary);
 }
 .icon-btn:disabled {

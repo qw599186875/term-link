@@ -42,10 +42,10 @@ onMounted(async () => {
       </button>
       <button
         class="no-drag flex h-[18px] w-[18px] items-center justify-center rounded text-text-dim transition-colors hover:bg-white/5 hover:text-text-main"
-        :title="ui.theme === 'dark' ? '切换亮色' : '切换暗色'"
-        @click="ui.toggleTheme"
+        :title="ui.isDark ? '切换浅色' : '切换深色'"
+        @click="ui.toggleMode"
       >
-        <Sun v-if="ui.theme === 'dark'" :size="13"/>
+        <Sun v-if="ui.isDark" :size="13"/>
         <Moon v-else :size="13"/>
       </button>
       <span class="text-text-dim">TermLink v0.1.0</span>

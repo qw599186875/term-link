@@ -154,6 +154,8 @@ export namespace model {
 	
 	export class AppSettings {
 	    theme: string;
+	    skin?: string;
+	    skinColor?: string;
 	    fontSize: number;
 	    language: string;
 	    editorPath?: string;
@@ -176,6 +178,8 @@ export namespace model {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.theme = source["theme"];
+	        this.skin = source["skin"];
+	        this.skinColor = source["skinColor"];
 	        this.fontSize = source["fontSize"];
 	        this.language = source["language"];
 	        this.editorPath = source["editorPath"];

@@ -244,6 +244,7 @@ watch(() => dialog.show, (open) => {
       :on-move-leaf="moveLeaf"
       :on-import="importDomain"
       :on-export="exportDomain"
+      :on-refresh="() => session.refreshMacros()"
       empty-text="暂无宏 — 点击 ● 录制后保存"
     >
       <!-- 录制工具行(叠加在树工具行上方) -->
@@ -338,7 +339,7 @@ watch(() => dialog.show, (open) => {
   border: 0;
 }
 .icon-btn:hover {
-  background: rgba(61, 139, 255, 0.15);
+  background: rgb(var(--tl-primary-rgb) / 0.15);
   color: var(--tl-primary);
 }
 </style>

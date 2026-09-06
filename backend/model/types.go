@@ -66,6 +66,8 @@ type SessionFolder struct {
 // AppSettings 全局设置(settings.json, 单对象)。
 type AppSettings struct {
 	Theme                  string `json:"theme"`
+	Skin                   string `json:"skin,omitempty"`
+	SkinColor              string `json:"skinColor,omitempty"`
 	FontSize               uint16 `json:"fontSize"`
 	Language               string `json:"language"`
 	EditorPath             string `json:"editorPath,omitempty"`

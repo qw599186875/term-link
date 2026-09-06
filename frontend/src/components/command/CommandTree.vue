@@ -191,6 +191,7 @@ function uid(): string {
     :on-move-leaf="moveLeaf"
     :on-import="importDomain"
     :on-export="exportDomain"
+    :on-refresh="() => session.refreshCommands()"
     empty-text="暂无命令 — 点击 + 新建"
   />
 
