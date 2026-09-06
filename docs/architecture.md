@@ -1,6 +1,6 @@
 # TermLink Go 版架构说明
 
-> 本文档随里程碑演进持续更新。当前状态: M1 后端地基完成。
+> 本文档随里程碑演进持续更新。当前状态: M0–M10 主体完成, M11 测试/文档进行中。
 
 ## 1. 技术栈
 
@@ -23,10 +23,21 @@ nextterm-go/
 │   ├── store/               # DataStore: 内存集合 + JSON 原子落盘 + dataDir + V1 迁移
 │   ├── crypto/              # 主密码锁: PBKDF2-HMAC-SHA256(600k) + AES-256-GCM
 │   ├── events/              # 事件名常量 + payload + Emitter 接口
-│   └── app/                 # Wails 绑定门面(App), 聚合各服务
-│       (后续: sshx/transfer/terminal/proto/monitor/netsvc/server/...)
-├── frontend/                # Vue3 前端(见 docs/frontend 里程碑文档)
-└── docs/                    # 需求/架构/迁移对照/验收
+│   ├── sshx/                # SSH/SFTP 连接管理(事件流/认证/exec/sftp-only)
+│   ├── telnetx serialx      # Telnet / 串口网络会话
+│   ├── localterm            # 本地终端 cmd/powershell/wsl(Cygwin 支撑, windows)
+│   ├── transfer/            # 并发传输队列(SFTP 上传下载/续传/取消)
+│   ├── keysx/               # SSH 密钥对管理与部署
+│   ├── monitor/             # 远程监控采样(经 SSH exec 解析 /proc 等)
+│   ├── tunnelx/             # SSH 隧道: 本地转发 + 动态 SOCKS5(复用会话)
+│   ├── ftpx/                # FTP 客户端(标准库, 含内存假服务器测试)
+│   ├── rdpx/                # RDP(mstsc+cmdkey, windows; 其他平台占位)
+│   ├── cygwinx/             # Cygwin/MSYS 探测
+│   ├── serversx/            # 内置服务器运行时(HTTP/iperf/Telnet)
+│   └── app/                 # Wails 绑定门面(App), 聚合各服务与编排
+├── frontend/                # Vue3 前端(见 README)
+│   └── src/{components,stores,utils,bridge,views,types}
+└── docs/                    # 架构/迁移对照/验收清单/问题与待办
 ```
 
 ## 3. 分层职责
@@ -51,3 +62,19 @@ nextterm-go/
 - **D2** 命令库文件名 `favorites.json` → `commands.json`(语义改名), 启动自动迁移旧文件(合并而非覆盖 demo)。
 - **D3** 敏感字段仍以 `password/privateKey/passphrase` 字符串存储(与旧版同结构): 未启用主密码为明文, 启用后 `base64(nonce||AES-GCM)`。
 - **D4** 时间字段使用 ISO8601 字符串(与旧版一致, 避免时区解析差异)。
+- **D5** 会话双击按协议分发: `PaneView` 统一路由 term(ssh/telnet/serial/local)/sftp/ftp/rdp/外部位, 杜绝"误当 SSH"。
+- **D6** 独立 SFTP/隧道/监控等复用 sshx 已建客户端(按 connID/记录 id 提供), 不重复拨号。
+- **D7** 前端派生状态必须基于响应式容器(reactive(Map)/pinia), 避免常驻面板 computed 失效。
+
+## 7. 已实现模块总览(前端入口)
+| 能力 | 入口 | 后端包 |
+| --- | --- | --- |
+| 会话/命令/宏/笔记树 | 左侧四标签 + 收藏工具栏 | store |
+| SSH/Telnet/串口/本地终端 | 标签 PaneView→TerminalView | sshx/telnetx/serialx/localterm |
+| SFTP(含直连/分屏) | SFTP 面板 | sshx.SftpListDir… |
+| FTP / RDP | PaneView→FtpView/RdpView | ftpx/rdpx |
+| 传输队列 | SFTP 底部队列/抽屉 | transfer |
+| 隧道管理 | 工具→SSH 隧道 | tunnelx |
+| 远程监控 / 网络工具 | 工具→远程监控/网络工具 | monitor / app(nettools) |
+| 内置服务器 | 工具→内置服务器 | serversx |
+| 主密码锁/指纹伪装 | 设置菜单 + CryptoGate | crypto / app |

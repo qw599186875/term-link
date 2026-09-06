@@ -375,6 +375,31 @@ func (m *ConnManager) ExecOutput(connID, command string) (string, error) {
 	return string(out), nil
 }
 
+// ConnectSftpOnly 同步建立连接但不开启 shell, 供"独立 SFTP 会话"使用。
+// 认证期间 keyboard-interactive 提示仍会发事件(前端可应答)。
+func (m *ConnManager) ConnectSftpOnly(connID, sessionID string, req ConnectRequest) error {
+	h := &ConnHandle{
+		id:        connID,
+		sessionID: sessionID,
+		done:      make(chan struct{}),
+		emitter:   m.emitter,
+	}
+	m.emitStatus(h, model.StatusConnecting, "正在连接 "+req.Host)
+	client, err := m.dial(connID, req)
+	if err != nil {
+		m.emitStatus(h, model.StatusError, err.Error())
+		return err
+	}
+	h.mu.Lock()
+	h.client = client
+	h.mu.Unlock()
+	m.mu.Lock()
+	m.conns[connID] = h
+	m.mu.Unlock()
+	m.emitStatus(h, model.StatusConnected, "已连接(SFTP)")
+	return nil
+}
+
 // ClientBySession 按会话(记录) id 返回其已建立的 SSH 客户端(隧道/复用用)。
 func (m *ConnManager) ClientBySession(sessionID string) *ssh.Client {
 	if sessionID == "" {

@@ -10,6 +10,8 @@ import {LoaderCircle, PlugZap, X} from 'lucide-vue-next'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {useMacroStore} from '@/stores/macro'
+import {useUiStore} from '@/stores/ui'
+import {resolveClientVersion} from '@/utils/fingerprint'
 import type {TabPane} from '@/stores/tab'
 import {getTarget} from '@/utils/transient'
 import {dropSessionConn, setSessionConn} from '@/utils/sessionConn'
@@ -29,6 +31,7 @@ const props = defineProps<{pane: TabPane; active: boolean}>()
 const sessionStore = useSessionStore()
 const tabStore = useTabStore()
 const macroRec = useMacroStore()
+const uiStore = useUiStore()
 
 const host = ref<HTMLDivElement | null>(null)
 const state = ref<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting')
@@ -122,7 +125,7 @@ function sshRequest() {
     passphrase: s?.passphrase || '',
     timeoutSecs: 15,
     keepAliveSecs: s?.keepAliveInterval || 30,
-    clientVersion: '',
+    clientVersion: resolveClientVersion(uiStore.settings),
     proxySessionId: s?.proxySessionId || ''
   }
 }

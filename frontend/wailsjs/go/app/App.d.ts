@@ -3,6 +3,7 @@
 import {model} from '../models';
 import {crypto} from '../models';
 import {app} from '../models';
+import {cygwinx} from '../models';
 import {ftpx} from '../models';
 import {keysx} from '../models';
 import {localterm} from '../models';
@@ -46,6 +47,8 @@ export function CryptoRemember(arg1:string):Promise<void>;
 
 export function CryptoRemove():Promise<void>;
 
+export function CryptoResetForget():Promise<void>;
+
 export function CryptoSetup(arg1:string):Promise<void>;
 
 export function CryptoStatus():Promise<app.CryptoStatusResult>;
@@ -53,6 +56,8 @@ export function CryptoStatus():Promise<app.CryptoStatusResult>;
 export function CryptoUnlock(arg1:string):Promise<void>;
 
 export function CryptoVerify(arg1:string):Promise<boolean>;
+
+export function CygwinDetect():Promise<cygwinx.Info>;
 
 export function DeleteFolder(arg1:string):Promise<void>;
 
@@ -216,7 +221,17 @@ export function SerialWrite(arg1:string,arg2:Array<number>):Promise<void>;
 
 export function ServerList():Promise<Array<model.ServerConfig>>;
 
+export function ServerLogs(arg1:string):Promise<Array<string>>;
+
+export function ServerRunning():Promise<Array<string>>;
+
 export function ServerSave(arg1:model.ServerConfig):Promise<void>;
+
+export function ServerStart(arg1:string):Promise<void>;
+
+export function ServerStop(arg1:string):Promise<void>;
+
+export function ServerStopAll():Promise<void>;
 
 export function SetDataDir(arg1:string):Promise<model.SetDataDirResult>;
 
@@ -231,6 +246,8 @@ export function SftpMkdir(arg1:string,arg2:string):Promise<void>;
 export function SftpReadAt(arg1:string,arg2:string,arg3:number,arg4:number):Promise<Array<number>>;
 
 export function SftpRename(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SftpSessionConnect(arg1:string,arg2:sshx.ConnectRequest):Promise<string>;
 
 export function SftpStat(arg1:string,arg2:string):Promise<model.FileEntry>;
 

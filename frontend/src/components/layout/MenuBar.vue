@@ -9,7 +9,11 @@ const emit = defineEmits<{action: [action: string]}>()
 const actionMap: Record<string, string> = {
   'SSH 隧道': 'tools-tunnel',
   '网络工具': 'tools-network',
-  '远程监控': 'tools-monitor'
+  '远程监控': 'tools-monitor',
+  '内置服务器': 'tools-server',
+  '锁定数据': 'crypto-lock',
+  '主密码管理…': 'crypto-setup',
+  '退出': 'app-quit'
 }
 
 interface MenuItem {
@@ -81,6 +85,8 @@ const menus: Menu[] = [
     icon: Settings,
     items: [
       {label: '全局设置…', hint: '主题/语言/加密/X11/监控'},
+      {label: '主密码管理…', hint: '启用/修改/移除'},
+      {label: '锁定数据', hint: '主密码上锁'},
       {label: '密钥管理…'},
       {label: '数据目录…'}
     ]

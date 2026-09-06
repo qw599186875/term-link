@@ -70,6 +70,10 @@ export function CryptoRemove() {
   return window['go']['app']['App']['CryptoRemove']();
 }
 
+export function CryptoResetForget() {
+  return window['go']['app']['App']['CryptoResetForget']();
+}
+
 export function CryptoSetup(arg1) {
   return window['go']['app']['App']['CryptoSetup'](arg1);
 }
@@ -84,6 +88,10 @@ export function CryptoUnlock(arg1) {
 
 export function CryptoVerify(arg1) {
   return window['go']['app']['App']['CryptoVerify'](arg1);
+}
+
+export function CygwinDetect() {
+  return window['go']['app']['App']['CygwinDetect']();
 }
 
 export function DeleteFolder(arg1) {
@@ -410,8 +418,28 @@ export function ServerList() {
   return window['go']['app']['App']['ServerList']();
 }
 
+export function ServerLogs(arg1) {
+  return window['go']['app']['App']['ServerLogs'](arg1);
+}
+
+export function ServerRunning() {
+  return window['go']['app']['App']['ServerRunning']();
+}
+
 export function ServerSave(arg1) {
   return window['go']['app']['App']['ServerSave'](arg1);
+}
+
+export function ServerStart(arg1) {
+  return window['go']['app']['App']['ServerStart'](arg1);
+}
+
+export function ServerStop(arg1) {
+  return window['go']['app']['App']['ServerStop'](arg1);
+}
+
+export function ServerStopAll() {
+  return window['go']['app']['App']['ServerStopAll']();
 }
 
 export function SetDataDir(arg1) {
@@ -440,6 +468,10 @@ export function SftpReadAt(arg1, arg2, arg3, arg4) {
 
 export function SftpRename(arg1, arg2, arg3) {
   return window['go']['app']['App']['SftpRename'](arg1, arg2, arg3);
+}
+
+export function SftpSessionConnect(arg1, arg2) {
+  return window['go']['app']['App']['SftpSessionConnect'](arg1, arg2);
 }
 
 export function SftpStat(arg1, arg2) {

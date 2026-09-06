@@ -60,6 +60,29 @@ export namespace crypto {
 
 }
 
+export namespace cygwinx {
+	
+	export class Info {
+	    found: boolean;
+	    root?: string;
+	    bash?: string;
+	    version?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Info(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.found = source["found"];
+	        this.root = source["root"];
+	        this.bash = source["bash"];
+	        this.version = source["version"];
+	    }
+	}
+
+}
+
 export namespace ftpx {
 	
 	export class ConnectRequest {

@@ -2,8 +2,10 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"termlink/backend/model"
 	"termlink/backend/serialx"
@@ -60,6 +62,18 @@ func (a *App) GetActiveConnections() []string {
 
 func (a *App) SftpListDir(connectionID, remotePath string) ([]model.FileEntry, error) {
 	return a.ssh.SftpListDir(connectionID, remotePath)
+}
+
+// SftpSessionConnect 建立"独立 SFTP"会话(无终端), 返回连接 id 供 SftpListDir 等使用。
+func (a *App) SftpSessionConnect(sessionID string, req sshx.ConnectRequest) (string, error) {
+	if a.ssh == nil {
+		return "", errNoService
+	}
+	connID := fmt.Sprintf("sftp-%d", time.Now().UnixNano())
+	if err := a.ssh.ConnectSftpOnly(connID, sessionID, req); err != nil {
+		return "", err
+	}
+	return connID, nil
 }
 
 func (a *App) SftpReadAt(connectionID, remotePath string, offset, length int64) ([]byte, error) {

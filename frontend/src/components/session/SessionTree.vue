@@ -12,9 +12,11 @@ import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {
   AddFolder, AddSession, DeleteFolder, DeleteSession,
-  ExportAllDataToFile, ImportAllDataFromFile,
+  ExportAllDataToFile, ImportAllDataFromFile, SftpSessionConnect,
   SaveFolders, SaveSessions
 } from '@/bridge'
+import {setSessionConn} from '@/utils/sessionConn'
+import {buildSSHRequest} from '@/utils/sshreq'
 import {model} from '../../../wailsjs/go/models'
 import {
   collectSubtreeIds, deriveFolderPaths, reconcileFolderPaths, reconcileLeafPaths
@@ -118,9 +120,29 @@ function openEdit(id: string) {
   dialog.show = true
 }
 
-function connect(id: string) {
+async function connect(id: string) {
   const s = sessionStore.sessionById(id)
   if (!s) return
+  // 独立 SFTP: 专用会话(无终端)
+  if (s.protocol === 'sftp') {
+    try {
+      message.loading('正在建立 SFTP 会话…')
+      const connID = await SftpSessionConnect(s.id, buildSSHRequest(s))
+      setSessionConn(s.id, connID)
+      message.destroyAll()
+      tabStore.openTab({
+        kind: 'sftp',
+        sessionId: s.id,
+        title: `${s.name} · SFTP`,
+        protocol: 'sftp',
+        color: protocolMeta('sftp').color
+      })
+    } catch (e) {
+      message.destroyAll()
+      message.error(String(e))
+    }
+    return
+  }
   const meta = protocolMeta(s.protocol)
   const key = tabStore.openTab({
     kind: 'session',
@@ -129,7 +151,7 @@ function connect(id: string) {
     protocol: s.protocol,
     color: s.protocol === 'ssh' && s.username === 'root' ? '#F87171' : meta.color
   })
-  // 非终端族(rdp/vnc/ftp/sftp/mosh…)由 PaneView 分发到对应视图,
+  // 非终端族(rdp/vnc/ftp/mosh…)由 PaneView 分发到对应视图,
   // 状态先落为 disconnected, 避免一直显示"连接中"。
   const pr = s.protocol
   if (pr !== 'ssh' && pr !== 'telnet' && pr !== 'serial') {

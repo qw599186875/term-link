@@ -14,6 +14,7 @@ import (
 	"termlink/backend/keysx"
 	"termlink/backend/localterm"
 	"termlink/backend/serialx"
+	"termlink/backend/serversx"
 	"termlink/backend/sshx"
 	"termlink/backend/store"
 	"termlink/backend/telnetx"
@@ -35,6 +36,7 @@ type App struct {
 	transfer *transfer.Queue
 	tunnels  *tunnelx.Manager
 	ftp      *ftpx.Manager
+	servers  *serversx.Manager
 }
 
 // New 创建应用实例(组装全部服务)。
@@ -54,6 +56,7 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 		return a.ssh.ClientBySession(sessionID)
 	})
 	a.ftp = ftpx.NewManager()
+	a.servers = serversx.NewManager()
 	if km, err := keysx.NewManager(st.ConfigDir()); err == nil {
 		a.keys = km
 	}

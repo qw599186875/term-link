@@ -117,6 +117,19 @@ func (a *App) CryptoRemove() error {
 	return nil
 }
 
+// CryptoResetForget 忘记主密码恢复: 删除主密码元数据并解除锁定。
+// 注意: 已用主密码加密的字段将无法解密, 需删除重建。
+func (a *App) CryptoResetForget() error {
+	if err := a.store.DeleteCryptoMeta(); err != nil {
+		return err
+	}
+	a.crypto.Lock()
+	st := a.store.Settings()
+	st.MasterPasswordEnabled = false
+	st.RememberMasterPassword = false
+	return a.store.SaveSettings(st)
+}
+
 // CryptoVerify 校验密码。
 func (a *App) CryptoVerify(password string) (bool, error) {
 	meta, err := a.store.LoadCryptoMeta()
