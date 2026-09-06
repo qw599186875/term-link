@@ -380,14 +380,17 @@ if (typeof ResizeObserver !== 'undefined') {
       <!-- 终端主体 -->
       <div class="relative min-w-0 flex-1">
         <div ref="host" class="absolute inset-0"/>
-        <!-- 监控开关(SSH 已连接未开启时悬浮, 终端列右上) -->
+        <!-- 监控开关(SSH 已连接时右上角常驻, 点击在 开/关 间切换) -->
         <button
-          v-if="canStartMonitor && !monitorOn"
-          class="absolute right-2 top-2 z-20 flex items-center gap-1 rounded-full border border-primary/40 bg-primary/15 px-2 py-0.5 text-[10px] text-primary shadow transition hover:bg-primary/25"
-          title="开启会话监控(每 3s 采集, 简版条显示在底部)"
-          @click="enableMonitor"
+          v-if="canStartMonitor"
+          class="absolute right-2 top-2 z-20 flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] shadow transition"
+          :class="monitorOn
+            ? 'border-primary/70 bg-primary/25 text-primary hover:bg-danger/20 hover:text-danger'
+            : 'border-primary/40 bg-primary/15 text-primary hover:bg-primary/25'"
+          :title="monitorOn ? '关闭会话监控' : '开启会话监控(每 3s 采集, 简版条显示在底部)'"
+          @click="monitorOn ? disableMonitor() : enableMonitor()"
         >
-          <Activity :size="11"/> 监控
+          <Activity :size="11"/> {{ monitorOn ? '监控中' : '监控' }}
         </button>
       <!-- 连接中遮罩 -->
       <div
