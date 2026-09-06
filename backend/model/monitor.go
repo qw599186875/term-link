@@ -20,6 +20,17 @@ type ServiceInfo struct {
 	ActiveState string `json:"activeState"`
 	SubState    string `json:"subState"`
 	Description string `json:"description"`
+	// Enabled 开机自启状态(systemctl list-unit-files): enabled/disabled/static/masked/indirect/…
+	Enabled string `json:"enabled"`
+}
+
+// DiskInfo 远端文件系统(挂载点)使用信息, 供简版监控条/详情展示多分区。
+type DiskInfo struct {
+	Mount   string  `json:"mount"`
+	FSType  string  `json:"fsType"`
+	TotalGB float64 `json:"totalGb"`
+	UsedGB  float64 `json:"usedGb"`
+	Percent float64 `json:"percent"`
 }
 
 // MonitorSnapshot 远程监控快照(monitor-data 事件负载)。
@@ -48,6 +59,7 @@ type MonitorSnapshot struct {
 	DiskInodeUsed    uint64        `json:"diskInodeUsed"`
 	DiskInodeTotal   uint64        `json:"diskInodeTotal"`
 	DiskInodePercent float64       `json:"diskInodePercent"`
+	Disks            []DiskInfo    `json:"disks"`
 	UptimeSecs       uint64        `json:"uptimeSecs"`
 	Load1            float64       `json:"load1"`
 	Load5            float64       `json:"load5"`

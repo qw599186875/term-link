@@ -60,11 +60,16 @@ func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, erro
 		snap.UptimeSecs, snap.Load1, snap.Load5, snap.Load15 = parseUptimeLoad(up)
 	}
 
-	// ---- 磁盘(根分区) ----
-	df, err := m.run(connID, "df -kP / && df -iP /")
+	// ---- 磁盘(全部本地文件系统 + 根分区 inode) ----
+	df, err := m.run(connID, "df -kPT 2>/dev/null")
 	if err == nil {
-		tot, usedGb, diskPct, iUsed, iTot, iPct := parseDf(df)
+		tot, usedGb, diskPct, disks := parseDfAll(df)
 		snap.DiskTotalGB, snap.DiskUsedGB, snap.DiskPercent = tot, usedGb, diskPct
+		snap.Disks = disks
+	}
+	dfi, err := m.run(connID, "df -iP / 2>/dev/null")
+	if err == nil {
+		iUsed, iTot, iPct := parseRootInode(dfi)
 		snap.DiskInodeUsed, snap.DiskInodeTotal = uint64(iUsed), uint64(iTot)
 		snap.DiskInodePercent = iPct
 	}
@@ -85,10 +90,14 @@ func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, erro
 		snap.Processes = parseProcesses(ps)
 	}
 
-	// ---- systemd 服务 ----
+	// ---- systemd 服务(运行状态 + 开机自启) ----
 	svc, err := m.run(connID, "systemctl list-units --type=service --no-pager --no-legend 2>/dev/null | head -n 120")
+	enabled := ""
 	if err == nil {
-		snap.Services = parseServices(svc)
+		enabled, err = m.run(connID, "systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null")
+	}
+	if err == nil {
+		snap.Services = parseServices(svc, enabled)
 	}
 	return snap, nil
 }
@@ -255,44 +264,70 @@ func parseUptimeLoad(out string) (secs uint64, l1, l5, l15 float64) {
 	return
 }
 
-func parseDf(out string) (totalGB, usedGB, diskPct, inodeUsed, inodeTotal, inodePct float64) {
+// pseudoFS 伪文件系统类型黑名单: 不参与多分区磁盘展示。
+var pseudoFS = map[string]bool{
+	"proc": true, "sysfs": true, "devtmpfs": true, "devpts": true,
+	"tmpfs": true, "cgroup": true, "cgroup2": true, "pstore": true,
+	"securityfs": true, "debugfs": true, "tracefs": true, "mqueue": true,
+	"hugetlbfs": true, "binfmt_misc": true, "configfs": true, "fusectl": true,
+	"autofs": true, "squashfs": true, "ramfs": true, "selinuxfs": true,
+}
+
+func isRealFS(fsType string) bool {
+	return !pseudoFS[strings.TrimSpace(fsType)]
+}
+
+// parseDfAll 解析 df -kPT 输出(多挂载点), 过滤伪文件系统, 返回根分区统计与分区列表。
+func parseDfAll(out string) (totalGB, usedGB, diskPct float64, disks []model.DiskInfo) {
 	lines := strings.Split(out, "\n")
-	var size, used float64
-	found := false
-	// df -kP / && df -iP /: 第一个 Filesystem 表头后为容量行, 第二个表头后为 inode 行
-	headerCount := 0
+	kb := 1024 * 1024.0
+	disks = []model.DiskInfo{}
 	for _, l := range lines {
-		if l == "" {
+		if l == "" || strings.HasPrefix(l, "Filesystem") {
 			continue
 		}
-		if strings.HasPrefix(l, "Filesystem") {
-			headerCount++
+		f := strings.Fields(l)
+		// 列: Filesystem Type 1024-blocks Used Available Capacity Mounted on
+		if len(f) < 6 {
+			continue
+		}
+		if !isRealFS(f[1]) {
+			continue
+		}
+		size, e1 := strconv.ParseFloat(f[2], 64)
+		used, e2 := strconv.ParseFloat(f[3], 64)
+		if e1 != nil || e2 != nil {
+			continue
+		}
+		pctStr := strings.TrimSuffix(f[5], "%")
+		pct, _ := strconv.ParseFloat(pctStr, 64)
+		mount := strings.Join(f[6:], " ")
+		disks = append(disks, model.DiskInfo{
+			Mount: mount, FSType: f[1],
+			TotalGB: size / kb, UsedGB: used / kb, Percent: pct,
+		})
+		if mount == "/" {
+			totalGB, usedGB, diskPct = size/kb, used/kb, pct
+		}
+	}
+	return
+}
+
+// parseRootInode 解析 df -iP / 的根分区 inode 行(兼容旧字段, 详情页不单独展示)。
+func parseRootInode(out string) (inodeUsed, inodeTotal, inodePct float64) {
+	for _, l := range strings.Split(out, "\n") {
+		if l == "" || strings.HasPrefix(l, "Filesystem") {
 			continue
 		}
 		f := strings.Fields(l)
 		if len(f) < 6 {
 			continue
 		}
-		if headerCount >= 2 {
-			// inode 行: Filesystem Inodes IUsed IFree IUse% Mounted
-			if f[5] == "/" {
-				inodeTotal, _ = strconv.ParseFloat(f[1], 64)
-				inodeUsed, _ = strconv.ParseFloat(f[2], 64)
-				s := strings.TrimSuffix(f[4], "%")
-				inodePct, _ = strconv.ParseFloat(s, 64)
-			}
-			continue
-		}
-		if headerCount == 1 && f[5] == "/" {
-			size, _ = strconv.ParseFloat(f[1], 64)
-			used, _ = strconv.ParseFloat(f[2], 64)
-			found = true
-		}
-	}
-	if found {
-		totalGB = size / (1024 * 1024)
-		usedGB = used / (1024 * 1024)
-		diskPct = percentOf(used, size)
+		inodeTotal, _ = strconv.ParseFloat(f[1], 64)
+		inodeUsed, _ = strconv.ParseFloat(f[2], 64)
+		s := strings.TrimSuffix(f[4], "%")
+		inodePct, _ = strconv.ParseFloat(s, 64)
+		return
 	}
 	return
 }
@@ -356,7 +391,34 @@ func parseProcesses(out string) []model.ProcessInfo {
 	return list
 }
 
-func parseServices(out string) []model.ServiceInfo {
+// parseServiceUnitName 去掉 unit 的 .service / @实例 后缀, 便于去重与合并 enabled。
+func parseServiceUnitName(unit string) string {
+	name := unit
+	if i := strings.Index(name, "@"); i >= 0 {
+		name = name[:i]
+	}
+	if i := strings.Index(name, ".service"); i >= 0 {
+		name = name[:i]
+	}
+	return name
+}
+
+// parseUnitFileStates 解析 `systemctl list-unit-files` 输出: unit -> enabled 状态。
+func parseUnitFileStates(out string) map[string]string {
+	states := map[string]string{}
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(strings.TrimSpace(l))
+		if len(f) < 2 {
+			continue
+		}
+		states[parseServiceUnitName(f[0])] = f[1]
+	}
+	return states
+}
+
+// parseServices 合并 `systemctl list-units`(运行态) 与 `list-unit-files`(自启态) 两个来源。
+func parseServices(out, unitFiles string) []model.ServiceInfo {
+	enabledMap := parseUnitFileStates(unitFiles)
 	var list []model.ServiceInfo
 	sc := bufio.NewScanner(strings.NewReader(out))
 	for sc.Scan() {
@@ -368,12 +430,7 @@ func parseServices(out string) []model.ServiceInfo {
 		if len(f) < 4 {
 			continue
 		}
-		unit := f[0]
-		// 仅保留 name, 去掉 @ 实例后缀便于去重展示? 保留原名
-		name := unit
-		if i := strings.Index(name, ".service"); i >= 0 {
-			name = name[:i]
-		}
+		name := parseServiceUnitName(f[0])
 		desc := strings.Join(f[4:], " ")
 		list = append(list, model.ServiceInfo{
 			Name:        name,
@@ -381,6 +438,7 @@ func parseServices(out string) []model.ServiceInfo {
 			ActiveState: f[2],
 			SubState:    f[3],
 			Description: desc,
+			Enabled:     enabledMap[name],
 		})
 	}
 	if list == nil {
