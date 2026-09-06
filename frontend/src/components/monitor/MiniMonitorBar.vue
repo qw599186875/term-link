@@ -84,13 +84,14 @@ const busyDisk = computed(() => {
 
     <span v-if="st?.error" class="shrink-0 truncate text-[10px] text-danger" :title="st.error">{{ st.error }}</span>
     <button
-      class="flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-text-sub opacity-0 transition group-hover:opacity-100 hover:bg-primary/10 hover:text-primary"
+      class="flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-text-sub transition hover:bg-primary/10 hover:text-primary"
+      title="查看监控详情"
       @click.stop="emit('detail')"
     >详情 <ChevronRight :size="10"/></button>
     <button
-      class="flex shrink-0 items-center justify-center rounded text-text-dim opacity-0 transition group-hover:opacity-100 hover:bg-danger/15 hover:text-danger"
+      class="flex shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-danger/15 hover:text-danger"
       style="height: 18px; width: 18px"
-      title="关闭监控"
+      title="关闭监控(隐藏底部监控条并停止采集)"
       @click.stop="emit('close')"
     ><X :size="12"/></button>
   </div>
