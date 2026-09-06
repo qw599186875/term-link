@@ -1,0 +1,156 @@
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"termlink/backend/model"
+)
+
+func openTemp(t *testing.T) (*Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	cfgDir := filepath.Join(dir, "config")
+	dataDir := filepath.Join(dir, "data")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(Options{ConfigDir: cfgDir})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	// 让数据目录落在独立子目录便于断言
+	if _, _, err := s.SetDataDir(dataDir); err != nil {
+		t.Fatalf("set data dir: %v", err)
+	}
+	return s, dataDir
+}
+
+func TestOpenDefaults(t *testing.T) {
+	s, dir := openTemp(t)
+	if len(s.Servers()) != 9 {
+		t.Fatalf("默认服务器应为 9 条, 得到 %d", len(s.Servers()))
+	}
+	if len(s.Commands()) == 0 {
+		t.Fatal("默认命令库不应为空")
+	}
+	if s.Settings().Theme != "dark" {
+		t.Fatal("默认主题应为 dark")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ServersFile)); err != nil {
+		t.Fatal("servers.json 应已落盘")
+	}
+	if _, err := os.Stat(filepath.Join(dir, CommandsFile)); err != nil {
+		t.Fatal("commands.json 应已落盘")
+	}
+	// 二次打开幂等(不重复注入)
+	if _, err := Open(Options{ConfigDir: s.ConfigDir()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionCRUDPersist(t *testing.T) {
+	s, dir := openTemp(t)
+	now := model.NowISO()
+	item := model.SessionConfig{
+		ID: "s1", Name: "生产跳板机", Protocol: "ssh", Host: "10.0.1.100",
+		Port: 22, Username: "root", AuthMethod: "password",
+		Password: "topsecret", FolderPath: "/生产环境", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.AddSession(item); err != nil {
+		t.Fatal(err)
+	}
+	// 重新打开读取
+	s2, err := Open(Options{ConfigDir: s.ConfigDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := s2.Sessions()
+	if len(sessions) != 1 || sessions[0].Password != "topsecret" {
+		t.Fatalf("重开读取会话失败: %+v", sessions)
+	}
+	item.Name = "生产跳板机-01"
+	if err := s.UpdateSession(item); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSession("s1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Sessions(); len(got) != 0 {
+		t.Fatal("删除后应为空")
+	}
+	_ = dir
+}
+
+func TestLegacyFavoritesMigration(t *testing.T) {
+	s, dir := openTemp(t)
+	// 模拟旧版 favorites.json
+	legacy := filepath.Join(dir, LegacyCommandsFile)
+	legacyData := `[{"id":"old1","name":"查看磁盘","command":"df -h","note":"","folderPath":"/系统","sortOrder":0,"createdAt":"2026-01-01T00:00:00Z"}]`
+	if err := os.WriteFile(legacy, []byte(legacyData), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 重新打开触发迁移
+	s2, err := Open(Options{ConfigDir: s.ConfigDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmds := s2.Commands()
+	found := false
+	for _, c := range cmds {
+		if c.ID == "old1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("旧命令未迁入命令库: %+v", cmds)
+	}
+	if _, err := os.Stat(filepath.Join(dir, LegacyCommandsFile+".v1-imported")); err != nil {
+		t.Fatal("旧 favorites.json 应归档为 .v1-imported")
+	}
+	// 迁移后不再重复注入 demo
+	if len(s2.Commands()) != 1 {
+		t.Fatalf("迁移后命令应仅 1 条(旧数据优先), 得到 %d", len(s2.Commands()))
+	}
+}
+
+func TestSetDataDirMigration(t *testing.T) {
+	s, _ := openTemp(t)
+	// 已有业务文件
+	if err := s.AddCommand(model.Command{ID: "c1", Name: "测试", Command: "echo 1", FolderPath: "/", CreatedAt: model.NowISO()}); err != nil {
+		t.Fatal(err)
+	}
+	newDir := filepath.Join(filepath.Dir(s.DataDir()), "new-data")
+	migrated, already, err := s.SetDataDir(newDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migrated < 1 {
+		t.Fatalf("应迁移文件, migrated=%d", migrated)
+	}
+	if already {
+		t.Fatal("新目录不应 alreadyHasData")
+	}
+	if s.DataDir() != newDir {
+		t.Fatal("dataDir 未更新")
+	}
+	if len(s.Commands()) == 0 {
+		t.Fatal("迁移后内存数据应保留")
+	}
+}
+
+func TestTransferHistoryCap(t *testing.T) {
+	s, _ := openTemp(t)
+	for i := 0; i < TransferHistoryCap+10; i++ {
+		if err := s.AppendTransferHistory(model.TransferHistoryEntry{ID: string(rune('a'+i%26)) + "id", FileName: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(s.transferHistory); n > TransferHistoryCap {
+		t.Fatalf("历史上限超出: %d", n)
+	}
+}

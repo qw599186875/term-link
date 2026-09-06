@@ -1,0 +1,38 @@
+import {EventsOn} from '../../wailsjs/runtime/runtime'
+import {EVT} from '@/types/events'
+import type {
+  AuthInfoPayload,
+  LocalTermDataPayload,
+  LocalTermStatusPayload,
+  SerialStatusPayload,
+  SshStatusPayload,
+  TerminalDataPayload,
+  TelnetStatusPayload,
+  TransferProgressPayload
+} from '@/types/events'
+
+export {EVT}
+
+type Unsub = () => void
+
+/** 通用订阅: 首个负载参数传给回调, 返回取消函数。 */
+export function on<T>(name: string, cb: (payload: T) => void): Unsub {
+  return EventsOn(name, (...args: unknown[]) => cb(args[0] as T))
+}
+
+export const onSshStatus = (cb: (p: SshStatusPayload) => void) => on(EVT.sshStatus, cb)
+export const onSshData = (cb: (p: TerminalDataPayload) => void) => on(EVT.sshData, cb)
+export const onSshAuthRequest = (cb: (p: AuthInfoPayload) => void) =>
+  on(EVT.sshAuthRequest, cb)
+export const onTransferProgress = (cb: (p: TransferProgressPayload) => void) =>
+  on(EVT.transferProgress, cb)
+export const onLocalTermData = (cb: (p: LocalTermDataPayload) => void) =>
+  on(EVT.localTermData, cb)
+export const onLocalTermStatus = (cb: (p: LocalTermStatusPayload) => void) =>
+  on(EVT.localTermStatus, cb)
+export const onTelnetData = (cb: (p: TerminalDataPayload) => void) => on(EVT.telnetData, cb)
+export const onTelnetStatus = (cb: (p: TelnetStatusPayload) => void) =>
+  on(EVT.telnetStatus, cb)
+export const onSerialData = (cb: (p: TerminalDataPayload) => void) => on(EVT.serialData, cb)
+export const onSerialStatus = (cb: (p: SerialStatusPayload) => void) =>
+  on(EVT.serialStatus, cb)

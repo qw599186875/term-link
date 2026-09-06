@@ -1,0 +1,58 @@
+package model
+
+// ProcessInfo 远端进程信息。
+type ProcessInfo struct {
+	PID       uint32  `json:"pid"`
+	Name      string  `json:"name"`
+	CPU       float64 `json:"cpu"`
+	Mem       float64 `json:"mem"`
+	RssKB     uint64  `json:"rssKb"`
+	State     string  `json:"state"`
+	StartTime string  `json:"startTime"`
+	Elapsed   string  `json:"elapsed"`
+	Command   string  `json:"command"`
+}
+
+// ServiceInfo 远端 systemd 服务信息。
+type ServiceInfo struct {
+	Name        string `json:"name"`
+	LoadState   string `json:"loadState"`
+	ActiveState string `json:"activeState"`
+	SubState    string `json:"subState"`
+	Description string `json:"description"`
+}
+
+// MonitorSnapshot 远程监控快照(monitor-data 事件负载)。
+type MonitorSnapshot struct {
+	SessionID        string        `json:"sessionId"`
+	CPUPercent       float64       `json:"cpuPercent"`
+	CPUCores         []float64     `json:"cpuCores"`
+	MemTotalMB       float64       `json:"memTotalMb"`
+	MemUsedMB        float64       `json:"memUsedMb"`
+	MemPercent       float64       `json:"memPercent"`
+	MemAvailableMB   float64       `json:"memAvailableMb"`
+	MemBuffersMB     float64       `json:"memBuffersMb"`
+	MemCachedMB      float64       `json:"memCachedMb"`
+	MemSwapTotalMB   float64       `json:"memSwapTotalMb"`
+	MemSwapUsedMB    float64       `json:"memSwapUsedMb"`
+	MemSwapPercent   float64       `json:"memSwapPercent"`
+	NetRxBytes       uint64        `json:"netRxBytes"`
+	NetTxBytes       uint64        `json:"netTxBytes"`
+	NetRxRate        uint64        `json:"netRxRate"`
+	NetTxRate        uint64        `json:"netTxRate"`
+	NetRxTotal       uint64        `json:"netRxTotal"`
+	NetTxTotal       uint64        `json:"netTxTotal"`
+	DiskTotalGB      float64       `json:"diskTotalGb"`
+	DiskUsedGB       float64       `json:"diskUsedGb"`
+	DiskPercent      float64       `json:"diskPercent"`
+	DiskInodeUsed    uint64        `json:"diskInodeUsed"`
+	DiskInodeTotal   uint64        `json:"diskInodeTotal"`
+	DiskInodePercent float64       `json:"diskInodePercent"`
+	UptimeSecs       uint64        `json:"uptimeSecs"`
+	Load1            float64       `json:"load1"`
+	Load5            float64       `json:"load5"`
+	Load15           float64       `json:"load15"`
+	Processes        []ProcessInfo `json:"processes"`
+	Services         []ServiceInfo `json:"services"`
+	Timestamp        string        `json:"timestamp"`
+}

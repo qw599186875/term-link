@@ -1,0 +1,1005 @@
+export namespace app {
+	
+	export class CryptoStatusResult {
+	    hasMaster: boolean;
+	    isUnlocked: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CryptoStatusResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hasMaster = source["hasMaster"];
+	        this.isUnlocked = source["isUnlocked"];
+	    }
+	}
+	export class TransferRequest {
+	    connId: string;
+	    sessionId: string;
+	    serverIp: string;
+	    direction: string;
+	    name: string;
+	    localPath: string;
+	    remotePath: string;
+	    offset?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TransferRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.connId = source["connId"];
+	        this.sessionId = source["sessionId"];
+	        this.serverIp = source["serverIp"];
+	        this.direction = source["direction"];
+	        this.name = source["name"];
+	        this.localPath = source["localPath"];
+	        this.remotePath = source["remotePath"];
+	        this.offset = source["offset"];
+	    }
+	}
+
+}
+
+export namespace crypto {
+	
+	export class Manager {
+	
+	
+	    static createFrom(source: any = {}) {
+	        return new Manager(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	
+	    }
+	}
+
+}
+
+export namespace ftpx {
+	
+	export class ConnectRequest {
+	    host: string;
+	    port: number;
+	    username: string;
+	    password: string;
+	    timeoutSecs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConnectRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.username = source["username"];
+	        this.password = source["password"];
+	        this.timeoutSecs = source["timeoutSecs"];
+	    }
+	}
+
+}
+
+export namespace keysx {
+	
+	export class Manager {
+	
+	
+	    static createFrom(source: any = {}) {
+	        return new Manager(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	
+	    }
+	}
+
+}
+
+export namespace localterm {
+	
+	export class SpawnOption {
+	    shell: string;
+	    distro?: string;
+	    cols?: number;
+	    rows?: number;
+	    cwd?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SpawnOption(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.shell = source["shell"];
+	        this.distro = source["distro"];
+	        this.cols = source["cols"];
+	        this.rows = source["rows"];
+	        this.cwd = source["cwd"];
+	    }
+	}
+
+}
+
+export namespace model {
+	
+	export class AppSettings {
+	    theme: string;
+	    fontSize: number;
+	    language: string;
+	    editorPath?: string;
+	    monitorInterval: number;
+	    cpuAlertThreshold: number;
+	    memoryAlertThreshold: number;
+	    x11Enabled: boolean;
+	    x11VcxsrvPath?: string;
+	    masterPasswordEnabled: boolean;
+	    rememberMasterPassword: boolean;
+	    passwordSavePolicy: string;
+	    proxyTimeout: number;
+	    clientFingerprint: string;
+	    customClientBanner: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.theme = source["theme"];
+	        this.fontSize = source["fontSize"];
+	        this.language = source["language"];
+	        this.editorPath = source["editorPath"];
+	        this.monitorInterval = source["monitorInterval"];
+	        this.cpuAlertThreshold = source["cpuAlertThreshold"];
+	        this.memoryAlertThreshold = source["memoryAlertThreshold"];
+	        this.x11Enabled = source["x11Enabled"];
+	        this.x11VcxsrvPath = source["x11VcxsrvPath"];
+	        this.masterPasswordEnabled = source["masterPasswordEnabled"];
+	        this.rememberMasterPassword = source["rememberMasterPassword"];
+	        this.passwordSavePolicy = source["passwordSavePolicy"];
+	        this.proxyTimeout = source["proxyTimeout"];
+	        this.clientFingerprint = source["clientFingerprint"];
+	        this.customClientBanner = source["customClientBanner"];
+	    }
+	}
+	export class Command {
+	    id: string;
+	    name: string;
+	    command: string;
+	    note: string;
+	    folderPath: string;
+	    sortOrder: number;
+	    createdAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Command(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.command = source["command"];
+	        this.note = source["note"];
+	        this.folderPath = source["folderPath"];
+	        this.sortOrder = source["sortOrder"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
+	export class Favorite {
+	    id: string;
+	    type: string;
+	    refId: string;
+	    sortOrder: number;
+	    createdAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Favorite(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.type = source["type"];
+	        this.refId = source["refId"];
+	        this.sortOrder = source["sortOrder"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
+	export class FileEntry {
+	    name: string;
+	    path: string;
+	    isDir: boolean;
+	    size: number;
+	    modified: string;
+	    permissions: string;
+	    owner?: string;
+	    group?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FileEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.isDir = source["isDir"];
+	        this.size = source["size"];
+	        this.modified = source["modified"];
+	        this.permissions = source["permissions"];
+	        this.owner = source["owner"];
+	        this.group = source["group"];
+	    }
+	}
+	export class KeyDeployRequest {
+	    keyId: string;
+	    host: string;
+	    port: number;
+	    username: string;
+	    password: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new KeyDeployRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.keyId = source["keyId"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.username = source["username"];
+	        this.password = source["password"];
+	    }
+	}
+	export class KeyGenerateRequest {
+	    name: string;
+	    keyType: string;
+	    bits: number;
+	    comment: string;
+	    passphrase?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new KeyGenerateRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.keyType = source["keyType"];
+	        this.bits = source["bits"];
+	        this.comment = source["comment"];
+	        this.passphrase = source["passphrase"];
+	    }
+	}
+	export class KeyMeta {
+	    id: string;
+	    name: string;
+	    keyType: string;
+	    bits: number;
+	    comment: string;
+	    fingerprint: string;
+	    publicKey: string;
+	    filename: string;
+	    createdAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new KeyMeta(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.keyType = source["keyType"];
+	        this.bits = source["bits"];
+	        this.comment = source["comment"];
+	        this.fingerprint = source["fingerprint"];
+	        this.publicKey = source["publicKey"];
+	        this.filename = source["filename"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
+	export class MacroEvent {
+	    keyChar: string;
+	    delayMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MacroEvent(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.keyChar = source["keyChar"];
+	        this.delayMs = source["delayMs"];
+	    }
+	}
+	export class MacroRecord {
+	    id: string;
+	    name: string;
+	    note: string;
+	    events: MacroEvent[];
+	    folderPath: string;
+	    sortOrder: number;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MacroRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.note = source["note"];
+	        this.events = this.convertValues(source["events"], MacroEvent);
+	        this.folderPath = source["folderPath"];
+	        this.sortOrder = source["sortOrder"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ServiceInfo {
+	    name: string;
+	    loadState: string;
+	    activeState: string;
+	    subState: string;
+	    description: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ServiceInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.loadState = source["loadState"];
+	        this.activeState = source["activeState"];
+	        this.subState = source["subState"];
+	        this.description = source["description"];
+	    }
+	}
+	export class ProcessInfo {
+	    pid: number;
+	    name: string;
+	    cpu: number;
+	    mem: number;
+	    rssKb: number;
+	    state: string;
+	    startTime: string;
+	    elapsed: string;
+	    command: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProcessInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pid = source["pid"];
+	        this.name = source["name"];
+	        this.cpu = source["cpu"];
+	        this.mem = source["mem"];
+	        this.rssKb = source["rssKb"];
+	        this.state = source["state"];
+	        this.startTime = source["startTime"];
+	        this.elapsed = source["elapsed"];
+	        this.command = source["command"];
+	    }
+	}
+	export class MonitorSnapshot {
+	    sessionId: string;
+	    cpuPercent: number;
+	    cpuCores: number[];
+	    memTotalMb: number;
+	    memUsedMb: number;
+	    memPercent: number;
+	    memAvailableMb: number;
+	    memBuffersMb: number;
+	    memCachedMb: number;
+	    memSwapTotalMb: number;
+	    memSwapUsedMb: number;
+	    memSwapPercent: number;
+	    netRxBytes: number;
+	    netTxBytes: number;
+	    netRxRate: number;
+	    netTxRate: number;
+	    netRxTotal: number;
+	    netTxTotal: number;
+	    diskTotalGb: number;
+	    diskUsedGb: number;
+	    diskPercent: number;
+	    diskInodeUsed: number;
+	    diskInodeTotal: number;
+	    diskInodePercent: number;
+	    uptimeSecs: number;
+	    load1: number;
+	    load5: number;
+	    load15: number;
+	    processes: ProcessInfo[];
+	    services: ServiceInfo[];
+	    timestamp: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MonitorSnapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sessionId = source["sessionId"];
+	        this.cpuPercent = source["cpuPercent"];
+	        this.cpuCores = source["cpuCores"];
+	        this.memTotalMb = source["memTotalMb"];
+	        this.memUsedMb = source["memUsedMb"];
+	        this.memPercent = source["memPercent"];
+	        this.memAvailableMb = source["memAvailableMb"];
+	        this.memBuffersMb = source["memBuffersMb"];
+	        this.memCachedMb = source["memCachedMb"];
+	        this.memSwapTotalMb = source["memSwapTotalMb"];
+	        this.memSwapUsedMb = source["memSwapUsedMb"];
+	        this.memSwapPercent = source["memSwapPercent"];
+	        this.netRxBytes = source["netRxBytes"];
+	        this.netTxBytes = source["netTxBytes"];
+	        this.netRxRate = source["netRxRate"];
+	        this.netTxRate = source["netTxRate"];
+	        this.netRxTotal = source["netRxTotal"];
+	        this.netTxTotal = source["netTxTotal"];
+	        this.diskTotalGb = source["diskTotalGb"];
+	        this.diskUsedGb = source["diskUsedGb"];
+	        this.diskPercent = source["diskPercent"];
+	        this.diskInodeUsed = source["diskInodeUsed"];
+	        this.diskInodeTotal = source["diskInodeTotal"];
+	        this.diskInodePercent = source["diskInodePercent"];
+	        this.uptimeSecs = source["uptimeSecs"];
+	        this.load1 = source["load1"];
+	        this.load5 = source["load5"];
+	        this.load15 = source["load15"];
+	        this.processes = this.convertValues(source["processes"], ProcessInfo);
+	        this.services = this.convertValues(source["services"], ServiceInfo);
+	        this.timestamp = source["timestamp"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class NoteRecord {
+	    id: string;
+	    title: string;
+	    content: string;
+	    folderPath: string;
+	    sortOrder: number;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new NoteRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.content = source["content"];
+	        this.folderPath = source["folderPath"];
+	        this.sortOrder = source["sortOrder"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	
+	export class ProxyRule {
+	    id: string;
+	    name: string;
+	    application: string;
+	    targetHost: string;
+	    targetPort: number;
+	    action: string;
+	    sortOrder: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyRule(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.application = source["application"];
+	        this.targetHost = source["targetHost"];
+	        this.targetPort = source["targetPort"];
+	        this.action = source["action"];
+	        this.sortOrder = source["sortOrder"];
+	    }
+	}
+	export class ServerConfig {
+	    id: string;
+	    name: string;
+	    serverType: string;
+	    description?: string;
+	    running: boolean;
+	    port: number;
+	    autoStopEnabled: boolean;
+	    autoStopSeconds: number;
+	    outputLog?: string;
+	    tftpRoot?: string;
+	    tftpBind?: string;
+	    ftpRoot?: string;
+	    ftpUsername?: string;
+	    ftpPassword?: string;
+	    ftpAllowAnonymous: boolean;
+	    ftpUtf8: boolean;
+	    ftpPromptBeforeConnect: boolean;
+	    httpRoot?: string;
+	    httpBind?: string;
+	    httpDirectoryListing: boolean;
+	    httpEnableTls: boolean;
+	    httpBasicAuthEnabled: boolean;
+	    httpBasicAuthUsername?: string;
+	    httpBasicAuthPassword?: string;
+	    sshAllowPassword: boolean;
+	    sshAllowPubkey: boolean;
+	    telnetMaxConn: number;
+	    nfsSharedDir?: string;
+	    nfsReadOnly: boolean;
+	    vncPassword?: string;
+	    vncReadOnly: boolean;
+	    cronTasks?: string;
+	    cygwinRoot?: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ServerConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.serverType = source["serverType"];
+	        this.description = source["description"];
+	        this.running = source["running"];
+	        this.port = source["port"];
+	        this.autoStopEnabled = source["autoStopEnabled"];
+	        this.autoStopSeconds = source["autoStopSeconds"];
+	        this.outputLog = source["outputLog"];
+	        this.tftpRoot = source["tftpRoot"];
+	        this.tftpBind = source["tftpBind"];
+	        this.ftpRoot = source["ftpRoot"];
+	        this.ftpUsername = source["ftpUsername"];
+	        this.ftpPassword = source["ftpPassword"];
+	        this.ftpAllowAnonymous = source["ftpAllowAnonymous"];
+	        this.ftpUtf8 = source["ftpUtf8"];
+	        this.ftpPromptBeforeConnect = source["ftpPromptBeforeConnect"];
+	        this.httpRoot = source["httpRoot"];
+	        this.httpBind = source["httpBind"];
+	        this.httpDirectoryListing = source["httpDirectoryListing"];
+	        this.httpEnableTls = source["httpEnableTls"];
+	        this.httpBasicAuthEnabled = source["httpBasicAuthEnabled"];
+	        this.httpBasicAuthUsername = source["httpBasicAuthUsername"];
+	        this.httpBasicAuthPassword = source["httpBasicAuthPassword"];
+	        this.sshAllowPassword = source["sshAllowPassword"];
+	        this.sshAllowPubkey = source["sshAllowPubkey"];
+	        this.telnetMaxConn = source["telnetMaxConn"];
+	        this.nfsSharedDir = source["nfsSharedDir"];
+	        this.nfsReadOnly = source["nfsReadOnly"];
+	        this.vncPassword = source["vncPassword"];
+	        this.vncReadOnly = source["vncReadOnly"];
+	        this.cronTasks = source["cronTasks"];
+	        this.cygwinRoot = source["cygwinRoot"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	
+	export class SessionConfig {
+	    id: string;
+	    name: string;
+	    protocol: string;
+	    host: string;
+	    port: number;
+	    username: string;
+	    authMethod: string;
+	    password?: string;
+	    privateKey?: string;
+	    passphrase?: string;
+	    parentFolderId?: string;
+	    folderPath: string;
+	    sortOrder: number;
+	    tagColor?: string;
+	    enableX11: boolean;
+	    keepAliveInterval: number;
+	    proxySessionId?: string;
+	    extra?: Record<string, string>;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SessionConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.protocol = source["protocol"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.username = source["username"];
+	        this.authMethod = source["authMethod"];
+	        this.password = source["password"];
+	        this.privateKey = source["privateKey"];
+	        this.passphrase = source["passphrase"];
+	        this.parentFolderId = source["parentFolderId"];
+	        this.folderPath = source["folderPath"];
+	        this.sortOrder = source["sortOrder"];
+	        this.tagColor = source["tagColor"];
+	        this.enableX11 = source["enableX11"];
+	        this.keepAliveInterval = source["keepAliveInterval"];
+	        this.proxySessionId = source["proxySessionId"];
+	        this.extra = source["extra"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	export class SessionFolder {
+	    id: string;
+	    name: string;
+	    parentFolderId?: string;
+	    folderPath: string;
+	    sortOrder: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SessionFolder(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.parentFolderId = source["parentFolderId"];
+	        this.folderPath = source["folderPath"];
+	        this.sortOrder = source["sortOrder"];
+	    }
+	}
+	export class SetDataDirResult {
+	    ok: boolean;
+	    migrated: number;
+	    alreadyHasData: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SetDataDirResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.migrated = source["migrated"];
+	        this.alreadyHasData = source["alreadyHasData"];
+	    }
+	}
+	export class TransferHistoryEntry {
+	    id: string;
+	    sessionId: string;
+	    serverIp: string;
+	    fileName: string;
+	    remotePath: string;
+	    localPath: string;
+	    direction: string;
+	    fileSize: number;
+	    status: string;
+	    error?: string;
+	    createdAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TransferHistoryEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.sessionId = source["sessionId"];
+	        this.serverIp = source["serverIp"];
+	        this.fileName = source["fileName"];
+	        this.remotePath = source["remotePath"];
+	        this.localPath = source["localPath"];
+	        this.direction = source["direction"];
+	        this.fileSize = source["fileSize"];
+	        this.status = source["status"];
+	        this.error = source["error"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
+	export class TunnelConfig {
+	    id: string;
+	    name: string;
+	    tunnelType: string;
+	    sshSessionId: string;
+	    localHost: string;
+	    localPort: number;
+	    remoteHost: string;
+	    remotePort: number;
+	    autoStart: boolean;
+	    autoReconnect: boolean;
+	    reconnectInterval: number;
+	    active: boolean;
+	    proxyRules: ProxyRule[];
+	    proxyDefaultAction: string;
+	    sortOrder: number;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TunnelConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.tunnelType = source["tunnelType"];
+	        this.sshSessionId = source["sshSessionId"];
+	        this.localHost = source["localHost"];
+	        this.localPort = source["localPort"];
+	        this.remoteHost = source["remoteHost"];
+	        this.remotePort = source["remotePort"];
+	        this.autoStart = source["autoStart"];
+	        this.autoReconnect = source["autoReconnect"];
+	        this.reconnectInterval = source["reconnectInterval"];
+	        this.active = source["active"];
+	        this.proxyRules = this.convertValues(source["proxyRules"], ProxyRule);
+	        this.proxyDefaultAction = source["proxyDefaultAction"];
+	        this.sortOrder = source["sortOrder"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class TunnelRunState {
+	    id: string;
+	    running: boolean;
+	    pid?: number;
+	    localPort?: number;
+	    error?: string;
+	    startTime?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TunnelRunState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.running = source["running"];
+	        this.pid = source["pid"];
+	        this.localPort = source["localPort"];
+	        this.error = source["error"];
+	        this.startTime = source["startTime"];
+	    }
+	}
+
+}
+
+export namespace rdpx {
+	
+	export class Request {
+	    host: string;
+	    port: number;
+	    username: string;
+	    password: string;
+	    fullscreen: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Request(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.username = source["username"];
+	        this.password = source["password"];
+	        this.fullscreen = source["fullscreen"];
+	    }
+	}
+
+}
+
+export namespace serialx {
+	
+	export class ListItem {
+	    name: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ListItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	    }
+	}
+	export class PortOption {
+	    port: string;
+	    baudRate: number;
+	    dataBits: number;
+	    parity: string;
+	    stopBits: string;
+	    flowControl: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortOption(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.port = source["port"];
+	        this.baudRate = source["baudRate"];
+	        this.dataBits = source["dataBits"];
+	        this.parity = source["parity"];
+	        this.stopBits = source["stopBits"];
+	        this.flowControl = source["flowControl"];
+	    }
+	}
+
+}
+
+export namespace sshx {
+	
+	export class ConnManager {
+	
+	
+	    static createFrom(source: any = {}) {
+	        return new ConnManager(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	
+	    }
+	}
+	export class ConnectRequest {
+	    host: string;
+	    port: number;
+	    username: string;
+	    authMethod: string;
+	    password?: string;
+	    privateKey?: string;
+	    passphrase?: string;
+	    timeoutSecs: number;
+	    keepAliveSecs: number;
+	    proxySessionId?: string;
+	    clientVersion?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConnectRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.username = source["username"];
+	        this.authMethod = source["authMethod"];
+	        this.password = source["password"];
+	        this.privateKey = source["privateKey"];
+	        this.passphrase = source["passphrase"];
+	        this.timeoutSecs = source["timeoutSecs"];
+	        this.keepAliveSecs = source["keepAliveSecs"];
+	        this.proxySessionId = source["proxySessionId"];
+	        this.clientVersion = source["clientVersion"];
+	    }
+	}
+
+}
+
+export namespace store {
+	
+	export class Store {
+	
+	
+	    static createFrom(source: any = {}) {
+	        return new Store(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	
+	    }
+	}
+
+}
+
+export namespace transfer {
+	
+	export class Snapshot {
+	    id: string;
+	    name: string;
+	    sessionId: string;
+	    serverIp: string;
+	    direction: string;
+	    localPath: string;
+	    remotePath: string;
+	    totalBytes: number;
+	    transferredBytes: number;
+	    status: string;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Snapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.sessionId = source["sessionId"];
+	        this.serverIp = source["serverIp"];
+	        this.direction = source["direction"];
+	        this.localPath = source["localPath"];
+	        this.remotePath = source["remotePath"];
+	        this.totalBytes = source["totalBytes"];
+	        this.transferredBytes = source["transferredBytes"];
+	        this.status = source["status"];
+	        this.error = source["error"];
+	    }
+	}
+
+}
+

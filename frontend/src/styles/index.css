@@ -1,0 +1,106 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --tl-bg: #0B0F14;
+  --tl-panel: #121822;
+  --tl-raised: #1A2230;
+  --tl-line: #232D3F;
+  --tl-primary: #3D8BFF;
+  --tl-accent: #2DD4BF;
+  --tl-text: #E5EAF3;
+  --tl-text-sub: #8B95A7;
+  --tl-text-dim: #5B6472;
+}
+
+html,
+body,
+#app {
+  height: 100vh;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--tl-bg);
+  color: var(--tl-text);
+  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  user-select: none;
+}
+
+#app {
+  position: relative;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* 无边框窗口拖拽 */
+.drag {
+  -webkit-app-region: drag;
+}
+
+.no-drag,
+button,
+input,
+[data-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: #26303F;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #2E3A4C;
+}
+::-webkit-scrollbar-corner,
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 文本工具 */
+.tl-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 呼吸圆点(连接状态) */
+@keyframes tl-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.tl-breathe {
+  animation: tl-breathe 1.6s ease-in-out infinite;
+}
+
+/* ---- 亮色主题: 用 CSS 变量覆盖结构色(Tailwind 类由后代选择器提升优先级) ---- */
+.light-theme {
+  --tl-bg: #f3f6fa;
+  --tl-panel: #ffffff;
+  --tl-raised: #e9eef4;
+  --tl-line: #d5dee8;
+  --tl-text: #1f2a3a;
+  --tl-text-sub: #55627a;
+  --tl-text-dim: #8a96a9;
+}
+
+.light-theme .bg-canvas { background-color: #f3f6fa; }
+.light-theme .bg-panel { background-color: #ffffff; }
+.light-theme .bg-raised { background-color: #e9eef4; }
+.light-theme .border-line { border-color: #d5dee8; }
+.light-theme .text-text-main { color: #1f2a3a; }
+.light-theme .text-text-sub { color: #55627a; }
+.light-theme .text-text-dim { color: #8a96a9; }
+.light-theme .bg-black\/40,
+.light-theme .bg-black\/60 { background-color: rgba(31, 42, 58, 0.35); }
+.light-theme ::-webkit-scrollbar-thumb { background: #c3cdd9; }
+.light-theme ::-webkit-scrollbar-thumb:hover { background: #aebccd; }

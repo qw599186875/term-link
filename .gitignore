@@ -1,0 +1,41 @@
+# Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+backend/**/*.test
+build/bin/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/src/**/*.js.map
+frontend/*.local
+frontend/.vite/
+
+# Wails
+build/bin/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Logs & data
+*.log
+logs/
+data/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Temp
+*.tmp
+
+# Agent local data
+.codebuddy/

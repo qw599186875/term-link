@@ -1,0 +1,124 @@
+<script lang="ts" setup>
+import {computed, ref} from 'vue'
+import {Bot, FolderOpen} from 'lucide-vue-next'
+import SftpPanel from '@/components/sftp/SftpPanel.vue'
+import ResizableSplit from '@/components/common/ResizableSplit.vue'
+import {useUiStore} from '@/stores/ui'
+
+type TabKey = 'sftp' | 'ai'
+const tab = ref<TabKey>('sftp')
+const ui = useUiStore()
+
+const tabs: {key: TabKey; label: string; icon: typeof FolderOpen}[] = [
+  {key: 'sftp', label: 'SFTP', icon: FolderOpen},
+  {key: 'ai', label: 'AI', icon: Bot}
+]
+
+defineProps<{sessionId: string}>()
+
+const visible = computed(() => ui.sftpPanelVisible)
+const contentWidth = computed(() => ui.sftpPanelWidth)
+
+/** 激活态：仅当面板展开且为当前 tab（与原版折叠时无高亮一致）。 */
+function isActive(k: TabKey): boolean {
+  return visible.value && tab.value === k
+}
+
+function selectTab(k: TabKey) {
+  if (visible.value && tab.value === k) {
+    // 再次点击当前 tab → 折叠为仅竖条
+    ui.toggleSftpPanel()
+  } else {
+    tab.value = k
+    if (!visible.value) ui.toggleSftpPanel()
+  }
+}
+</script>
+
+<template>
+  <div class="flex h-full shrink-0 items-stretch">
+    <!-- 拖拽把手(仅展开, 常驻挂载) -->
+    <ResizableSplit
+      v-show="visible"
+      orientation="h"
+      :model-value="ui.sftpPanelWidth"
+      storage-key="sftpWidth"
+      :min="280"
+      :max="900"
+      @update:model-value="ui.setSftpPanelWidth($event)"
+    />
+
+    <!-- 内容面板(常驻挂载, v-show 仅控制显隐, 保留文件路径/列表等状态) -->
+    <div
+      v-show="visible"
+      class="flex h-full min-w-0 flex-col border-l border-line bg-panel"
+      :style="{width: contentWidth + 'px'}"
+    >
+      <!-- SFTP 内容: 始终挂载, 避免切换 tab / 折叠后重新加载回根路径 -->
+      <div v-show="tab === 'sftp'" class="h-full min-h-0 flex-1 overflow-hidden">
+        <SftpPanel :session-id="sessionId"/>
+      </div>
+      <!-- AI 内容 -->
+      <div
+        v-show="tab === 'ai'"
+        class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
+      >
+        <Bot :size="36" class="text-text-dim"/>
+        <div class="text-xs text-text-dim">
+          AI 助手（占位）— 接入后可使用
+        </div>
+      </div>
+    </div>
+
+    <!-- 最右缘垂直 tab 条(恒显) -->
+    <div
+      class="flex w-[36px] shrink-0 flex-col items-stretch border-l border-line bg-panel py-2"
+      title="SFTP / AI 切换"
+    >
+      <button
+        v-for="t in tabs"
+        :key="t.key"
+        class="vtab"
+        :class="isActive(t.key) ? 'active' : ''"
+        :title="t.key === 'sftp' ? '文件管理(SFTP)' : 'AI 助手'"
+        @click="selectTab(t.key)"
+      >
+        <component :is="t.icon" :size="15"/>
+        <span>{{ t.label }}</span>
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.vtab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  height: 48px;
+  flex: none;
+  background: transparent;
+  border: 0;
+  border-left: 2px solid transparent;
+  color: var(--tl-text-sub);
+  cursor: pointer;
+  user-select: none;
+}
+.vtab span {
+  font-size: 10px;
+  line-height: 1;
+}
+.vtab:hover {
+  color: var(--tl-text-main);
+  background: rgba(255, 255, 255, 0.05);
+}
+.vtab.active {
+  border-left-color: var(--tl-primary);
+  background: linear-gradient(90deg, rgba(61, 139, 255, 0.16), rgba(61, 139, 255, 0.04));
+  color: var(--tl-primary);
+}
+</style>

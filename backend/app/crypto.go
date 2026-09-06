@@ -1,0 +1,183 @@
+package app
+
+import (
+	"errors"
+
+	"termlink/backend/crypto"
+)
+
+// CryptoStatusResult crypto_status 返回。
+type CryptoStatusResult struct {
+	HasMaster  bool `json:"hasMaster"`
+	IsUnlocked bool `json:"isUnlocked"`
+}
+
+var errNoMaster = errors.New("尚未设置主密码")
+
+// CryptoStatus 查询主密码状态。
+func (a *App) CryptoStatus() (CryptoStatusResult, error) {
+	return CryptoStatusResult{
+		HasMaster:  a.store.HasCryptoMeta(),
+		IsUnlocked: a.crypto.IsUnlocked(),
+	}, nil
+}
+
+// CryptoSetup 设置主密码。
+func (a *App) CryptoSetup(password string) error {
+	if a.store.HasCryptoMeta() {
+		return errors.New("主密码已设置, 请使用解锁")
+	}
+	meta, err := a.crypto.SetupMasterPassword(password)
+	if err != nil {
+		return err
+	}
+	return a.store.SaveCryptoMeta(meta)
+}
+
+// CryptoUnlock 解锁。
+func (a *App) CryptoUnlock(password string) error {
+	meta, err := a.store.LoadCryptoMeta()
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		return errNoMaster
+	}
+	if err := a.crypto.Unlock(password, meta); err != nil {
+		return err
+	}
+	return a.maybeApplyRememberPreference()
+}
+
+// CryptoLock 锁定。
+func (a *App) CryptoLock() error {
+	a.crypto.Lock()
+	return nil
+}
+
+// CryptoChangePassword 修改主密码(重加密全部会话敏感字段)。
+func (a *App) CryptoChangePassword(oldPassword, newPassword string) error {
+	meta, err := a.store.LoadCryptoMeta()
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		return errNoMaster
+	}
+	if err := a.crypto.Unlock(oldPassword, meta); err != nil {
+		return err
+	}
+	// 用旧密钥解密全部敏感字段为明文。
+	sessions := a.store.Sessions()
+	for i := range sessions {
+		if err := a.decryptSensitive(&sessions[i]); err != nil {
+			return err
+		}
+	}
+	// 设置新主密码(内存密钥切换为新密钥)。
+	newMeta, err := a.crypto.SetupMasterPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	// 重新加密并保存。
+	for i := range sessions {
+		if err := a.encryptSensitive(&sessions[i]); err != nil {
+			return err
+		}
+	}
+	if err := a.store.SaveSessions(sessions); err != nil {
+		return err
+	}
+	// 记住的旧 token 失效。
+	a.crypto.ForgetPassword(newMeta)
+	return a.store.SaveCryptoMeta(newMeta)
+}
+
+// CryptoRemove 移除主密码(全部敏感字段解密为明文存储)。
+func (a *App) CryptoRemove() error {
+	if !a.store.HasCryptoMeta() {
+		return nil
+	}
+	if !a.crypto.IsUnlocked() {
+		return crypto.ErrLocked
+	}
+	sessions := a.store.Sessions()
+	for i := range sessions {
+		if err := a.decryptSensitive(&sessions[i]); err != nil {
+			return err
+		}
+	}
+	if err := a.store.SaveSessions(sessions); err != nil {
+		return err
+	}
+	if err := a.store.DeleteCryptoMeta(); err != nil {
+		return err
+	}
+	a.crypto.Lock()
+	return nil
+}
+
+// CryptoVerify 校验密码。
+func (a *App) CryptoVerify(password string) (bool, error) {
+	meta, err := a.store.LoadCryptoMeta()
+	if err != nil || meta == nil {
+		return false, errNoMaster
+	}
+	return a.crypto.VerifyPassword(password, meta)
+}
+
+// CryptoRemember 记住主密码。
+func (a *App) CryptoRemember(password string) error {
+	meta, err := a.store.LoadCryptoMeta()
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		return errNoMaster
+	}
+	if err := a.crypto.RememberPassword(password, meta); err != nil {
+		return err
+	}
+	return a.store.SaveCryptoMeta(meta)
+}
+
+// CryptoForget 清除记住状态。
+func (a *App) CryptoForget() error {
+	meta, err := a.store.LoadCryptoMeta()
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		return nil
+	}
+	a.crypto.ForgetPassword(meta)
+	return a.store.SaveCryptoMeta(meta)
+}
+
+// CryptoAutoUnlock 启动时自动解锁。
+func (a *App) CryptoAutoUnlock() error {
+	meta, err := a.store.LoadCryptoMeta()
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		return nil
+	}
+	if err := a.crypto.AutoUnlock(meta); err != nil {
+		return err
+	}
+	return a.maybeApplyRememberPreference()
+}
+
+// maybeApplyRememberPreference 使 settings.rememberMasterPassword 与后端一致。
+func (a *App) maybeApplyRememberPreference() error {
+	meta, err := a.store.LoadCryptoMeta()
+	if err != nil {
+		return err
+	}
+	remembered := meta != nil && a.crypto.IsRemembered(meta)
+	st := a.store.Settings()
+	st.MasterPasswordEnabled = a.store.HasCryptoMeta()
+	st.RememberMasterPassword = remembered
+	return a.store.SaveSettings(st)
+}

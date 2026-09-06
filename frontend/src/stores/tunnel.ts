@@ -1,0 +1,66 @@
+import {defineStore} from 'pinia'
+import {computed, reactive, ref} from 'vue'
+import {
+  TunnelAdd, TunnelDelete, TunnelList, TunnelStart, TunnelStartAll, TunnelStates,
+  TunnelStop, TunnelStopAll, TunnelUpdate
+} from '@/bridge'
+import {model} from '../../wailsjs/go/models'
+
+type TunnelConfig = model.TunnelConfig
+type TunnelRunState = model.TunnelRunState
+
+/** 隧道配置与运行状态(运行状态由 TunnelStates 轮询)。 */
+export const useTunnelStore = defineStore('tunnel', () => {
+  const list = ref<TunnelConfig[]>([])
+  const states = reactive<Record<string, TunnelRunState>>({})
+  const ready = ref(false)
+
+  const runningCount = computed(() => Object.values(states).filter((s) => s.running).length)
+
+  async function loadConfig() {
+    list.value = (await TunnelList()) ?? []
+    ready.value = true
+  }
+
+  async function save(item: TunnelConfig, isNew: boolean) {
+    if (isNew) await TunnelAdd(item)
+    else await TunnelUpdate(item)
+    await loadConfig()
+  }
+
+  async function remove(id: string) {
+    await TunnelDelete(id)
+    await loadConfig()
+  }
+
+  async function refreshStates() {
+    const arr = (await TunnelStates()) ?? []
+    const keys = new Set(arr.map((s) => s.id))
+    for (const k of Object.keys(states)) if (!keys.has(k)) delete states[k]
+    for (const s of arr) states[s.id] = s
+  }
+
+  async function toggle(id: string) {
+    if (states[id]?.running) {
+      await TunnelStop(id)
+    } else {
+      await TunnelStart(id)
+    }
+    await refreshStates()
+  }
+
+  async function startAll() {
+    await TunnelStartAll()
+    await refreshStates()
+  }
+
+  async function stopAll() {
+    await TunnelStopAll()
+    await refreshStates()
+  }
+
+  return {
+    list, states, ready, runningCount,
+    loadConfig, save, remove, refreshStates, toggle, startAll, stopAll
+  }
+})

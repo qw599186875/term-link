@@ -1,0 +1,97 @@
+// Package events 定义后端 -> 前端的事件名常量与负载结构，
+// 与前端 bridge/events.ts 一一对应。
+package events
+
+// 事件名常量。
+const (
+	SshStatus      = "ssh-status"
+	SshData        = "ssh-data"
+	SshAuthRequest = "ssh-auth-info-request"
+
+	TransferProgress = "transfer-progress"
+
+	LocalTermData   = "local-term-data"
+	LocalTermStatus = "local-term-status"
+
+	TelnetData   = "telnet-data"
+	TelnetStatus = "telnet-status"
+
+	SerialData   = "serial-data"
+	SerialStatus = "serial-status"
+
+	MonitorData = "monitor-data"
+	ServerLog   = "server-log"
+)
+
+// SshStatusPayload ssh-status 负载。
+type SshStatusPayload struct {
+	ConnectionID string `json:"connectionId"`
+	SessionID    string `json:"sessionId"`
+	Status       string `json:"status"`
+	Message      string `json:"message,omitempty"`
+}
+
+// TerminalDataPayload ssh-data 负载。Data 序列化为 base64(Go 默认 []byte JSON 规则)，
+// 前端解码为 Uint8Array 写入 xterm。
+type TerminalDataPayload struct {
+	ConnectionID string `json:"connectionId"`
+	SessionID    string `json:"sessionId"`
+	Data         []byte `json:"data"`
+}
+
+// AuthPromptItem 键盘交互认证提示项。
+type AuthPromptItem struct {
+	Prompt string `json:"prompt"`
+	Echo   bool   `json:"echo"`
+}
+
+// AuthInfoPayload ssh-auth-info-request 负载。
+type AuthInfoPayload struct {
+	RequestID    string           `json:"requestId"`
+	Name         string           `json:"name"`
+	Instructions string           `json:"instructions"`
+	Prompts      []AuthPromptItem `json:"prompts"`
+}
+
+// LocalTermDataPayload local-term-data 负载。
+type LocalTermDataPayload struct {
+	TerminalID string `json:"terminalId"`
+	Data       []byte `json:"data"`
+}
+
+// LocalTermStatusPayload local-term-status 负载。
+// Status: "started" | "exited" | "error"
+type LocalTermStatusPayload struct {
+	TerminalID string `json:"terminalId"`
+	Status     string `json:"status"`
+	Message    string `json:"message,omitempty"`
+	ExitCode   *int32 `json:"exitCode,omitempty"`
+}
+
+// TelnetDataPayload telnet-data 负载。
+type TelnetDataPayload struct {
+	SessionID string `json:"sessionId"`
+	Data      []byte `json:"data"`
+}
+
+// TelnetStatusPayload telnet-status 负载。
+// Status: "connected" | "disconnected" | "error"
+type TelnetStatusPayload struct {
+	SessionID string `json:"sessionId"`
+	Status    string `json:"status"`
+	Message   string `json:"message,omitempty"`
+}
+
+// SerialDataPayload serial-data 负载。
+type SerialDataPayload struct {
+	SessionID string `json:"sessionId"`
+	Data      []byte `json:"data"`
+}
+
+// SerialStatusPayload serial-status 负载。
+// Status: "connected" | "disconnected" | "error"
+type SerialStatusPayload struct {
+	SessionID string `json:"sessionId"`
+	Status    string `json:"status"`
+	Message   string `json:"message,omitempty"`
+}
