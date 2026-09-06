@@ -470,9 +470,12 @@ async function onDropInto(folderId: string, ev: DragEvent) {
           @contextmenu.stop.prevent="ctx($event, row)"
         >
           <span
-            class="flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-[9px] font-bold text-black"
-            :style="{background: protocolMeta(row.protocol || 'ssh').color}"
-          >{{ (row.protocol || 'ssh').slice(0, 3).toUpperCase() }}</span>
+            class="flex h-4 w-4 shrink-0 items-center justify-center"
+            :title="protocolMeta(row.protocol || 'ssh').label"
+            :style="{color: protocolMeta(row.protocol || 'ssh').color}"
+          >
+            <component :is="protocolMeta(row.protocol || 'ssh').icon" :size="14"/>
+          </span>
           <span class="tl-ellipsis flex-1 text-text-2">{{ row.name }}</span>
           <Star
             :size="12"

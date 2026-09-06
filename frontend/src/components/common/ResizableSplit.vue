@@ -8,13 +8,19 @@ interface Props {
   storageKey?: string
   min?: number
   max?: number
+  /**
+   * 停靠在右侧/下侧的边栏拖动: 手把位于面板左侧/上侧边界,
+   * 鼠标向右/下移动对应面板变窄/变矮, 需取反向增量, 否则拖动方向与鼠标相反。
+   */
+  reverse?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   orientation: 'h',
   defaultSize: 400,
   min: 60,
-  max: 1200
+  max: 1200,
+  reverse: false
 })
 const emit = defineEmits<{'update:modelValue': [v: number]}>()
 
@@ -52,7 +58,8 @@ function onDown(ev: PointerEvent) {
   function onMove(e: PointerEvent) {
     const cur = props.orientation === 'h' ? e.clientX : e.clientY
     const delta = cur - start
-    let ns = props.orientation === 'h' ? startSize + delta : startSize - delta
+    // 默认: 水平面板向右增宽, 垂直面板向下增高; reverse 时取反(右侧/下侧停靠)
+    let ns = startSize + delta * (props.orientation === 'h' ? 1 : -1) * (props.reverse ? -1 : 1)
     ns = Math.max(props.min, Math.min(props.max, ns))
     size.value = ns
     emit('update:modelValue', ns)

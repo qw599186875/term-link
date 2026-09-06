@@ -235,7 +235,9 @@ function close() {
             : 'border-transparent text-text-sub hover:bg-white/5'"
           @click="onProtocolChange(p.key)"
         >
-          <span class="h-2 w-2 rounded-full" :style="{background: p.color}"/>
+          <span class="flex h-4 w-4 shrink-0 items-center justify-center" :style="{color: p.color}">
+            <component :is="p.icon" :size="15"/>
+          </span>
           {{ p.label }}
         </button>
       </div>

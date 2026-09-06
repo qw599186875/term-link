@@ -37,7 +37,7 @@ function selectTab(k: TabKey) {
 
 <template>
   <div class="flex h-full shrink-0 items-stretch">
-    <!-- 拖拽把手(仅展开, 常驻挂载) -->
+    <!-- 拖拽把手(仅展开, 常驻挂载); 右停靠面板, reverse 使拖动方向跟随鼠标 -->
     <ResizableSplit
       v-show="visible"
       orientation="h"
@@ -45,6 +45,7 @@ function selectTab(k: TabKey) {
       storage-key="sftpWidth"
       :min="280"
       :max="900"
+      reverse
       @update:model-value="ui.setSftpPanelWidth($event)"
     />
 
