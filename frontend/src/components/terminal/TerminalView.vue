@@ -1,16 +1,17 @@
 <script lang="ts" setup>
-import {nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {Terminal} from '@xterm/xterm'
 import {FitAddon} from '@xterm/addon-fit'
 import {WebLinksAddon} from '@xterm/addon-web-links'
 import {WebglAddon} from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
 import {NButton, NInput, NModal} from 'naive-ui'
-import {LoaderCircle, PlugZap, X} from 'lucide-vue-next'
+import {Activity, LoaderCircle, PlugZap, X} from 'lucide-vue-next'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {useMacroStore} from '@/stores/macro'
 import {useUiStore} from '@/stores/ui'
+import {useMonitorStore} from '@/stores/monitor'
 import {resolveClientVersion} from '@/utils/fingerprint'
 import type {TabPane} from '@/stores/tab'
 import {getTarget} from '@/utils/transient'
@@ -25,6 +26,8 @@ import {
 } from '@/bridge'
 import type {AuthInfoPayload} from '@/types/events'
 import SshSidePanel from '@/components/sidebar/SshSidePanel.vue'
+import MiniMonitorBar from '@/components/monitor/MiniMonitorBar.vue'
+import MonitorDetailDialog from '@/components/monitor/MonitorDetailDialog.vue'
 
 const props = defineProps<{pane: TabPane; active: boolean}>()
 
@@ -32,6 +35,7 @@ const sessionStore = useSessionStore()
 const tabStore = useTabStore()
 const macroRec = useMacroStore()
 const uiStore = useUiStore()
+const monitorStore = useMonitorStore()
 
 const host = ref<HTMLDivElement | null>(null)
 const state = ref<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting')
@@ -254,6 +258,51 @@ function retry() {
   void start()
 }
 
+/* ---- 会话监控(仅 SSH 连接可开启, 默认关闭) ---- */
+const detailOpen = ref(false)
+const isSshSession = computed(() => engine() === 'ssh' && props.pane.kind === 'session')
+const isConnected = computed(() => state.value === 'connected')
+const monitorEntry = computed(() => monitorStore.states[connId])
+const monitorOn = computed(() => !!monitorEntry.value?.enabled)
+const canStartMonitor = computed(() => isSshSession.value && isConnected.value)
+
+/** 开启监控: 初始化采样槽并立即采样(前台时)。 */
+function enableMonitor() {
+  monitorStore.openMonitor(connId, groupId)
+  monitorStore.setEnabled(connId, true)
+  monitorStore.setVisible(connId, props.active)
+}
+
+/** 关闭监控并收起详情(断开由 watch 统一停止)。 */
+function disableMonitor() {
+  monitorStore.setEnabled(connId, false)
+  detailOpen.value = false
+}
+
+watch(
+  () => state.value,
+  (s) => {
+    if (engine() !== 'ssh') return
+    if (s === 'connected') {
+      // 建立采样槽(不自动开启), 恢复可见性状态
+      monitorStore.openMonitor(connId, groupId)
+      monitorStore.setVisible(connId, props.active)
+    } else {
+      // 断开/失败: 停止轮询并释放, 收起详情
+      monitorStore.stopMonitor(connId)
+      detailOpen.value = false
+    }
+  }
+)
+
+watch(
+  () => props.active,
+  (v) => {
+    // 标签切换前台/后台: 后台暂停轮询, 回前台继续
+    monitorStore.setVisible(connId, v)
+  }
+)
+
 onMounted(async () => {
   term = new Terminal({
     cursorBlink: true,
@@ -286,6 +335,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  monitorStore.stopMonitor(connId)
   void shutdown()
   term?.dispose()
   term = null
@@ -324,10 +374,21 @@ if (typeof ResizeObserver !== 'undefined') {
 </script>
 
 <template>
-  <div class="relative flex h-full w-full overflow-hidden bg-[#070A0E]">
-    <!-- 终端主体 -->
-    <div class="relative min-w-0 flex-1">
-      <div ref="host" class="absolute inset-0"/>
+  <!-- 纵向: 上(终端+右侧栏) + 下(可选的简版监控条), 监控条挤压终端高度由 ResizeObserver 自动 fit -->
+  <div class="relative flex h-full w-full flex-col overflow-hidden bg-[#070A0E]">
+    <div class="relative flex min-h-0 flex-1 flex-row overflow-hidden">
+      <!-- 终端主体 -->
+      <div class="relative min-w-0 flex-1">
+        <div ref="host" class="absolute inset-0"/>
+        <!-- 监控开关(SSH 已连接未开启时悬浮, 终端列右上) -->
+        <button
+          v-if="canStartMonitor && !monitorOn"
+          class="absolute right-2 top-2 z-20 flex items-center gap-1 rounded-full border border-primary/40 bg-primary/15 px-2 py-0.5 text-[10px] text-primary shadow transition hover:bg-primary/25"
+          title="开启会话监控(每 3s 采集, 简版条显示在底部)"
+          @click="enableMonitor"
+        >
+          <Activity :size="11"/> 监控
+        </button>
       <!-- 连接中遮罩 -->
       <div
         v-if="state === 'connecting'"
@@ -361,8 +422,21 @@ if (typeof ResizeObserver !== 'undefined') {
       </div>
     </div>
 
-    <!-- 右侧分栏(SFTP/AI) — 仅当 SSH 且已建立连接或串口本地终端时显示 -->
-    <SshSidePanel v-if="engine() === 'ssh'" :session-id="groupId"/>
+      <!-- 右侧分栏(SFTP/AI) — 仅 SSH 显示 -->
+      <SshSidePanel v-if="engine() === 'ssh'" :session-id="groupId"/>
+    </div>
+
+    <!-- 底部简版监控条(仅 SSH 开启后显示) -->
+    <MiniMonitorBar
+      v-if="monitorOn && monitorEntry"
+      :conn-id="connId"
+      :label="pane.title"
+      @detail="detailOpen = true"
+      @close="disableMonitor"
+    />
+
+    <!-- 监控详情(点底部条打开; 也可从「工具→远程监控」入口打开选择模式) -->
+    <MonitorDetailDialog v-model:show="detailOpen" :conn-id="connId" :session-id="groupId" :title="pane.title"/>
 
     <!-- 认证交互弹窗 -->
     <n-modal

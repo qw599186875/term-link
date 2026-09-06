@@ -163,6 +163,8 @@ export function MonitorSample(arg1:string,arg2:string):Promise<model.MonitorSnap
 
 export function MonitorServiceAction(arg1:string,arg2:string,arg3:string):Promise<string>;
 
+export function MonitorServiceStatus(arg1:string,arg2:string):Promise<string>;
+
 export function NetNslookup(arg1:string):Promise<string>;
 
 export function NetPing(arg1:string):Promise<string>;

@@ -1,0 +1,97 @@
+<script lang="ts" setup>
+import {computed} from 'vue'
+import {Activity, ChevronRight, X} from 'lucide-vue-next'
+import {useMonitorStore} from '@/stores/monitor'
+import {fmtBytes, fmtDur, pct, clampPct} from '@/utils/monfmt'
+
+/** SSH 内容面板底部简版监控条: 展示最近一次快照, 点击进入详细监控。 */
+const props = defineProps<{
+  connId: string
+  /** 显示名: 会话标题/主机 */
+  label?: string
+}>()
+const emit = defineEmits<{detail: []; close: []}>()
+
+const monitor = useMonitorStore()
+const st = computed(() => monitor.states[props.connId])
+const snap = computed(() => st.value?.snap || null)
+
+/** 除根分区外占用最高的分区(用于快速提示多分区压力) */
+const busyDisk = computed(() => {
+  const list = snap.value?.disks || []
+  let top = null as {mount: string; percent: number} | null
+  for (const d of list) {
+    if (d.mount === '/') continue
+    if (!top || (d.percent || 0) > top.percent) top = {mount: d.mount, percent: d.percent || 0}
+  }
+  return top && top.percent >= 70 ? top : null
+})
+</script>
+
+<template>
+  <div
+    class="group flex h-[26px] shrink-0 cursor-pointer select-none items-center gap-1 overflow-hidden border-t border-line bg-panel px-2 text-[11px] text-text-sub transition-colors hover:bg-raised/70"
+    title="点击查看监控详情"
+    @click="emit('detail')"
+  >
+    <Activity :size="11" class="shrink-0 text-primary"/>
+    <span class="shrink-0 font-semibold text-text-main">{{ label || '监控' }}</span>
+
+    <span class="mx-1 h-3.5 w-px shrink-0 bg-line"/>
+
+    <!-- CPU -->
+    <span class="flex shrink-0 items-center gap-1" title="CPU">
+      <span class="text-text-dim">CPU</span>
+      <span class="w-9 text-right text-text-2">{{ snap ? pct(snap.cpuPercent) : '—' }}</span>
+    </span>
+    <!-- 内存 -->
+    <span class="flex shrink-0 items-center gap-1" :title="snap ? `${(snap.memUsedMb ?? 0).toFixed(0)}/${(snap.memTotalMb ?? 0).toFixed(0)} MB` : '内存'">
+      <span class="text-text-dim">内存</span>
+      <span class="w-9 text-right" :class="(snap?.memPercent ?? 0) > 85 ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.memPercent) : '—' }}</span>
+    </span>
+    <!-- 磁盘(根) -->
+    <span class="flex shrink-0 items-center gap-1" title="磁盘">
+      <span class="text-text-dim">磁盘</span>
+      <span class="w-9 text-right" :class="(snap?.diskPercent ?? 0) > 85 ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.diskPercent) : '—' }}</span>
+    </span>
+    <!-- 多分区压力提示 -->
+    <span v-if="busyDisk" class="flex shrink-0 items-center gap-0.5 text-[10px] text-text-dim">
+      <span class="text-text-dim">/{{ busyDisk.mount }}</span>
+      <span :class="busyDisk.percent > 85 ? 'text-danger' : 'text-warn'">{{ pct(busyDisk.percent) }}</span>
+    </span>
+    <!-- 网络 -->
+    <span class="flex shrink-0 items-center gap-1" title="网络速率(上/下行)">
+      <span class="text-text-dim">↓</span>
+      <span class="shrink-0 text-text-2">{{ snap ? fmtBytes(snap.netRxRate) + '/s' : '—' }}</span>
+      <span class="text-text-dim">↑</span>
+      <span class="shrink-0 text-text-2">{{ snap ? fmtBytes(snap.netTxRate) + '/s' : '—' }}</span>
+    </span>
+    <!-- 负载 -->
+    <span class="hidden shrink-0 text-text-dim lg:inline" title="负载 1/5/15 分钟">
+      {{ snap ? `负载 ${(snap.load1 ?? 0).toFixed(2)}/${(snap.load5 ?? 0).toFixed(2)}/${(snap.load15 ?? 0).toFixed(2)}` : '负载 —' }}
+    </span>
+    <!-- 运行时长 -->
+    <span class="hidden shrink-0 text-text-dim xl:inline">
+      运行 {{ snap ? fmtDur(snap.uptimeSecs ?? 0) : '—' }}
+    </span>
+
+    <!-- 迷你进度条(CPU)作视觉点缀 -->
+    <span class="ml-1 hidden h-1 w-14 shrink-0 overflow-hidden rounded bg-overlay/30 sm:block">
+      <span class="block h-full bg-primary transition-all" :style="{width: clampPct(snap?.cpuPercent) + '%'}"/>
+    </span>
+
+    <span class="flex min-w-0 flex-1"/>
+
+    <span v-if="st?.error" class="shrink-0 truncate text-[10px] text-danger" :title="st.error">{{ st.error }}</span>
+    <button
+      class="flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-text-sub opacity-0 transition group-hover:opacity-100 hover:bg-primary/10 hover:text-primary"
+      @click.stop="emit('detail')"
+    >详情 <ChevronRight :size="10"/></button>
+    <button
+      class="flex shrink-0 items-center justify-center rounded text-text-dim opacity-0 transition group-hover:opacity-100 hover:bg-danger/15 hover:text-danger"
+      style="height: 18px; width: 18px"
+      title="关闭监控"
+      @click.stop="emit('close')"
+    ><X :size="12"/></button>
+  </div>
+</template>

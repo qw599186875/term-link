@@ -302,6 +302,10 @@ export function MonitorServiceAction(arg1, arg2, arg3) {
   return window['go']['app']['App']['MonitorServiceAction'](arg1, arg2, arg3);
 }
 
+export function MonitorServiceStatus(arg1, arg2) {
+  return window['go']['app']['App']['MonitorServiceStatus'](arg1, arg2);
+}
+
 export function NetNslookup(arg1) {
   return window['go']['app']['App']['NetNslookup'](arg1);
 }

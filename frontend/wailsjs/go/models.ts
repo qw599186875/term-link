@@ -222,6 +222,26 @@ export namespace model {
 	        this.createdAt = source["createdAt"];
 	    }
 	}
+	export class DiskInfo {
+	    mount: string;
+	    fsType: string;
+	    totalGb: number;
+	    usedGb: number;
+	    percent: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new DiskInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mount = source["mount"];
+	        this.fsType = source["fsType"];
+	        this.totalGb = source["totalGb"];
+	        this.usedGb = source["usedGb"];
+	        this.percent = source["percent"];
+	    }
+	}
 	export class Favorite {
 	    id: string;
 	    type: string;
@@ -400,6 +420,7 @@ export namespace model {
 	    activeState: string;
 	    subState: string;
 	    description: string;
+	    enabled: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ServiceInfo(source);
@@ -412,6 +433,7 @@ export namespace model {
 	        this.activeState = source["activeState"];
 	        this.subState = source["subState"];
 	        this.description = source["description"];
+	        this.enabled = source["enabled"];
 	    }
 	}
 	export class ProcessInfo {
@@ -467,6 +489,7 @@ export namespace model {
 	    diskInodeUsed: number;
 	    diskInodeTotal: number;
 	    diskInodePercent: number;
+	    disks: DiskInfo[];
 	    uptimeSecs: number;
 	    load1: number;
 	    load5: number;
@@ -505,6 +528,7 @@ export namespace model {
 	        this.diskInodeUsed = source["diskInodeUsed"];
 	        this.diskInodeTotal = source["diskInodeTotal"];
 	        this.diskInodePercent = source["diskInodePercent"];
+	        this.disks = this.convertValues(source["disks"], DiskInfo);
 	        this.uptimeSecs = source["uptimeSecs"];
 	        this.load1 = source["load1"];
 	        this.load5 = source["load5"];
