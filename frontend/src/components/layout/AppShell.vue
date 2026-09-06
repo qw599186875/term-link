@@ -7,7 +7,6 @@ import MenuBar from './MenuBar.vue'
 import FavoriteToolbar from './FavoriteToolbar.vue'
 import SidePanel from './SidePanel.vue'
 import StatusBar from './StatusBar.vue'
-import QuickConnectBar from './QuickConnectBar.vue'
 import WelcomeView from '@/views/WelcomeView.vue'
 import TabArea from '@/components/tab/TabArea.vue'
 import BatchExecuteDialog from '@/components/tab/BatchExecuteDialog.vue'
@@ -86,18 +85,17 @@ onMounted(() => {
 </script>
 
 <template>
-  <!-- 绝对定位三段式: 顶栏 126px(34标题+30菜单+28收藏工具+34快捷) / 中部自适应 / 底部状态栏 26px -->
+  <!-- 绝对定位三段式: 顶栏 92px(34标题+30菜单+28收藏工具) / 中部自适应 / 底部状态栏 26px -->
   <div class="relative h-screen w-screen overflow-hidden bg-canvas text-text-main">
-    <!-- 顶部堆叠(标题/菜单/收藏工具栏/快捷) -->
-    <div class="absolute inset-x-0 top-0 z-10 h-[126px]">
+    <!-- 顶部堆叠(标题/菜单/收藏工具栏) -->
+    <div class="absolute inset-x-0 top-0 z-10 h-[92px]">
       <TitleBar/>
       <MenuBar @action="onMenuAction"/>
       <FavoriteToolbar/>
-      <QuickConnectBar @new-session="openNewSession" @batch="batchOpen = true"/>
     </div>
 
     <!-- 中部工作区 -->
-    <div class="absolute inset-x-0 bottom-[26px] top-[126px] flex min-h-0">
+    <div class="absolute inset-x-0 bottom-[26px] top-[92px] flex min-h-0">
       <SidePanel/>
       <main class="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div class="min-h-0 flex-1">

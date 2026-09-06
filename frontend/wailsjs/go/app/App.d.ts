@@ -43,11 +43,13 @@ export function CryptoForget():Promise<void>;
 
 export function CryptoLock():Promise<void>;
 
-export function CryptoRemember(arg1:string):Promise<void>;
+export function CryptoRemember(arg1:string,arg2:string):Promise<void>;
 
 export function CryptoRemove():Promise<void>;
 
 export function CryptoResetForget():Promise<void>;
+
+export function CryptoSetPolicy(arg1:string):Promise<void>;
 
 export function CryptoSetup(arg1:string):Promise<void>;
 

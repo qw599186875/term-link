@@ -39,7 +39,15 @@ type Meta struct {
 	Remember      bool   `json:"remember"`
 	RememberToken string `json:"rememberToken,omitempty"`
 	DeviceSalt    string `json:"deviceSalt,omitempty"`
+	// RememberBootID 仅在「每次系统开机首次」策略下记录; 与当前 BootID 不一致即视为开机重启, 须重新输入。
+	RememberBootID string `json:"rememberBootID,omitempty"`
 }
+
+// 主密码提示策略。
+const (
+	PolicyEveryLaunch = "every-launch" // 每次启动软件都自动解锁(默认)
+	PolicyEveryBoot   = "every-boot"   // 仅在系统未重启时自动解锁
+)
 
 // NewMeta 返回初始化后的空元数据(version=1)。
 func NewMeta() *Meta {
@@ -141,7 +149,8 @@ func (m *Manager) VerifyPassword(password string, meta *Meta) (bool, error) {
 }
 
 // RememberPassword 记住主密码(使用固定盐派生的密钥加密)。
-func (m *Manager) RememberPassword(password string, meta *Meta) error {
+// policy 决定是否同步记录当前 bootID 以支持「每次开机首次」策略。
+func (m *Manager) RememberPassword(password string, meta *Meta, policy string) error {
 	// 先校验主密码正确。
 	ok, err := m.VerifyPassword(password, meta)
 	if err != nil || !ok {
@@ -166,6 +175,11 @@ func (m *Manager) RememberPassword(password string, meta *Meta) error {
 	meta.DeviceSalt = deviceSalt
 	meta.RememberToken = token
 	meta.Remember = true
+	if policy == PolicyEveryBoot {
+		meta.RememberBootID = BootID()
+	} else {
+		meta.RememberBootID = ""
+	}
 	return nil
 }
 
@@ -182,9 +196,17 @@ func (m *Manager) IsRemembered(meta *Meta) bool {
 }
 
 // AutoUnlock 用记住的 token 自动解锁。
-func (m *Manager) AutoUnlock(meta *Meta) error {
+// policy 决定是否校验 RememberBootID 与当前 bootID 一致: 不一致视为系统已重启, 自动清除记住并返回错误。
+func (m *Manager) AutoUnlock(meta *Meta, policy string) error {
 	if !m.IsRemembered(meta) {
 		return ErrNoMaster
+	}
+	if policy == PolicyEveryBoot {
+		if meta.RememberBootID == "" || meta.RememberBootID != BootID() {
+			// 系统重启过或未记录, 清掉记住凭据并要求手动输入
+			m.ForgetPassword(meta)
+			return ErrNoMaster
+		}
 	}
 	devSalt, err := base64.StdEncoding.DecodeString(meta.DeviceSalt)
 	if err != nil {

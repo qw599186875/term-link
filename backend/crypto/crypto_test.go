@@ -72,7 +72,7 @@ func TestRememberAutoUnlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.RememberPassword("secret123", meta); err != nil {
+	if err := m.RememberPassword("secret123", meta, PolicyEveryLaunch); err != nil {
 		t.Fatal(err)
 	}
 	if !m.IsRemembered(meta) {
@@ -82,7 +82,7 @@ func TestRememberAutoUnlock(t *testing.T) {
 		t.Fatal("remember token/deviceSalt 应写入")
 	}
 	m.Lock()
-	if err := m.AutoUnlock(meta); err != nil {
+	if err := m.AutoUnlock(meta, PolicyEveryLaunch); err != nil {
 		t.Fatalf("auto unlock: %v", err)
 	}
 	if !m.IsUnlocked() {
@@ -91,6 +91,29 @@ func TestRememberAutoUnlock(t *testing.T) {
 	m.ForgetPassword(meta)
 	if m.IsRemembered(meta) {
 		t.Fatal("forget 后不应再记住")
+	}
+}
+
+func TestAutoUnlockBootPolicy(t *testing.T) {
+	m := NewManager()
+	meta, err := m.SetupMasterPassword("secret123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RememberPassword("secret123", meta, PolicyEveryBoot); err != nil {
+		t.Fatal(err)
+	}
+	if meta.RememberBootID == "" {
+		t.Fatal("bootID 应已记录")
+	}
+	// 篡改 bootID 模拟系统重启
+	meta.RememberBootID = "stale-boot-id"
+	m.Lock()
+	if err := m.AutoUnlock(meta, PolicyEveryBoot); err == nil {
+		t.Fatal("bootID 不一致时应拒绝自动解锁")
+	}
+	if m.IsRemembered(meta) {
+		t.Fatal("bootID 不一致时 remember 凭据应被清除")
 	}
 }
 

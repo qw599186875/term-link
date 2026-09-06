@@ -166,6 +166,7 @@ export namespace model {
 	    x11VcxsrvPath?: string;
 	    masterPasswordEnabled: boolean;
 	    rememberMasterPassword: boolean;
+	    passwordPolicy?: string;
 	    passwordSavePolicy: string;
 	    proxyTimeout: number;
 	    clientFingerprint: string;
@@ -190,6 +191,7 @@ export namespace model {
 	        this.x11VcxsrvPath = source["x11VcxsrvPath"];
 	        this.masterPasswordEnabled = source["masterPasswordEnabled"];
 	        this.rememberMasterPassword = source["rememberMasterPassword"];
+	        this.passwordPolicy = source["passwordPolicy"];
 	        this.passwordSavePolicy = source["passwordSavePolicy"];
 	        this.proxyTimeout = source["proxyTimeout"];
 	        this.clientFingerprint = source["clientFingerprint"];

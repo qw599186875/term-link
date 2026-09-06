@@ -139,8 +139,8 @@ func (a *App) CryptoVerify(password string) (bool, error) {
 	return a.crypto.VerifyPassword(password, meta)
 }
 
-// CryptoRemember 记住主密码。
-func (a *App) CryptoRemember(password string) error {
+// CryptoRemember 记住主密码。policy: ''/'every-launch' 每次启动自动解锁; 'every-boot' 仅本次开机内自动解锁。
+func (a *App) CryptoRemember(password, policy string) error {
 	meta, err := a.store.LoadCryptoMeta()
 	if err != nil {
 		return err
@@ -148,10 +148,33 @@ func (a *App) CryptoRemember(password string) error {
 	if meta == nil {
 		return errNoMaster
 	}
-	if err := a.crypto.RememberPassword(password, meta); err != nil {
+	if policy != crypto.PolicyEveryBoot {
+		policy = crypto.PolicyEveryLaunch
+	}
+	if err := a.crypto.RememberPassword(password, meta, policy); err != nil {
 		return err
 	}
-	return a.store.SaveCryptoMeta(meta)
+	if err := a.store.SaveCryptoMeta(meta); err != nil {
+		return err
+	}
+	// 同步持久化策略到 settings.json, 下次启动读取生效
+	st := a.store.Settings()
+	st.PasswordPolicy = policy
+	st.RememberMasterPassword = true
+	return a.store.SaveSettings(st)
+}
+
+// CryptoSetPolicy 设置/清空主密码提示策略(不要求当前已记住主密码)。
+func (a *App) CryptoSetPolicy(policy string) error {
+	if policy != crypto.PolicyEveryBoot {
+		policy = crypto.PolicyEveryLaunch
+	}
+	st := a.store.Settings()
+	st.PasswordPolicy = policy
+	if err := a.store.SaveSettings(st); err != nil {
+		return err
+	}
+	return nil
 }
 
 // CryptoForget 清除记住状态。
@@ -167,7 +190,7 @@ func (a *App) CryptoForget() error {
 	return a.store.SaveCryptoMeta(meta)
 }
 
-// CryptoAutoUnlock 启动时自动解锁。
+// CryptoAutoUnlock 启动时自动解锁(按 settings.passwordPolicy 校验「每次开机首次」策略)。
 func (a *App) CryptoAutoUnlock() error {
 	meta, err := a.store.LoadCryptoMeta()
 	if err != nil {
@@ -176,7 +199,13 @@ func (a *App) CryptoAutoUnlock() error {
 	if meta == nil {
 		return nil
 	}
-	if err := a.crypto.AutoUnlock(meta); err != nil {
+	policy := a.store.Settings().PasswordPolicy
+	if policy == "" {
+		policy = crypto.PolicyEveryLaunch
+	}
+	if err := a.crypto.AutoUnlock(meta, policy); err != nil {
+		// 失败时(如 boot 策略下系统已重启)同步 remember 标志到 settings
+		_ = a.maybeApplyRememberPreference()
 		return err
 	}
 	return a.maybeApplyRememberPreference()

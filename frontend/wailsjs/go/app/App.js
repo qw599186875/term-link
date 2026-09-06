@@ -62,8 +62,8 @@ export function CryptoLock() {
   return window['go']['app']['App']['CryptoLock']();
 }
 
-export function CryptoRemember(arg1) {
-  return window['go']['app']['App']['CryptoRemember'](arg1);
+export function CryptoRemember(arg1, arg2) {
+  return window['go']['app']['App']['CryptoRemember'](arg1, arg2);
 }
 
 export function CryptoRemove() {
@@ -72,6 +72,10 @@ export function CryptoRemove() {
 
 export function CryptoResetForget() {
   return window['go']['app']['App']['CryptoResetForget']();
+}
+
+export function CryptoSetPolicy(arg1) {
+  return window['go']['app']['App']['CryptoSetPolicy'](arg1);
 }
 
 export function CryptoSetup(arg1) {

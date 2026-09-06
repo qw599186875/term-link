@@ -78,6 +78,7 @@ type AppSettings struct {
 	X11VcxsrvPath          string `json:"x11VcxsrvPath,omitempty"`
 	MasterPasswordEnabled  bool   `json:"masterPasswordEnabled"`
 	RememberMasterPassword bool   `json:"rememberMasterPassword"`
+	PasswordPolicy         string `json:"passwordPolicy,omitempty"`
 	PasswordSavePolicy     string `json:"passwordSavePolicy"`
 	ProxyTimeout           uint32 `json:"proxyTimeout"`
 	ClientFingerprint      string `json:"clientFingerprint"`
