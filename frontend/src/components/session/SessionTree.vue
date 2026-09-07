@@ -221,13 +221,14 @@ function removeFolder(id: string) {
   const n = collectSubtreeIds(sessionStore.folders as Folder[], id).size
   naiveDialog.warning({
     title: '删除文件夹',
-    content: `删除文件夹「${f?.name}」? 其下 ${n} 个文件夹与关联会话将被删除。`,
-    positiveText: '删除',
+    content: `将把文件夹「${f?.name}」及其下 ${n} 个文件夹与关联会话移入回收站, 可随时整棵还原或彻底删除。`,
+    positiveText: '移入回收站',
     negativeText: '取消',
     onPositiveClick: () => {
       void DeleteFolder(id)
       void sessionStore.refreshFolders()
       void sessionStore.refreshSessions()
+      message.success('已移入回收站')
     }
   })
 }
@@ -236,12 +237,13 @@ function removeSession(id: string) {
   const s = sessionStore.sessionById(id)
   naiveDialog.warning({
     title: '删除会话',
-    content: `确定删除会话「${s?.name || id}」?`,
-    positiveText: '删除',
+    content: `确定删除会话「${s?.name || id}」? 将先移入回收站, 可还原或彻底删除。`,
+    positiveText: '移入回收站',
     negativeText: '取消',
     onPositiveClick: () => {
       void DeleteSession(id)
       void sessionStore.refreshSessions()
+      message.success('已移入回收站')
     }
   })
 }

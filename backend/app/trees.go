@@ -11,10 +11,7 @@ func (a *App) CommandAdd(v model.Command) error      { return a.store.AddCommand
 func (a *App) CommandUpdate(v model.Command) error   { return a.store.UpdateCommand(v) }
 
 func (a *App) CommandDelete(id string) error {
-	if err := a.store.DeleteCommand(id); err != nil {
-		return err
-	}
-	return a.store.RemoveFavoriteByRef(model.FavoriteCommand, id)
+	return a.store.MoveCommandToTrash(id)
 }
 
 func (a *App) CommandFolders() ([]string, error)  { return a.store.CommandFolders(), nil }
@@ -23,7 +20,7 @@ func (a *App) CommandFolderRename(oldPath, newPath string) error {
 	return a.store.RenameCommandFolder(oldPath, newPath)
 }
 func (a *App) CommandFolderDelete(path string) error {
-	return a.store.DeleteCommandFolder(path)
+	return a.store.MoveCommandFolderToTrash(path)
 }
 
 // ---- Macros ----
@@ -33,10 +30,7 @@ func (a *App) MacroAdd(v model.MacroRecord) error      { return a.store.AddMacro
 func (a *App) MacroUpdate(v model.MacroRecord) error   { return a.store.UpdateMacro(v) }
 
 func (a *App) MacroDelete(id string) error {
-	if err := a.store.DeleteMacro(id); err != nil {
-		return err
-	}
-	return a.store.RemoveFavoriteByRef(model.FavoriteMacro, id)
+	return a.store.MoveMacroToTrash(id)
 }
 
 func (a *App) MacroFolders() ([]string, error)  { return a.store.MacroFolders(), nil }
@@ -44,7 +38,7 @@ func (a *App) MacroFolderAdd(path string) error { return a.store.AddMacroFolder(
 func (a *App) MacroFolderRename(oldPath, newPath string) error {
 	return a.store.RenameMacroFolder(oldPath, newPath)
 }
-func (a *App) MacroFolderDelete(path string) error { return a.store.DeleteMacroFolder(path) }
+func (a *App) MacroFolderDelete(path string) error { return a.store.MoveMacroFolderToTrash(path) }
 
 // ---- Notes ----
 
@@ -56,10 +50,7 @@ func (a *App) NoteSaveAll(list []model.NoteRecord) error {
 }
 
 func (a *App) NoteDelete(id string) error {
-	if err := a.store.DeleteNote(id); err != nil {
-		return err
-	}
-	return a.store.RemoveFavoriteByRef(model.FavoriteNote, id)
+	return a.store.MoveNoteToTrash(id)
 }
 
 func (a *App) NoteFolders() ([]string, error)  { return a.store.NoteFolders(), nil }
@@ -67,7 +58,7 @@ func (a *App) NoteFolderAdd(path string) error { return a.store.AddNoteFolder(pa
 func (a *App) NoteFolderRename(oldPath, newPath string) error {
 	return a.store.RenameNoteFolder(oldPath, newPath)
 }
-func (a *App) NoteFolderDelete(path string) error { return a.store.DeleteNoteFolder(path) }
+func (a *App) NoteFolderDelete(path string) error { return a.store.MoveNoteFolderToTrash(path) }
 
 // ---- Favorites ----
 

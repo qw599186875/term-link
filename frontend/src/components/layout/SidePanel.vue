@@ -1,23 +1,27 @@
 <script lang="ts" setup>
 import {computed} from 'vue'
 import type {Component} from 'vue'
-import {ChevronLeft, ChevronRight, File, Folder, Keyboard, Terminal} from 'lucide-vue-next'
+import {ChevronLeft, ChevronRight, File, Folder, Keyboard, Terminal, Trash2} from 'lucide-vue-next'
 import SessionTree from '@/components/session/SessionTree.vue'
 import CommandTree from '@/components/command/CommandTree.vue'
 import MacroTree from '@/components/macro/MacroTree.vue'
 import NoteTree from '@/components/note/NoteTree.vue'
+import TrashView from '@/components/trash/TrashView.vue'
 import {useUiStore} from '@/stores/ui'
 import {useSessionStore} from '@/stores/session'
+import {useTrashStore} from '@/stores/trash'
 import type {LeftTab} from '@/stores/ui'
 
 const ui = useUiStore()
 const session = useSessionStore()
+const trash = useTrashStore()
 
 const tabs: {key: LeftTab; label: string; icon: Component}[] = [
   {key: 'session', label: '会话', icon: Folder},
   {key: 'command', label: '命令', icon: Terminal},
   {key: 'macro', label: '宏', icon: Keyboard},
-  {key: 'note', label: '笔记', icon: File}
+  {key: 'note', label: '笔记', icon: File},
+  {key: 'trash', label: '回收站', icon: Trash2}
 ]
 
 const statText = computed(() => {
@@ -30,6 +34,8 @@ const statText = computed(() => {
       return `${session.macros.length} 个宏`
     case 'note':
       return `${session.notes.length} 篇笔记`
+    case 'trash':
+      return trash.entries.length ? `${trash.entries.length} 项在回收站` : '回收站为空'
     default:
       return ''
   }
@@ -38,6 +44,7 @@ const statText = computed(() => {
 /** 切换左侧分类: 面板收起时先自动展开; 内容区 v-show 常驻, 保留搜索/展开/选中状态。 */
 function selectTab(k: LeftTab) {
   if (ui.leftTab !== k) ui.setLeftTab(k)
+  if (k === 'trash') void trash.load() // 进入回收站时刷新一次列表
   if (ui.leftCollapsed) ui.toggleLeft()
 }
 </script>
@@ -87,6 +94,9 @@ function selectTab(k: LeftTab) {
       </div>
       <div v-show="ui.leftTab === 'note'" class="min-h-0 flex-1">
         <NoteTree/>
+      </div>
+      <div v-show="ui.leftTab === 'trash'" class="min-h-0 flex-1">
+        <TrashView/>
       </div>
       <div class="shrink-0 border-t border-line px-3 py-1.5 text-[11px] text-text-dim">
         {{ statText }}

@@ -30,12 +30,20 @@ export function CommandFolderRename(arg1, arg2) {
   return window['go']['app']['App']['CommandFolderRename'](arg1, arg2);
 }
 
+export function CommandFolderToTrash(arg1) {
+  return window['go']['app']['App']['CommandFolderToTrash'](arg1);
+}
+
 export function CommandFolders() {
   return window['go']['app']['App']['CommandFolders']();
 }
 
 export function CommandList() {
   return window['go']['app']['App']['CommandList']();
+}
+
+export function CommandToTrash(arg1) {
+  return window['go']['app']['App']['CommandToTrash'](arg1);
 }
 
 export function CommandUpdate(arg1) {
@@ -282,12 +290,20 @@ export function MacroFolderRename(arg1, arg2) {
   return window['go']['app']['App']['MacroFolderRename'](arg1, arg2);
 }
 
+export function MacroFolderToTrash(arg1) {
+  return window['go']['app']['App']['MacroFolderToTrash'](arg1);
+}
+
 export function MacroFolders() {
   return window['go']['app']['App']['MacroFolders']();
 }
 
 export function MacroList() {
   return window['go']['app']['App']['MacroList']();
+}
+
+export function MacroToTrash(arg1) {
+  return window['go']['app']['App']['MacroToTrash'](arg1);
 }
 
 export function MacroUpdate(arg1) {
@@ -338,6 +354,10 @@ export function NoteFolderRename(arg1, arg2) {
   return window['go']['app']['App']['NoteFolderRename'](arg1, arg2);
 }
 
+export function NoteFolderToTrash(arg1) {
+  return window['go']['app']['App']['NoteFolderToTrash'](arg1);
+}
+
 export function NoteFolders() {
   return window['go']['app']['App']['NoteFolders']();
 }
@@ -348,6 +368,10 @@ export function NoteList() {
 
 export function NoteSaveAll(arg1) {
   return window['go']['app']['App']['NoteSaveAll'](arg1);
+}
+
+export function NoteToTrash(arg1) {
+  return window['go']['app']['App']['NoteToTrash'](arg1);
 }
 
 export function NoteUpdate(arg1) {
@@ -448,6 +472,14 @@ export function ServerStop(arg1) {
 
 export function ServerStopAll() {
   return window['go']['app']['App']['ServerStopAll']();
+}
+
+export function SessionFolderToTrash(arg1) {
+  return window['go']['app']['App']['SessionFolderToTrash'](arg1);
+}
+
+export function SessionToTrash(arg1) {
+  return window['go']['app']['App']['SessionToTrash'](arg1);
 }
 
 export function SetDataDir(arg1) {
@@ -560,6 +592,22 @@ export function TransferRemove(arg1) {
 
 export function TransferStart(arg1) {
   return window['go']['app']['App']['TransferStart'](arg1);
+}
+
+export function TrashEmpty() {
+  return window['go']['app']['App']['TrashEmpty']();
+}
+
+export function TrashList() {
+  return window['go']['app']['App']['TrashList']();
+}
+
+export function TrashPurge(arg1) {
+  return window['go']['app']['App']['TrashPurge'](arg1);
+}
+
+export function TrashRestore(arg1) {
+  return window['go']['app']['App']['TrashRestore'](arg1);
 }
 
 export function TunnelAdd(arg1) {

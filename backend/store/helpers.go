@@ -1,6 +1,11 @@
 package store
 
-import "strings"
+import (
+	"crypto/rand"
+	"fmt"
+	"strings"
+	"time"
+)
 
 // NormalizeFolderPath 规范化文件夹路径: 去首尾 "/", 空则返回根 "/"。
 // 例: "系统/维护" -> "/系统/维护", "" -> "/"。
@@ -51,4 +56,15 @@ func cloneStrings(in []string) []string {
 		return nil
 	}
 	return append([]string(nil), in...)
+}
+
+// NewID 生成 RFC4122 v4 风格随机 uuid(后端还原重建/避让重命名时为新对象生成 id)。
+func NewID() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("x-%d", time.Now().UnixNano())
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

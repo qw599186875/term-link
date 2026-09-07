@@ -197,10 +197,11 @@ function removeFolder(path: string) {
   if (!api) return
   dialog.warning({
     title: '删除文件夹',
-    content: `删除文件夹「${nameOf(path)}」? 其下所有内容将被删除。`,
-    positiveText: '删除',
+    content: `将把文件夹「${nameOf(path)}」移入回收站, 其下内容可整体还原或彻底删除。`,
+    positiveText: '移入回收站',
     negativeText: '取消',
-    onPositiveClick: () => api.remove(path).catch((e) => message.error(String(e)))
+    onPositiveClick: () =>
+      api.remove(path).then(() => message.success('已移入回收站')).catch((e) => message.error(String(e)))
   })
 }
 
@@ -235,12 +236,13 @@ function removeLeaf(row: Row) {
   if (!l || !props.onRemove) return
   dialog.warning({
     title: '删除',
-    content: `确定删除「${l.name}」?`,
-    positiveText: '删除',
+    content: `确定删除「${l.name}」? 将先移入回收站, 可还原或彻底删除。`,
+    positiveText: '移入回收站',
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
         await props.onRemove!(l)
+        message.success('已移入回收站')
       } catch (e) {
         message.error(String(e))
       }

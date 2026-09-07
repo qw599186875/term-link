@@ -45,13 +45,10 @@ func (a *App) UpdateSession(item model.SessionConfig) error {
 	return a.store.UpdateSession(item)
 }
 
-// DeleteSession 删除会话。
+// DeleteSession 删除会话 = 移入回收站(可从回收站还原或彻底删除)。
+// 收藏引用保留, 彻底删除回收站条目时才清理。
 func (a *App) DeleteSession(id string) error {
-	if err := a.store.DeleteSession(id); err != nil {
-		return err
-	}
-	// 联动清理收藏
-	return a.store.RemoveFavoriteByRef(model.FavoriteSession, id)
+	return a.store.MoveSessionToTrash(id)
 }
 
 // --- Folders ---
@@ -72,8 +69,9 @@ func (a *App) UpdateFolder(item model.SessionFolder) error {
 	return a.store.UpdateFolder(item)
 }
 
+// DeleteFolder 删除会话文件夹 = 整棵移入回收站。
 func (a *App) DeleteFolder(id string) error {
-	return a.store.DeleteFolder(id)
+	return a.store.MoveSessionFolderToTrash(id)
 }
 
 // RenameFolder 重命名会话文件夹。

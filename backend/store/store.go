@@ -26,6 +26,7 @@ const (
 	NotesFile           = "notes.json"
 	NoteFoldersFile     = "note_folders.json"
 	StarredFile         = "starred.json"
+	TrashFile           = "trash.json"
 	TunnelsFile         = "tunnels.json"
 	ServersFile         = "servers.json"
 	TransferHistoryFile = "transfer_history.json"
@@ -56,6 +57,7 @@ type Store struct {
 	notes            []model.NoteRecord
 	noteFolders      []string
 	starred          []model.Favorite
+	trash            []model.TrashEntry
 	tunnels          []model.TunnelConfig
 	servers          []model.ServerConfig
 	transferHistory  []model.TransferHistoryEntry
@@ -180,6 +182,7 @@ func (s *Store) loadAll() {
 	_, _ = s.loadNamed(NoteFoldersFile, &s.noteFolders)
 	s.migrateNoteContentType()
 	_, _ = s.loadNamed(StarredFile, &s.starred)
+	_, _ = s.loadNamed(TrashFile, &s.trash)
 	_, _ = s.loadNamed(TunnelsFile, &s.tunnels)
 
 	// servers: 缺失或空数组 -> 预生成默认 9 条。
@@ -205,6 +208,7 @@ func (s *Store) persist() {
 	_ = s.saveNamed(NotesFile, s.notes)
 	_ = s.saveNamed(NoteFoldersFile, s.noteFolders)
 	_ = s.saveNamed(StarredFile, s.starred)
+	_ = s.saveNamed(TrashFile, s.trash)
 	_ = s.saveNamed(TunnelsFile, s.tunnels)
 	_ = s.saveNamed(ServersFile, s.servers)
 	_ = s.saveNamed(TransferHistoryFile, s.transferHistory)

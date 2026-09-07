@@ -27,9 +27,13 @@ export function CommandFolderDelete(arg1:string):Promise<void>;
 
 export function CommandFolderRename(arg1:string,arg2:string):Promise<void>;
 
+export function CommandFolderToTrash(arg1:string):Promise<void>;
+
 export function CommandFolders():Promise<Array<string>>;
 
 export function CommandList():Promise<Array<model.Command>>;
+
+export function CommandToTrash(arg1:string):Promise<void>;
 
 export function CommandUpdate(arg1:model.Command):Promise<void>;
 
@@ -153,9 +157,13 @@ export function MacroFolderDelete(arg1:string):Promise<void>;
 
 export function MacroFolderRename(arg1:string,arg2:string):Promise<void>;
 
+export function MacroFolderToTrash(arg1:string):Promise<void>;
+
 export function MacroFolders():Promise<Array<string>>;
 
 export function MacroList():Promise<Array<model.MacroRecord>>;
+
+export function MacroToTrash(arg1:string):Promise<void>;
 
 export function MacroUpdate(arg1:model.MacroRecord):Promise<void>;
 
@@ -181,11 +189,15 @@ export function NoteFolderDelete(arg1:string):Promise<void>;
 
 export function NoteFolderRename(arg1:string,arg2:string):Promise<void>;
 
+export function NoteFolderToTrash(arg1:string):Promise<void>;
+
 export function NoteFolders():Promise<Array<string>>;
 
 export function NoteList():Promise<Array<model.NoteRecord>>;
 
 export function NoteSaveAll(arg1:Array<model.NoteRecord>):Promise<void>;
+
+export function NoteToTrash(arg1:string):Promise<void>;
 
 export function NoteUpdate(arg1:model.NoteRecord):Promise<void>;
 
@@ -236,6 +248,10 @@ export function ServerStart(arg1:string):Promise<void>;
 export function ServerStop(arg1:string):Promise<void>;
 
 export function ServerStopAll():Promise<void>;
+
+export function SessionFolderToTrash(arg1:string):Promise<void>;
+
+export function SessionToTrash(arg1:string):Promise<void>;
 
 export function SetDataDir(arg1:string):Promise<model.SetDataDirResult>;
 
@@ -292,6 +308,14 @@ export function TransferPause(arg1:string):Promise<void>;
 export function TransferRemove(arg1:string):Promise<void>;
 
 export function TransferStart(arg1:app.TransferRequest):Promise<string>;
+
+export function TrashEmpty():Promise<void>;
+
+export function TrashList():Promise<Array<model.TrashEntry>>;
+
+export function TrashPurge(arg1:string):Promise<void>;
+
+export function TrashRestore(arg1:string):Promise<void>;
 
 export function TunnelAdd(arg1:model.TunnelConfig):Promise<void>;
 
