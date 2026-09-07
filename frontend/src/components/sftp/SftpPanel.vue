@@ -28,6 +28,29 @@ const transfer = useTransferStore()
 const connId = computed(() => getSessionConn(props.sessionId) || '')
 const entries = ref<FileEntry[]>([])
 const path = ref('/')
+
+/* ---- 错误归类: SSH 会话已断开类错误 → 触发自动重连 ---- */
+function isSessionClosedError(e: unknown): boolean {
+  const msg = String(e).toLowerCase()
+  return /sshx:.*(连接不存在|尚未建立连接|连接未启用)|channel\s*closed|ssh.*(closed|disconnected|terminated|reset|not connected)|broken\s*pipe|connection\s*reset|remote\s*closed|EOF/.test(msg)
+}
+
+/** 包装 SFTP 操作: 失败时若是连接已断开则派发 tl-ssh-reconnect, 否则直接报错。 */
+async function safeCall<T>(fn: () => Promise<T>, actionLabel: string): Promise<T | undefined> {
+  try {
+    return await fn()
+  } catch (e) {
+    if (isSessionClosedError(e)) {
+      message.warning(`SSH 连接已断开, 正在尝试自动重连(${actionLabel})…`)
+      window.dispatchEvent(
+        new CustomEvent('tl-ssh-reconnect', {detail: {sessionId: props.sessionId, connId: connId.value, action: actionLabel}})
+      )
+    } else {
+      message.error(String(e))
+    }
+    return undefined
+  }
+}
 const pathBuf = ref('/')
 const loading = ref(false)
 const selected = ref<string | null>(null)
@@ -178,9 +201,8 @@ async function load(dir?: string) {
   loading.value = true
   selected.value = null
   try {
-    entries.value = (await SftpListDir(connId.value, path.value)) || []
-  } catch (e) {
-    message.error(String(e))
+    const data = await safeCall(() => SftpListDir(connId.value, path.value), '列目录')
+    if (data) entries.value = data
   } finally {
     loading.value = false
   }
@@ -197,12 +219,8 @@ async function refresh() {
 async function mkdir() {
   const name = await promptForInput({title: '新建文件夹', placeholder: '名称'})
   if (!name) return
-  try {
-    await SftpMkdir(connId.value, joinRemote(path.value, name))
-    await refresh()
-  } catch (e) {
-    message.error(String(e))
-  }
+  const ok = await safeCall(() => SftpMkdir(connId.value, joinRemote(path.value, name)), '新建文件夹')
+  if (ok !== undefined) await refresh()
 }
 
 async function upload() {
@@ -210,39 +228,39 @@ async function upload() {
   const local = await PickLocalFile('选择要上传的文件')
   if (!local) return
   const name = local.split(/[\\/]/).pop() || 'file'
-  try {
-    await TransferStart({
-      connId: connId.value,
-      sessionId: props.sessionId,
-      serverIp: '',
-      direction: 'upload',
-      name,
-      localPath: local,
-      remotePath: joinRemote(path.value, name)
-    })
-    await refresh()
-  } catch (e) {
-    message.error(String(e))
-  }
+  const ok = await safeCall(
+    () =>
+      TransferStart({
+        connId: connId.value,
+        sessionId: props.sessionId,
+        serverIp: '',
+        direction: 'upload',
+        name,
+        localPath: local,
+        remotePath: joinRemote(path.value, name)
+      }),
+    '上传文件'
+  )
+  if (ok !== undefined) await refresh()
 }
 
 async function downloadEntry(e: FileEntry) {
   if (!connId.value || e.isDir) return
   const target = await PickSaveFile('保存文件到…', e.name)
   if (!target) return
-  try {
-    await TransferStart({
-      connId: connId.value,
-      sessionId: props.sessionId,
-      serverIp: '',
-      direction: 'download',
-      name: e.name,
-      localPath: target,
-      remotePath: e.path
-    })
-  } catch (err) {
-    message.error(String(err))
-  }
+  await safeCall(
+    () =>
+      TransferStart({
+        connId: connId.value,
+        sessionId: props.sessionId,
+        serverIp: '',
+        direction: 'download',
+        name: e.name,
+        localPath: target,
+        remotePath: e.path
+      }),
+    '下载文件'
+  )
 }
 
 function removeEntry(e: FileEntry) {
@@ -252,8 +270,7 @@ function removeEntry(e: FileEntry) {
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: () => {
-      void SftpDelete(connId.value, e.path).then(() => refresh())
-        .catch((err: unknown) => message.error(String(err)))
+      void safeCall(() => SftpDelete(connId.value, e.path).then(() => refresh()), '删除文件')
     }
   })
 }
@@ -261,12 +278,11 @@ function removeEntry(e: FileEntry) {
 async function renameEntry(e: FileEntry) {
   const name = await promptForInput({title: '重命名', defaultValue: e.name})
   if (!name || name === e.name) return
-  try {
-    await SftpRename(connId.value, e.path, joinRemote(path.value, name))
-    await refresh()
-  } catch (err) {
-    message.error(String(err))
-  }
+  const ok = await safeCall(
+    () => SftpRename(connId.value, e.path, joinRemote(path.value, name)),
+    '重命名'
+  )
+  if (ok !== undefined) await refresh()
 }
 
 async function chmodEntry(e: FileEntry) {
@@ -280,12 +296,10 @@ async function chmodEntry(e: FileEntry) {
     message.warning('请输入 3-4 位八进制数字')
     return
   }
-  try {
-    await SftpChmod(connId.value, e.path, mode)
+  const ok = await safeCall(() => SftpChmod(connId.value, e.path, mode), '修改权限')
+  if (ok !== undefined) {
     await refresh()
     message.success('已更新权限')
-  } catch (err) {
-    message.error(String(err))
   }
 }
 

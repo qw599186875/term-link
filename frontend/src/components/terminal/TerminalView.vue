@@ -251,6 +251,32 @@ async function shutdown() {
   disposed = true
 }
 
+/* ---- 键盘快捷键 / 跨组件自动重连事件 ---- */
+function closeTab() {
+  const k = tabStore.tabs.find((t) => t.panes.some((p) => p.id === connId))?.key || ''
+  if (k) tabStore.closeTab(k)
+}
+
+function onKeyDown(ev: KeyboardEvent) {
+  // 终端已断开/失败时: R 重连, Enter 关卡 (避免与正常输入冲突)
+  if (state.value !== 'error' && state.value !== 'disconnected') return
+  if (ev.key === 'r' || ev.key === 'R') {
+    ev.preventDefault()
+    void retry()
+  } else if (ev.key === 'Enter') {
+    ev.preventDefault()
+    closeTab()
+  }
+}
+
+function onReconnectEvent(ev: Event) {
+  // 来自 SFTP 等子组件: 检测到 SSH 会话已断开, 触发自动重连
+  const d = (ev as CustomEvent<{sessionId?: string; connId?: string}>).detail || {}
+  if (d.connId && d.connId !== connId) return
+  if (state.value === 'connected' || state.value === 'connecting') return
+  void retry()
+}
+
 function retry() {
   shellOpened = false
   state.value = 'connecting'
@@ -331,11 +357,17 @@ onMounted(async () => {
   fitNow()
   subscribe()
   term.onData(sendInput)
+  // 全局键盘: R 重连 / Enter 关卡 (仅在错误/断开遮罩生效时)
+  window.addEventListener('keydown', onKeyDown)
+  // 子组件(SSHPanel/SftpPanel)检测到连接已断开时派发, 本组件统一重连
+  window.addEventListener('tl-ssh-reconnect', onReconnectEvent as EventListener)
   await start()
 })
 
 onBeforeUnmount(() => {
   monitorStore.stopMonitor(connId)
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('tl-ssh-reconnect', onReconnectEvent as EventListener)
   void shutdown()
   term?.dispose()
   term = null
