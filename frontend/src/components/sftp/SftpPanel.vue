@@ -7,8 +7,8 @@ import {
 import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
 import {
-  PickLocalFile, PickSaveFile, SftpChmod, SftpDelete, SftpListDir, SftpMkdir,
-  SftpRename, TransferStart
+  PickLocalFile, PickSaveFile, RevealInFolder, SftpChmod, SftpDelete, SftpListDir,
+  SftpMkdir, SftpRename, TransferStart
 } from '@/bridge'
 import {getSessionConn} from '@/utils/sessionConn'
 import {loadBookmarks, saveBookmarks, type PathBookmark} from '@/utils/bookmarks'
@@ -303,6 +303,20 @@ async function chmodEntry(e: FileEntry) {
   }
 }
 
+/** 某条目路径是否已收藏(书签按 path 去重)。 */
+function isBookmarked(path: string): boolean {
+  return bookmarks.value.some((b) => b.path === path)
+}
+
+/** 收藏 / 取消收藏当前条目(加入书签 chips)。 */
+function toggleBookmark(entry: FileEntry) {
+  if (isBookmarked(entry.path)) {
+    bookmarks.value = bookmarks.value.filter((b) => b.path !== entry.path)
+  } else {
+    bookmarks.value = [...bookmarks.value, {name: entry.name, path: entry.path}]
+  }
+}
+
 function ctxMenu(e: MouseEvent, entry: FileEntry) {
   e.preventDefault()
   selected.value = entry.path
@@ -312,6 +326,11 @@ function ctxMenu(e: MouseEvent, entry: FileEntry) {
   } else {
     items.push({label: '下载整个文件夹', icon: FolderDown, disabled: true})
   }
+  items.push({
+    label: isBookmarked(entry.path) ? '取消收藏' : '收藏',
+    icon: Star,
+    onClick: () => toggleBookmark(entry)
+  })
   items.push({divider: true})
   items.push({label: '重命名', icon: Pencil, onClick: () => renameEntry(entry)})
   items.push({label: '修改权限', icon: Shield, onClick: () => chmodEntry(entry)})
@@ -339,6 +358,50 @@ function statusText(s: string) {
     completed: '完成', failed: '失败', cancelled: '已取消'
   }
   return map[s] || s
+}
+
+/* ---- 传输队列高度(拖拽标题调整) ---- */
+const queueHeight = ref<number>(loadQueueHeight())
+function loadQueueHeight(): number {
+  if (typeof localStorage === 'undefined') return 150
+  const v = Number(localStorage.getItem('tl.sftp.queueH'))
+  return Number.isFinite(v) && v >= 60 && v <= 340 ? v : 150
+}
+function persistQueueHeight(v: number) {
+  if (typeof localStorage !== 'undefined') localStorage.setItem('tl.sftp.queueH', String(v))
+}
+const queueDragging = ref(false)
+let qStartY = 0
+let qStartH = 150
+function queueStartDrag(ev: PointerEvent) {
+  if (!showTransfers.value) return
+  ev.preventDefault()
+  queueDragging.value = true
+  qStartY = ev.clientY
+  qStartH = queueHeight.value
+  window.addEventListener('pointermove', queueOnMove)
+  window.addEventListener('pointerup', queueOnUp, {once: true})
+}
+function queueOnMove(ev: PointerEvent) {
+  if (!queueDragging.value) return
+  // 顶部为可拖拽边界: 向上拖变大
+  const delta = qStartY - ev.clientY
+  queueHeight.value = Math.max(60, Math.min(340, qStartH + delta))
+  persistQueueHeight(queueHeight.value)
+}
+function queueOnUp() {
+  queueDragging.value = false
+  window.removeEventListener('pointermove', queueOnMove)
+}
+
+/** 下载完成后在资源管理器中定位本地文件。 */
+async function revealDownload(t: {localPath?: string}) {
+  if (!t.localPath) return message.info('暂无本地路径(可能为远端下载)')
+  try {
+    await RevealInFolder(t.localPath)
+  } catch (e) {
+    message.error(String(e))
+  }
 }
 
 // 连接 id 变为可用(或重连为新的 id)时装载根目录; 折叠/隐藏期间同 id 不重载
@@ -511,39 +574,82 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
       </div>
     </div>
 
-    <!-- 传输队列(SFTP 文件列表下方) -->
-    <div class="shrink-0 border-t border-line">
+    <!-- 传输队列(SFTP 文件列表下方, 标题可拖拽调高) -->
+    <div class="shrink-0 border-t border-line" :class="queueDragging ? 'cursor-n-resize' : ''">
       <div
-        class="flex cursor-pointer items-center gap-2 px-2 py-1 text-[11px]"
-        @click="showTransfers = !showTransfers"
+        class="group flex h-[20px] cursor-n-resize items-center gap-1.5 border-b border-line/60 px-1.5 text-[11px] select-none"
+        title="拖动调整高度"
+        @pointerdown="queueStartDrag"
       >
-        <span>传输队列</span>
-        <span class="text-text-dim">{{ transfer.tasks.length }} 项</span>
-        <component v-if="showTransfers" :is="ChevronDown" :size="11" class="ml-auto text-text-dim"/>
-        <component v-else :is="ChevronUp" :size="11" class="ml-auto text-text-dim"/>
+        <span class="font-semibold text-text-sub">传输队列</span>
+        <span class="text-[10px] text-text-dim">{{ transfer.tasks.length }} 项</span>
+        <span class="ml-auto flex items-center gap-1">
+          <button
+            v-if="transfer.tasks.length && showTransfers"
+            class="icon-btn shrink-0"
+            title="清空已完成/失败记录"
+            style="width: 14px; height: 14px"
+            @click.stop="showTransfers && transfer.tasks.forEach((t) => t.status !== 'transferring' && t.status !== 'queued' && transfer.remove(t.id))"
+          ><Trash2 :size="9"/></button>
+          <button
+            class="shrink-0 rounded px-0.5 text-text-dim hover:bg-white/10"
+            :title="showTransfers ? '折叠' : '展开'"
+            @click.stop="showTransfers = !showTransfers"
+          >
+            <component :is="showTransfers ? ChevronDown : ChevronUp" :size="11"/>
+          </button>
+        </span>
       </div>
-      <div v-if="showTransfers" class="max-h-32 overflow-y-auto">
+      <div
+        v-if="showTransfers"
+        class="overflow-y-auto"
+        :style="{height: queueHeight + 'px'}"
+      >
         <div v-if="!transfer.tasks.length" class="px-2 py-2 text-center text-[11px] text-text-dim">暂无传输任务</div>
         <div
           v-for="t in transfer.tasks"
           :key="t.id"
-          class="px-2 py-1 text-[11px]"
+          class="border-b border-line/30 px-1.5 py-1 text-[11px]"
         >
-          <div class="flex items-center gap-2 text-text-sub">
+          <div class="flex items-center gap-1 text-text-sub">
             <component :is="t.direction === 'upload' ? ArrowUp : Download" :size="10"/>
-            <span class="tl-ellipsis flex-1">{{ t.name }}</span>
+            <span class="tl-ellipsis min-w-0 flex-1" :title="t.name">{{ t.name }}</span>
+            <span
+              v-if="t.status === 'transferring' && t.speed > 0"
+              class="shrink-0 text-accent"
+            >{{ fmtSize(t.speed) }}/s</span>
+            <span class="shrink-0 text-[10px]" :class="t.status === 'transferring' ? 'text-accent' : t.status === 'completed' ? 'text-success' : t.status === 'failed' ? 'text-danger' : 'text-text-dim'">
+              {{ statusText(t.status) }}
+            </span>
             <button
-              v-if="t.status === 'transferring' || t.status === 'queued'"
-              class="icon-btn"
+              v-if="t.status === 'completed' && t.direction === 'download'"
+              class="shrink-0 rounded px-0.5 text-[10px] text-primary hover:bg-primary/10"
+              title="在资源管理器中定位文件"
+              @click="revealDownload(t)"
+            >定位</button>
+            <button
+              v-if="t.status === 'transferring' || t.status === 'queued' || t.status === 'paused'"
+              class="icon-btn shrink-0"
+              style="width: 14px; height: 14px"
               title="取消"
               @click="transfer.cancel(t.id)"
-            ><X :size="10"/></button>
+            ><X :size="9"/></button>
+            <button
+              v-if="!['transferring', 'queued', 'paused'].includes(t.status)"
+              class="icon-btn shrink-0"
+              style="width: 14px; height: 14px"
+              title="移除记录"
+              @click="transfer.remove(t.id)"
+            ><Trash2 :size="9"/></button>
           </div>
-          <div class="mt-0.5 h-1 w-full overflow-hidden rounded bg-overlay/30">
-            <div
-              class="h-full bg-primary transition-all"
-              :style="{width: t.totalBytes ? Math.min(100, (t.transferredBytes / t.totalBytes) * 100) + '%' : '0%'}"
-            />
+          <div class="mt-0.5 flex items-center gap-1.5">
+            <div class="h-1 min-w-0 flex-1 overflow-hidden rounded bg-overlay/30">
+              <div
+                class="h-full bg-primary transition-all"
+                :style="{width: t.totalBytes ? Math.min(100, (t.transferredBytes / t.totalBytes) * 100) + '%' : '0%'}"
+              />
+            </div>
+            <span class="shrink-0 text-[10px] text-text-dim">{{ fmtSize(t.transferredBytes) }} / {{ fmtSize(t.totalBytes) }}</span>
           </div>
         </div>
       </div>

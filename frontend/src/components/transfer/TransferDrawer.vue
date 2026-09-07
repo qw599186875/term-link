@@ -1,6 +1,8 @@
 <script lang="ts" setup>
 import {computed, ref} from 'vue'
-import {ChevronDown, ChevronUp, Download, ArrowUp, X, Trash2} from 'lucide-vue-next'
+import {ChevronDown, ChevronUp, Download, ArrowUp, FolderOpen, X, Trash2} from 'lucide-vue-next'
+import {RevealInFolder} from '@/bridge'
+import {useMessage} from 'naive-ui'
 import {useTransferStore} from '@/stores/transfer'
 import {useUiStore} from '@/stores/ui'
 
@@ -57,6 +59,18 @@ function onUp() {
   dragging.value = false
   window.removeEventListener('pointermove', onMove)
 }
+
+const message = useMessage()
+
+/** 下载完成定位本地文件。 */
+async function revealDownload(t: {localPath?: string}) {
+  if (!t.localPath) return message.info('暂无本地路径')
+  try {
+    await RevealInFolder(t.localPath)
+  } catch (e) {
+    message.error(String(e))
+  }
+}
 </script>
 
 <template>
@@ -100,11 +114,12 @@ function onUp() {
           class="text-text-sub"
         />
         <span class="tl-ellipsis min-w-0 flex-1">{{ t.name }}</span>
-        <span class="shrink-0 text-text-dim">{{ t.serverIp || '本地' }}</span>
+        <span class="hidden shrink-0 text-text-dim sm:inline">{{ t.serverIp || '本地' }}</span>
+        <span v-if="t.status === 'transferring' && t.speed > 0" class="shrink-0 text-accent">{{ humanBytes(t.speed) }}/s</span>
         <span class="shrink-0 status-chip" :class="statusColor(t.status)">
           {{ statusText(t.status) }}
         </span>
-        <span class="shrink-0 w-[180px]">
+        <span class="shrink-0 w-[150px]">
           <div class="h-1.5 w-full overflow-hidden rounded bg-overlay/40">
             <div
               class="h-full bg-primary transition-all"
@@ -113,6 +128,12 @@ function onUp() {
           </div>
         </span>
         <span class="shrink-0 text-text-dim">{{ humanBytes(t.transferredBytes) }} / {{ humanBytes(t.totalBytes) }}</span>
+        <button
+          v-if="t.status === 'completed' && t.direction === 'download'"
+          class="icon-btn"
+          title="在资源管理器中定位"
+          @click="revealDownload(t)"
+        ><FolderOpen :size="12"/></button>
         <button
           v-if="t.status === 'transferring' || t.status === 'queued'"
           class="icon-btn"
