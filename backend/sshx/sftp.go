@@ -1,6 +1,7 @@
 package sshx
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -15,6 +16,7 @@ import (
 )
 
 // ConnHandle 扩展: 惰性 SFTP 客户端。
+// 开启并发读/写, 让单个文件句柄同时保有多个在途请求, 显著提升大文件吞吐。
 func (h *ConnHandle) sftpClient() (*sftp.Client, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -24,12 +26,143 @@ func (h *ConnHandle) sftpClient() (*sftp.Client, error) {
 	if h.sftp != nil {
 		return h.sftp, nil
 	}
-	sc, err := sftp.NewClient(h.client)
+	sc, err := sftp.NewClient(h.client,
+		sftp.UseConcurrentReads(true),
+		sftp.UseConcurrentWrites(true),
+	)
 	if err != nil {
 		return nil, err
 	}
 	h.sftp = sc
 	return sc, nil
+}
+
+// transferBufSize 大文件流式传输缓冲(读入块), 与 pkg/sftp 并发请求配合覆盖网络延迟。
+const transferBufSize = 256 * 1024
+
+// SftpStreamCopy 单个文件流式传输(整文件只打开一次 SFTP 句柄), 取代逐块 Open 的慢实现。
+// direction: 'upload' 本地→远端; 'download' 远端→本地。offset>0 支持断点续传。
+// onProgress 每传输一个缓冲块回调累计字节(done=offset+已拷), 返回 error 时中止。
+func (m *ConnManager) SftpStreamCopy(ctx context.Context, connID, direction, localPath, remotePath string, offset int64, onProgress func(done int64) error) (int64, error) {
+	sc, err := m.GetSFTP(connID)
+	if err != nil {
+		return 0, err
+	}
+	buf := make([]byte, transferBufSize)
+	var total int64
+
+	checkCtx := func() error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+			return nil
+		}
+	}
+	report := func() error {
+		if onProgress != nil {
+			if err := onProgress(offset + total); err != nil {
+				return err
+			}
+		}
+		return checkCtx()
+	}
+
+	if direction == "upload" {
+		lf, err := os.Open(localPath)
+		if err != nil {
+			return 0, err
+		}
+		defer lf.Close()
+		if offset > 0 {
+			if _, err := lf.Seek(offset, io.SeekStart); err != nil {
+				return 0, err
+			}
+		}
+		rf, err := sc.OpenFile(remotePath, os.O_WRONLY|os.O_CREATE)
+		if err != nil {
+			return 0, err
+		}
+		if offset > 0 {
+			if _, err := rf.Seek(offset, io.SeekStart); err != nil {
+				rf.Close()
+				return 0, err
+			}
+		}
+		defer rf.Close()
+		for {
+			if err := checkCtx(); err != nil {
+				return total, err
+			}
+			n, rerr := lf.Read(buf)
+			if n > 0 {
+				if _, werr := rf.Write(buf[:n]); werr != nil {
+					return total, werr
+				}
+				total += int64(n)
+				if err := report(); err != nil {
+					return total, err
+				}
+			}
+			if rerr == io.EOF {
+				break
+			}
+			if rerr != nil {
+				return total, rerr
+			}
+		}
+		return total, rf.Close()
+	}
+
+	// download
+	if err := os.MkdirAll(path.Dir(localPath), 0o755); err != nil {
+		return 0, err
+	}
+	lf, err := os.OpenFile(localPath, os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return 0, err
+	}
+	defer lf.Close()
+	if offset > 0 {
+		if _, err := lf.Seek(offset, io.SeekStart); err != nil {
+			return 0, err
+		}
+	}
+	rf, err := sc.Open(remotePath)
+	if err != nil {
+		return 0, err
+	}
+	defer rf.Close()
+	if offset > 0 {
+		if _, err := rf.Seek(offset, io.SeekStart); err != nil {
+			return 0, err
+		}
+	}
+	for {
+		if err := checkCtx(); err != nil {
+			return total, err
+		}
+		n, rerr := rf.Read(buf)
+		if n > 0 {
+			if _, werr := lf.Write(buf[:n]); werr != nil {
+				return total, werr
+			}
+			total += int64(n)
+			if err := report(); err != nil {
+				return total, err
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			// sftp 读可能返回 io.EOF 之外的正常结尾; 有数据则继续
+			if n == 0 {
+				return total, rerr
+			}
+		}
+	}
+	return total, nil
 }
 
 // GetSFTP 获取连接对应的 SFTP 客户端。

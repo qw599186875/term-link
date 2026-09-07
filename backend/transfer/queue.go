@@ -5,9 +5,7 @@ package transfer
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 
@@ -33,8 +31,9 @@ const (
 // FileIO 抽象远端 SFTP 基础 IO(由 app 用 sshx 实现注入)。
 type FileIO interface {
 	Stat(connID, remotePath string) (size int64, err error)
-	ReadAt(connID, remotePath string, offset, length int64) ([]byte, error)
-	WriteAt(connID, remotePath string, offset int64, data []byte) error
+	// Stream 单文件流式传输(整文件只打开一次远端句柄)。direction: upload/download。
+	// onProgress 每传输一个缓冲块回调累计字节(offset+已拷), 返回 error 时中止。
+	Stream(ctx context.Context, connID, direction, localPath, remotePath string, offset int64, onProgress func(done int64) error) (int64, error)
 }
 
 // Task 传输任务。
@@ -142,59 +141,32 @@ func (q *Queue) run(ctx context.Context, t *Task, offset int64) {
 }
 
 func (q *Queue) upload(ctx context.Context, t *Task, offset int64) error {
-	f, err := os.Open(t.LocalPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return err
-	}
+	// 本地文件总大小(进度用)
 	if t.TotalBytes <= 0 {
-		if fi, err := f.Stat(); err == nil {
+		if fi, err := os.Stat(t.LocalPath); err == nil {
 			t.mu.Lock()
 			t.TotalBytes = fi.Size()
 			t.mu.Unlock()
 		}
 	}
-	buf := make([]byte, ChunkSize)
-	for {
+	onProgress := func(done int64) error {
+		t.mu.Lock()
+		t.Transferred = done
+		t.mu.Unlock()
+		q.report(t)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
-		}
-		n, rerr := f.Read(buf)
-		if n > 0 {
-			if werr := q.io.WriteAt(t.ConnID, t.RemotePath, offset, buf[:n]); werr != nil {
-				return werr
-			}
-			offset += int64(n)
-			t.mu.Lock()
-			t.Transferred = offset
-			t.mu.Unlock()
-			q.report(t)
-		}
-		if rerr == io.EOF {
 			return nil
 		}
-		if rerr != nil {
-			return rerr
-		}
 	}
+	_, err := q.io.Stream(ctx, t.ConnID, DirUpload, t.LocalPath, t.RemotePath, offset, onProgress)
+	return err
 }
 
 func (q *Queue) download(ctx context.Context, t *Task, offset int64) error {
-	dir := filepath.Dir(t.LocalPath)
-	_ = os.MkdirAll(dir, 0o755)
-	f, err := os.OpenFile(t.LocalPath, os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return err
-	}
+	// 远端文件总大小(进度用)
 	if t.TotalBytes <= 0 {
 		if size, err := q.io.Stat(t.ConnID, t.RemotePath); err == nil {
 			t.mu.Lock()
@@ -202,34 +174,20 @@ func (q *Queue) download(ctx context.Context, t *Task, offset int64) error {
 			t.mu.Unlock()
 		}
 	}
-	for {
+	onProgress := func(done int64) error {
+		t.mu.Lock()
+		t.Transferred = done
+		t.mu.Unlock()
+		q.report(t)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
-		}
-		data, rerr := q.io.ReadAt(t.ConnID, t.RemotePath, offset, ChunkSize)
-		if len(data) > 0 {
-			if _, werr := f.Write(data); werr != nil {
-				return werr
-			}
-			offset += int64(len(data))
-			t.mu.Lock()
-			t.Transferred = offset
-			t.mu.Unlock()
-			q.report(t)
-		}
-		if rerr == io.EOF || (rerr == nil && len(data) == 0) {
 			return nil
 		}
-		if rerr != nil {
-			if len(data) == 0 {
-				// io.ReadFull 在文件末端返回 ErrUnexpectedEOF, 视为完成
-				return nil
-			}
-			return rerr
-		}
 	}
+	_, err := q.io.Stream(ctx, t.ConnID, DirDownload, t.LocalPath, t.RemotePath, offset, onProgress)
+	return err
 }
 
 func (q *Queue) report(t *Task) {

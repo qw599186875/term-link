@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 
@@ -23,12 +24,8 @@ func (s *sshIO) Stat(connID, remotePath string) (int64, error) {
 	return int64(entry.Size), nil
 }
 
-func (s *sshIO) ReadAt(connID, remotePath string, offset, length int64) ([]byte, error) {
-	return s.m.SftpReadAt(connID, remotePath, offset, length)
-}
-
-func (s *sshIO) WriteAt(connID, remotePath string, offset int64, data []byte) error {
-	return s.m.SftpWriteAt(connID, remotePath, offset, data)
+func (s *sshIO) Stream(ctx context.Context, connID, direction, localPath, remotePath string, offset int64, onProgress func(done int64) error) (int64, error) {
+	return s.m.SftpStreamCopy(ctx, connID, direction, localPath, remotePath, offset, onProgress)
 }
 
 // TransferRequest 启动任务入参。
