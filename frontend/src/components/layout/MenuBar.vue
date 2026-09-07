@@ -224,9 +224,9 @@ function chipStyle(color: string) {
               <span v-else-if="it.hint" class="ml-3 shrink-0 text-[11px] text-text-dim">{{ it.hint }}</span>
             </button>
 
-            <!-- 皮肤二级子菜单(向左展开, 避免超出窗口右缘) -->
+            <!-- 皮肤二级子菜单(向右展开, 避免遮住右侧内容) -->
             <div
-              class="invisible absolute right-full top-0 z-[901] mr-1 max-h-[min(560px,80vh)] w-[168px] overflow-y-auto rounded-lg border border-line bg-panel p-1 opacity-0 shadow-2xl shadow-black/50 transition-all group-hover/skin:visible group-hover/skin:opacity-100"
+              class="invisible absolute left-full top-0 z-[901] ml-1 max-h-[min(560px,80vh)] w-[168px] overflow-y-auto rounded-lg border border-line bg-panel p-1 opacity-0 shadow-2xl shadow-black/50 transition-all group-hover/skin:visible group-hover/skin:opacity-100"
             >
               <div v-for="g in skinGroups" :key="g.toneName">
                 <div class="px-2 py-1 text-[10px] font-semibold tracking-wide text-text-dim">{{ g.toneName }}</div>
