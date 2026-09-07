@@ -1,9 +1,9 @@
 <script lang="ts" setup>
-import {computed, ref} from 'vue'
+import {computed, nextTick, ref} from 'vue'
 import {
   ArrowLeftToLine, ArrowRightToLine, Columns2, Copy, Layers, Palette, Pencil, Rows2, X
 } from 'lucide-vue-next'
-import {NModal, NButton} from 'naive-ui'
+import {NModal, NButton, useMessage} from 'naive-ui'
 import {useTabStore} from '@/stores/tab'
 import type {TabItem} from '@/stores/tab'
 import ContextMenu from '@/components/common/ContextMenu.vue'
@@ -13,10 +13,40 @@ import {promptForInput} from '@/utils/prompt'
 
 const tabStore = useTabStore()
 const menuRef = ref<InstanceType<typeof ContextMenu>>()
+const message = useMessage()
 
 const activeTab = computed<TabItem | undefined>(() =>
   tabStore.tabs.find((t) => t.key === tabStore.activeKey)
 )
+
+/** 复制选项卡: 克隆后激活新标签并把标签条滚动到可见(多标签时最右的新标签会落在视口外)。 */
+function cloneCurrent(t: TabItem) {
+  try {
+    const newKey = tabStore.cloneTab(t.key)
+    if (!newKey) {
+      message.warning('复制失败: 未找到源选项卡')
+      return
+    }
+    message.success(`已复制「${t.title}」`)
+    void nextTick(() => {
+      document.querySelector(`[data-tab-key="${newKey}"]`)?.scrollIntoView({block: 'nearest', inline: 'end'})
+    })
+  } catch (e) {
+    message.error('复制选项卡失败: ' + String(e))
+  }
+}
+
+/** 批量关闭公共包装: 失败提示, 成功后给出反馈。 */
+function doBatch(action: 'left' | 'right' | 'other' | 'all', key: string) {
+  try {
+    if (action === 'left') tabStore.closeTabsToLeft(key)
+    else if (action === 'right') tabStore.closeTabsToRight(key)
+    else if (action === 'other') tabStore.closeOtherTabs(key)
+    else tabStore.closeAllTabs()
+  } catch (e) {
+    message.error('操作失败: ' + String(e))
+  }
+}
 
 function dotColor(t: TabItem) {
   const anyConnected = t.panes.some((p) => p.status === 'connected')
@@ -70,7 +100,7 @@ function tabContext(e: MouseEvent, t: TabItem) {
   // 复制(必备) / 重命名 / 颜色
   items.push(
     {divider: true},
-    {label: '复制选项卡', icon: Copy, onClick: () => tabStore.cloneTab(t.key)},
+    {label: '复制选项卡', icon: Copy, onClick: () => cloneCurrent(t)},
     {label: '重命名选项卡', icon: Pencil, onClick: () => void renameCurrent(t)},
     {label: '设置标签颜色', icon: Palette, onClick: () => openColorPicker(t)}
   )
@@ -82,10 +112,10 @@ function tabContext(e: MouseEvent, t: TabItem) {
   items.push(
     {divider: true},
     {label: '关闭标签', icon: X, danger: true, onClick: () => tabStore.closeTab(t.key)},
-    {label: '关闭左侧所有选项卡', icon: ArrowLeftToLine, disabled: !hasLeft, onClick: () => tabStore.closeTabsToLeft(t.key)},
-    {label: '关闭右侧所有选项卡', icon: ArrowRightToLine, disabled: !hasRight, onClick: () => tabStore.closeTabsToRight(t.key)},
-    {label: '关闭除此选项卡以外的所有选项卡', icon: Layers, disabled: !hasOthers, onClick: () => tabStore.closeOtherTabs(t.key)},
-    {label: '关闭所有选项卡', icon: X, danger: true, disabled: !hasOthers, onClick: () => tabStore.closeAllTabs()}
+    {label: '关闭左侧所有选项卡', icon: ArrowLeftToLine, disabled: !hasLeft, onClick: () => doBatch('left', t.key)},
+    {label: '关闭右侧所有选项卡', icon: ArrowRightToLine, disabled: !hasRight, onClick: () => doBatch('right', t.key)},
+    {label: '关闭除此选项卡以外的所有选项卡', icon: Layers, disabled: !hasOthers, onClick: () => doBatch('other', t.key)},
+    {label: '关闭所有选项卡', icon: X, danger: true, disabled: !hasOthers, onClick: () => doBatch('all', t.key)}
   )
   void menuRef.value?.show(e, items)
 }
@@ -99,6 +129,7 @@ function tabContext(e: MouseEvent, t: TabItem) {
         <button
           v-for="t in tabStore.tabs"
           :key="t.key"
+          :data-tab-key="t.key"
           class="group relative flex h-[31px] max-w-[180px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-line px-3 text-xs transition-colors"
           :class="t.key === tabStore.activeKey
             ? 'bg-canvas text-text-main'
