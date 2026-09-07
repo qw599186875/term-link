@@ -146,6 +146,79 @@ export const useTabStore = defineStore('tab', () => {
     }
   }
 
+  /** 复制(克隆)标签: 深拷贝 panes 重新分配 id, 追加到末尾并激活; 新 pane 状态 connecting。 */
+  function cloneTab(key: string): string {
+    const src = tabs.value.find((t) => t.key === key)
+    if (!src) return ''
+    const newKey = uid('t')
+    const newPanes: TabPane[] = src.panes.map((p) => ({
+      ...p,
+      id: uid('p'),
+      connectionId: undefined,
+      status: 'connecting'
+    }))
+    tabs.value.push({
+      key: newKey,
+      title: src.title + ' 副本',
+      sessionId: src.sessionId,
+      panes: newPanes,
+      splitDir: 'none'
+    })
+    activeKey.value = newKey
+    return newKey
+  }
+
+  /** 重命名标签: 同时更新 panes[0].title 与 tab.title(避免拆窗格时名称分裂)。 */
+  function renameTab(key: string, title: string) {
+    const t = tabs.value.find((x) => x.key === key)
+    if (!t) return
+    const v = (title || '').trim()
+    if (!v) return
+    t.title = v
+    for (const p of t.panes) p.title = v
+  }
+
+  /** 设置标签/窗格颜色, 用于 TabArea 标题点着色等。 */
+  function setTabColor(key: string, color: string) {
+    const t = tabs.value.find((x) => x.key === key)
+    if (!t) return
+    for (const p of t.panes) p.color = color
+  }
+
+  /** 关闭左侧所有标签。 */
+  function closeTabsToLeft(key: string) {
+    const idx = tabs.value.findIndex((t) => t.key === key)
+    if (idx <= 0) return
+    tabs.value.splice(0, idx)
+    if (!tabs.value.some((t) => t.key === activeKey.value) && tabs.value.length) {
+      activeKey.value = tabs.value[Math.max(0, tabs.value.length - 1)].key
+    }
+  }
+
+  /** 关闭右侧所有标签。 */
+  function closeTabsToRight(key: string) {
+    const idx = tabs.value.findIndex((t) => t.key === key)
+    if (idx < 0 || idx >= tabs.value.length - 1) return
+    tabs.value.splice(idx + 1)
+    if (!tabs.value.some((t) => t.key === activeKey.value) && tabs.value.length) {
+      activeKey.value = tabs.value[idx].key
+    }
+  }
+
+  /** 仅保留当前标签, 关闭其他全部。 */
+  function closeOtherTabs(key: string) {
+    const t = tabs.value.find((x) => x.key === key)
+    if (!t) return
+    tabs.value = [t]
+    activeKey.value = key
+  }
+
+  /** 关闭全部标签。 */
+  function closeAllTabs() {
+    tabs.value = []
+    activeKey.value = ''
+  }
+
   /** 当前激活标签的首窗格(命令执行/宏回放的终端目标)。 */
   const activePane = computed<TabPane | null>(() => {
     const tab = tabs.value.find((t) => t.key === activeKey.value)
@@ -154,6 +227,7 @@ export const useTabStore = defineStore('tab', () => {
 
   return {
     tabs, activeKey, activePane,
-    openTab, closeTab, activate, split, unsplit, updatePaneStatus, patchPane
+    openTab, closeTab, activate, split, unsplit, updatePaneStatus, patchPane,
+    cloneTab, renameTab, setTabColor, closeTabsToLeft, closeTabsToRight, closeOtherTabs, closeAllTabs
   }
 })

@@ -1,11 +1,15 @@
 <script lang="ts" setup>
 import {computed, ref} from 'vue'
-import {Columns2, Rows2, X} from 'lucide-vue-next'
+import {
+  ArrowLeftToLine, ArrowRightToLine, Columns2, Copy, Layers, Palette, Pencil, Rows2, X
+} from 'lucide-vue-next'
+import {NModal, NButton} from 'naive-ui'
 import {useTabStore} from '@/stores/tab'
 import type {TabItem} from '@/stores/tab'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import PaneView from '@/components/tab/PaneView.vue'
+import {promptForInput} from '@/utils/prompt'
 
 const tabStore = useTabStore()
 const menuRef = ref<InstanceType<typeof ContextMenu>>()
@@ -22,6 +26,36 @@ function dotColor(t: TabItem) {
   return 'bg-danger'
 }
 
+/** 标签颜色预设: 与"帮助→自定义主色"色调一致, 方便视觉分组。 */
+const COLOR_PRESETS = [
+  '#3D8BFF', '#10B981', '#F97316', '#EC4899', '#7C5CFF',
+  '#FBBF24', '#60A5FA', '#34D399'
+]
+
+const colorPicker = ref<{open: boolean; key: string; color: string}>({open: false, key: '', color: ''})
+
+/** 重命名(走统一 Naive 输入弹窗)。 */
+async function renameCurrent(t: TabItem) {
+  const v = await promptForInput({title: '重命名选项卡', defaultValue: t.title, placeholder: '输入新名称'})
+  if (v) tabStore.renameTab(t.key, v)
+}
+
+/** 打开标签颜色选择(预设 + 自定义)。 */
+function openColorPicker(t: TabItem) {
+  colorPicker.value = {
+    open: true,
+    key: t.key,
+    color: t.panes[0]?.color || COLOR_PRESETS[0]
+  }
+}
+
+function confirmColor() {
+  if (colorPicker.value.key && colorPicker.value.color) {
+    tabStore.setTabColor(colorPicker.value.key, colorPicker.value.color)
+  }
+  colorPicker.value.open = false
+}
+
 function tabContext(e: MouseEvent, t: TabItem) {
   const items: MenuItem[] = [
     {label: '水平分屏', icon: Columns2, onClick: () => tabStore.split('h', {})},
@@ -33,9 +67,25 @@ function tabContext(e: MouseEvent, t: TabItem) {
       onClick: () => tabStore.unsplit()
     })
   }
+  // 复制(必备) / 重命名 / 颜色
   items.push(
     {divider: true},
-    {label: '关闭标签', icon: X, danger: true, onClick: () => tabStore.closeTab(t.key)}
+    {label: '复制选项卡', icon: Copy, onClick: () => tabStore.cloneTab(t.key)},
+    {label: '重命名选项卡', icon: Pencil, onClick: () => void renameCurrent(t)},
+    {label: '设置标签颜色', icon: Palette, onClick: () => openColorPicker(t)}
+  )
+  // 批量关闭系列
+  const idx = tabStore.tabs.findIndex((x) => x.key === t.key)
+  const hasLeft = idx > 0
+  const hasRight = idx >= 0 && idx < tabStore.tabs.length - 1
+  const hasOthers = tabStore.tabs.length > 1
+  items.push(
+    {divider: true},
+    {label: '关闭标签', icon: X, danger: true, onClick: () => tabStore.closeTab(t.key)},
+    {label: '关闭左侧所有选项卡', icon: ArrowLeftToLine, disabled: !hasLeft, onClick: () => tabStore.closeTabsToLeft(t.key)},
+    {label: '关闭右侧所有选项卡', icon: ArrowRightToLine, disabled: !hasRight, onClick: () => tabStore.closeTabsToRight(t.key)},
+    {label: '关闭除此选项卡以外的所有选项卡', icon: Layers, disabled: !hasOthers, onClick: () => tabStore.closeOtherTabs(t.key)},
+    {label: '关闭所有选项卡', icon: X, danger: true, disabled: !hasOthers, onClick: () => tabStore.closeAllTabs()}
   )
   void menuRef.value?.show(e, items)
 }
@@ -56,6 +106,12 @@ function tabContext(e: MouseEvent, t: TabItem) {
           @click="tabStore.activate(t.key)"
           @contextmenu.prevent="tabContext($event, t)"
         >
+          <span
+            v-if="t.panes[0]?.color"
+            class="h-2.5 w-1 shrink-0 rounded-sm"
+            :style="{background: t.panes[0].color}"
+            :title="'标签颜色: ' + t.panes[0].color"
+          />
           <span class="h-2 w-2 shrink-0 rounded-full" :class="dotColor(t)"/>
           <span class="tl-ellipsis">{{ t.title }}</span>
           <span
@@ -108,5 +164,47 @@ function tabContext(e: MouseEvent, t: TabItem) {
       </template>
     </div>
     <ContextMenu ref="menuRef"/>
+
+    <!-- 标签颜色选择(预设 + 自定义) -->
+    <NModal
+      v-model:show="colorPicker.open"
+      preset="card"
+      title="设置标签颜色"
+      style="width: 360px"
+      :bordered="false"
+      @update:show="(v: boolean) => !v && (colorPicker.open = false)"
+    >
+      <div class="mb-3 grid grid-cols-8 gap-2">
+        <button
+          v-for="c in COLOR_PRESETS"
+          :key="c"
+          class="h-6 w-6 rounded border border-line"
+          :class="colorPicker.color === c ? 'ring-2 ring-primary' : ''"
+          :style="{background: c}"
+          :title="c"
+          @click="colorPicker.color = c"
+        />
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="shrink-0 text-xs text-text-dim">自定义</span>
+        <input
+          v-model="colorPicker.color"
+          type="color"
+          class="h-7 w-12 cursor-pointer rounded border border-line bg-canvas"
+        />
+        <input
+          v-model="colorPicker.color"
+          type="text"
+          placeholder="#3D8BFF"
+          class="flex-1 rounded border border-line bg-canvas px-2 py-1 text-xs text-text-main outline-none placeholder:text-text-dim focus:border-primary/50"
+        />
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <NButton size="small" @click="colorPicker.open = false">取消</NButton>
+          <NButton size="small" type="primary" @click="confirmColor">应用</NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
