@@ -619,6 +619,9 @@ export namespace model {
 	    outputLog?: string;
 	    tftpRoot?: string;
 	    tftpBind?: string;
+	    tftpShowDownloadOk: boolean;
+	    tftpShowUploadOk: boolean;
+	    tftpBufSize: number;
 	    ftpRoot?: string;
 	    ftpUsername?: string;
 	    ftpPassword?: string;
@@ -660,6 +663,9 @@ export namespace model {
 	        this.outputLog = source["outputLog"];
 	        this.tftpRoot = source["tftpRoot"];
 	        this.tftpBind = source["tftpBind"];
+	        this.tftpShowDownloadOk = source["tftpShowDownloadOk"];
+	        this.tftpShowUploadOk = source["tftpShowUploadOk"];
+	        this.tftpBufSize = source["tftpBufSize"];
 	        this.ftpRoot = source["ftpRoot"];
 	        this.ftpUsername = source["ftpUsername"];
 	        this.ftpPassword = source["ftpPassword"];

@@ -11,7 +11,9 @@ func defaultServers() []model.ServerConfig {
 	now := model.NowISO()
 	return []model.ServerConfig{
 		{ID: model.ServerTFTP, Name: "TFTP 服务器", ServerType: model.ServerTFTP, Port: 69,
-			TFTPRoot: `C:\tftp-root`, TFTPBind: "0.0.0.0", AutoStopSeconds: 3600, UpdatedAt: now},
+			TFTPRoot: `C:\tftp-root`, TFTPBind: "0.0.0.0",
+			TFTPShowDownloadOK: true, TFTPShowUploadOK: true, TFTPBufSize: 8192,
+			AutoStopSeconds: 3600, UpdatedAt: now},
 		{ID: model.ServerFTP, Name: "FTP 服务器", ServerType: model.ServerFTP, Port: 21,
 			FTPRoot: "", FTPUsername: "admin", FTPAllowAnonymous: false, AutoStopSeconds: 3600, UpdatedAt: now},
 		{ID: model.ServerHTTP, Name: "HTTP 服务器", ServerType: model.ServerHTTP, Port: 8080,

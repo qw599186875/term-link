@@ -35,8 +35,11 @@ type ServerConfig struct {
 	OutputLog       string `json:"outputLog,omitempty"`
 
 	// TFTP
-	TFTPRoot string `json:"tftpRoot,omitempty"`
-	TFTPBind string `json:"tftpBind,omitempty"`
+	TFTPRoot             string `json:"tftpRoot,omitempty"`
+	TFTPBind             string `json:"tftpBind,omitempty"`
+	TFTPShowDownloadOK   bool   `json:"tftpShowDownloadOk"`
+	TFTPShowUploadOK     bool   `json:"tftpShowUploadOk"`
+	TFTPBufSize          uint32 `json:"tftpBufSize"`
 
 	// FTP
 	FTPRoot                string `json:"ftpRoot,omitempty"`
