@@ -560,6 +560,7 @@ export namespace model {
 	    id: string;
 	    title: string;
 	    content: string;
+	    contentType?: string;
 	    folderPath: string;
 	    sortOrder: number;
 	    createdAt: string;
@@ -574,6 +575,7 @@ export namespace model {
 	        this.id = source["id"];
 	        this.title = source["title"];
 	        this.content = source["content"];
+	        this.contentType = source["contentType"];
 	        this.folderPath = source["folderPath"];
 	        this.sortOrder = source["sortOrder"];
 	        this.createdAt = source["createdAt"];

@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -248,6 +249,32 @@ func (s *Store) Notes() []model.NoteRecord {
 	return slices.Clone(s.notes)
 }
 
+// migrateNoteContentType 旧数据兼容: 升级前笔记无 ContentType 字段(默认 Markdown 渲染),
+// 加载后统一补为 markdown 并落盘, 保证后续编辑/渲染类型一致。
+// 注意: 由 loadAll 调用, 锁由调用方持有, 此处不再加锁。
+func (s *Store) migrateNoteContentType() {
+	changed := false
+	for i := range s.notes {
+		if s.notes[i].ContentType == "" {
+			s.notes[i].ContentType = model.NoteTypeMarkdown
+			changed = true
+		}
+	}
+	if changed {
+		if err := s.saveNamed(NotesFile, s.notes); err != nil {
+			slog.Warn("store: 笔记 ContentType 迁移落盘失败", "err", err)
+		}
+	}
+}
+
+// normalizeNoteType 笔记内容类型归一: 空值(旧数据/外部导入缺失)按 markdown 处理。
+func normalizeNoteType(v string) string {
+	if v == "" {
+		return model.NoteTypeMarkdown
+	}
+	return v
+}
+
 // SaveNotes 整体保存(拖拽重排后调用)。
 func (s *Store) SaveNotes(list []model.NoteRecord) error {
 	s.mu.Lock()
@@ -257,6 +284,7 @@ func (s *Store) SaveNotes(list []model.NoteRecord) error {
 }
 
 func (s *Store) AddNote(item model.NoteRecord) error {
+	item.ContentType = normalizeNoteType(item.ContentType)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.notes, _ = upsertById(s.notes, item, func(v model.NoteRecord) string { return v.ID })
@@ -264,6 +292,7 @@ func (s *Store) AddNote(item model.NoteRecord) error {
 }
 
 func (s *Store) UpdateNote(item model.NoteRecord) error {
+	item.ContentType = normalizeNoteType(item.ContentType)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.notes {

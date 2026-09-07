@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"termlink/backend/model"
@@ -152,5 +153,43 @@ func TestTransferHistoryCap(t *testing.T) {
 	}
 	if n := len(s.transferHistory); n > TransferHistoryCap {
 		t.Fatalf("历史上限超出: %d", n)
+	}
+}
+
+// TestNoteContentTypeMigration 旧笔记(无 contentType)重开时应被补为 markdown 并落盘;
+// 新建/更新时 type=text 与 type=markdown 均正常保留。
+func TestNoteContentTypeMigration(t *testing.T) {
+	s, dir := openTemp(t)
+	// 直接写旧版 notes.json(缺失 contentType 字段)
+	legacy := `[{"id":"n1","title":"旧笔记","content":"# 标题","folderPath":"/a","sortOrder":0,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]`
+	if err := os.WriteFile(filepath.Join(dir, NotesFile), []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(Options{ConfigDir: s.ConfigDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := s2.Notes()
+	if len(notes) != 1 || notes[0].ContentType != model.NoteTypeMarkdown {
+		t.Fatalf("旧笔记应迁移为 markdown, 得到 %+v", notes)
+	}
+	// 已迁移数据应落盘(重开不再变化)
+	raw, _ := os.ReadFile(filepath.Join(dir, NotesFile))
+	if !strings.Contains(string(raw), model.NoteTypeMarkdown) {
+		t.Fatalf("notes.json 应包含迁移后的 contentType")
+	}
+	// 新建 text/markdown 保持
+	if err := s2.AddNote(model.NoteRecord{ID: "n2", Title: "纯文本", Content: "hello", ContentType: model.NoteTypeText}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.AddNote(model.NoteRecord{ID: "n3", Title: "md", Content: "**b**", ContentType: model.NoteTypeMarkdown}); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]model.NoteRecord{}
+	for _, n := range s2.Notes() {
+		byID[n.ID] = n
+	}
+	if byID["n2"].ContentType != model.NoteTypeText || byID["n3"].ContentType != model.NoteTypeMarkdown {
+		t.Fatalf("新笔记类型未保留: %+v", byID)
 	}
 }

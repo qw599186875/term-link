@@ -178,6 +178,7 @@ func (s *Store) loadAll() {
 	_, _ = s.loadNamed(MacroFoldersFile, &s.macroFolders)
 	_, _ = s.loadNamed(NotesFile, &s.notes)
 	_, _ = s.loadNamed(NoteFoldersFile, &s.noteFolders)
+	s.migrateNoteContentType()
 	_, _ = s.loadNamed(StarredFile, &s.starred)
 	_, _ = s.loadNamed(TunnelsFile, &s.tunnels)
 

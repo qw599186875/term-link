@@ -1,0 +1,228 @@
+/**
+ * Markdown 渲染区全局样式(源码/所见即所得/分屏预览共用)。
+ *
+ * 说明:
+ *  - 渲染出的 HTML 是 v-html 动态插入的, 无法命中 scoped 选择器,
+ *    因此统一以 .md-body 为容器类写在这里, 并全部引用全局皮肤变量(--tl-*),
+ *    深浅皮肤/换肤即时生效。
+ *  - 代码高亮 token(hljs-*) 同样映射到语义色变量, 保证深/浅两套主题都可读。
+ *  - 注意: 笔记内容渲染必须与 SSH 终端配色隔离(规则), 这里仅依赖中性语义变量。
+ */
+.md-body {
+  box-sizing: border-box;
+  padding: 4px 2px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--tl-text-main);
+  word-break: break-word;
+  user-select: text;
+}
+
+/* 编辑态光标可见 */
+.md-body[contenteditable='true'] {
+  outline: none;
+}
+.md-body[contenteditable='true']:empty::before {
+  content: attr(data-placeholder);
+  color: var(--tl-text-dim);
+  pointer-events: none;
+}
+
+/* ---------- 标题 ---------- */
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4,
+.md-body h5,
+.md-body h6 {
+  margin: 14px 0 8px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--tl-text-main);
+}
+.md-body h1 {
+  font-size: 22px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--tl-line);
+}
+.md-body h2 {
+  font-size: 18px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--tl-line);
+}
+.md-body h3 {
+  font-size: 16px;
+}
+.md-body h4 {
+  font-size: 14px;
+}
+.md-body h5,
+.md-body h6 {
+  font-size: 13px;
+}
+
+/* ---------- 文本 ---------- */
+.md-body p {
+  margin: 6px 0;
+}
+.md-body a {
+  color: var(--tl-primary);
+  text-decoration: none;
+}
+.md-body a:hover {
+  text-decoration: underline;
+}
+.md-body strong {
+  font-weight: 700;
+}
+.md-body del {
+  color: var(--tl-text-sub);
+}
+.md-body blockquote {
+  margin: 8px 0;
+  padding: 2px 12px;
+  border-left: 3px solid var(--tl-primary);
+  background: rgb(var(--tl-primary-rgb) / 0.06);
+  color: var(--tl-text-sub);
+}
+.md-body blockquote p {
+  margin: 4px 0;
+}
+.md-body hr {
+  margin: 14px 0;
+  border: none;
+  border-top: 1px solid var(--tl-line);
+}
+
+/* ---------- 列表 ---------- */
+.md-body ul,
+.md-body ol {
+  margin: 6px 0;
+  padding-left: 24px;
+}
+.md-body li {
+  margin: 2px 0;
+}
+.md-body li > input[type='checkbox'] {
+  margin-right: 4px;
+  accent-color: var(--tl-primary);
+}
+
+/* ---------- 行内代码 ---------- */
+.md-body :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgb(var(--tl-text-rgb) / 0.08);
+  border: 1px solid var(--tl-line);
+  color: var(--tl-accent);
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 12px;
+}
+
+/* ---------- 代码块 ---------- */
+.md-body pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 4px;
+  border: 1px solid var(--tl-line);
+  background: var(--tl-panel);
+}
+.md-body pre code {
+  display: block;
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--tl-text-main);
+}
+
+/* ---------- 表格 ---------- */
+.md-body table {
+  margin: 10px 0;
+  border-collapse: collapse;
+  width: auto;
+  max-width: 100%;
+  display: block;
+  overflow-x: auto;
+}
+.md-body th,
+.md-body td {
+  padding: 4px 12px;
+  border: 1px solid var(--tl-line);
+  text-align: left;
+}
+.md-body th {
+  background: var(--tl-raised);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---------- 图片 ---------- */
+.md-body img {
+  max-width: 100%;
+  border-radius: 4px;
+}
+
+/* ============================================================
+ * highlight.js token 配色(语义变量映射, 深/浅皮肤通用)
+ * ============================================================ */
+.md-body .hljs-comment,
+.md-body .hljs-quote {
+  color: var(--tl-text-dim);
+  font-style: italic;
+}
+.md-body .hljs-keyword,
+.md-body .hljs-selector-tag,
+.md-body .hljs-meta,
+.md-body .hljs-doctag,
+.md-body .hljs-strong {
+  color: var(--tl-violet);
+  font-weight: 600;
+}
+.md-body .hljs-string,
+.md-body .hljs-regexp,
+.md-body .hljs-addition {
+  color: var(--tl-success);
+}
+.md-body .hljs-number,
+.md-body .hljs-literal,
+.md-body .hljs-symbol,
+.md-body .hljs-bullet {
+  color: var(--tl-warn);
+}
+.md-body .hljs-title,
+.md-body .hljs-title.function_,
+.md-body .hljs-section,
+.md-body .hljs-name,
+.md-body .hljs-attr {
+  color: var(--tl-primary);
+}
+.md-body .hljs-type,
+.md-body .hljs-built_in,
+.md-body .hljs-class .hljs-title,
+.md-body .hljs-builtin-name {
+  color: var(--tl-info);
+}
+.md-body .hljs-variable,
+.md-body .hljs-template-variable,
+.md-body .hljs-attribute,
+.md-body .hljs-selector-id,
+.md-body .hljs-selector-class,
+.md-body .hljs-selector-attr,
+.md-body .hljs-selector-pseudo {
+  color: var(--tl-accent);
+}
+.md-body .hljs-deletion {
+  color: var(--tl-danger);
+}
+.md-body .hljs-emphasis {
+  font-style: italic;
+}
+.md-body .hljs-link {
+  color: var(--tl-primary);
+  text-decoration: underline;
+}
+.md-body .hljs-params,
+.md-body .hljs-formula {
+  color: var(--tl-text-sub);
+}

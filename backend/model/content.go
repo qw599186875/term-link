@@ -37,15 +37,24 @@ type MacroRecord struct {
 	UpdatedAt  string       `json:"updatedAt"`
 }
 
-// NoteRecord 笔记(notes.json, Markdown 源码)。
+// 笔记内容类型常量(NoteRecord.ContentType)。
+const (
+	// NoteTypeText 文本文档: 纯文本, 不渲染。
+	NoteTypeText = "text"
+	// NoteTypeMarkdown Markdown: 支持源码/所见即所得/分屏预览渲染。
+	NoteTypeMarkdown = "markdown"
+)
+
+// NoteRecord 笔记(notes.json)。ContentType 见 NoteType* 常量。
 type NoteRecord struct {
-	ID         string `json:"id"`
-	Title      string `json:"title"`
-	Content    string `json:"content"`
-	FolderPath string `json:"folderPath"`
-	SortOrder  int64  `json:"sortOrder"`
-	CreatedAt  string `json:"createdAt"`
-	UpdatedAt  string `json:"updatedAt"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Content     string `json:"content"`
+	ContentType string `json:"contentType,omitempty"` // text|markdown; 空=旧数据默认 markdown(迁移后不再为空)
+	FolderPath  string `json:"folderPath"`
+	SortOrder   int64  `json:"sortOrder"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
 }
 
 // Favorite 收藏(starred.json)。去重键 = Type+RefID。
