@@ -259,7 +259,16 @@ function close() {
             </label>
             <label class="w-[92px]">
               <span class="text-text-dim">端口</span>
-              <n-input-number v-model:value="form.port" size="small" :min="1" :max="65535" style="width: 92px"/>
+              <n-input-number
+                v-model:value="form.port"
+                size="small"
+                :min="1"
+                :max="65535"
+                :show-button="false"
+                :precision="0"
+                placeholder="端口"
+                style="width: 92px"
+              />
             </label>
           </div>
           <div class="flex gap-2.5">
