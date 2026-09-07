@@ -1,8 +1,8 @@
 <script lang="ts" setup>
 import {computed, onMounted, reactive, ref, watch} from 'vue'
 import {
-  ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, Pencil, Plus,
-  RefreshCw, Star, Trash2, Upload, X
+  ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, FolderDown, Pencil, Plus,
+  RefreshCw, Shield, Star, Trash2, Upload, X
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
@@ -308,15 +308,15 @@ function ctxMenu(e: MouseEvent, entry: FileEntry) {
   selected.value = entry.path
   const items: MenuItem[] = []
   if (!entry.isDir) {
-    items.push({label: '下载', onClick: () => downloadEntry(entry)})
+    items.push({label: '下载', icon: Download, onClick: () => downloadEntry(entry)})
   } else {
-    items.push({label: '下载整个文件夹(暂未实现)', disabled: true})
+    items.push({label: '下载整个文件夹', icon: FolderDown, disabled: true})
   }
   items.push({divider: true})
-  items.push({label: '重命名', onClick: () => renameEntry(entry)})
-  items.push({label: '权限', onClick: () => chmodEntry(entry)})
+  items.push({label: '重命名', icon: Pencil, onClick: () => renameEntry(entry)})
+  items.push({label: '修改权限', icon: Shield, onClick: () => chmodEntry(entry)})
   items.push({divider: true})
-  items.push({label: '删除', danger: true, onClick: () => removeEntry(entry)})
+  items.push({label: '删除', icon: Trash2, danger: true, onClick: () => removeEntry(entry)})
   void menuRef.value?.show(e, items)
 }
 
@@ -504,12 +504,6 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
               class="shrink-0 px-2 text-right text-text-dim"
               :style="{width: colWidth.owner + 'px'}"
             >{{ e.owner || '-' }}</div>
-            <span class="hidden shrink-0 items-center gap-0.5 pl-2 group-hover:flex">
-              <button v-if="!e.isDir" class="icon-btn" title="下载" @click.stop="downloadEntry(e)"><Download :size="11"/></button>
-              <button class="icon-btn" title="重命名" @click.stop="renameEntry(e)"><Pencil :size="11"/></button>
-              <button class="icon-btn" title="权限" @click.stop="chmodEntry(e)"><Star :size="11"/></button>
-              <button class="icon-btn" title="删除" @click.stop="removeEntry(e)"><Trash2 :size="11"/></button>
-            </span>
           </div>
         </template>
         <div v-else-if="!connId" class="py-10 text-center text-xs text-text-dim">连接建立后可用</div>
