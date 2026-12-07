@@ -6,7 +6,8 @@ import {useMessage} from 'naive-ui'
 import NoteEditDialog from '@/components/note/NoteEditDialog.vue'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
-import {activePaneTarget, execOnPane, execRawOnPane, paneEngine} from '@/utils/exec'
+import {activePaneTarget, execOnPane, paneEngine} from '@/utils/exec'
+import {useMacroReplay} from '@/composables/useMacroReplay'
 import {protocolMeta} from '@/utils/protocol'
 import {NoteUpdate} from '@/bridge'
 import {model} from '../../../wailsjs/go/models'
@@ -18,6 +19,7 @@ type Macro = model.MacroRecord
 const session = useSessionStore()
 const tabStore = useTabStore()
 const message = useMessage()
+const {replayMacro} = useMacroReplay()
 
 const typeDefs: {type: Favorite['type']; label: string; icon: Component; color: string}[] = [
   {type: 'session', label: '会话', icon: Plug, color: '#3D8BFF'},
@@ -85,17 +87,10 @@ async function runCommand(refId: string) {
   if (!c || !c.command) return message.warning('该命令内容为空')
   await send(c.command)
 }
-async function runMacro(refId: string) {
+function runMacro(refId: string) {
   const m: Macro | undefined = session.macros.find((x) => x.id === refId)
-  if (!m || !m.events?.length) return message.warning('该宏没有可回放内容')
-  const t = activePaneTarget()
-  if (!t.pane || !paneEngine(t.pane)) return message.warning('请先打开终端会话再回放')
-  if (!t.live) return message.warning(`「${t.pane.title}」尚未连接`)
-  for (const ev of m.events) {
-    if (!ev.keyChar) continue
-    if (Number(ev.delayMs) > 0) await new Promise((r) => setTimeout(r, Number(ev.delayMs)))
-    await execRawOnPane(t.pane, ev.keyChar)
-  }
+  if (!m) return message.warning('该宏不存在或已删除')
+  void replayMacro(m)
 }
 
 const noteDialog = ref<{show: boolean; item: model.NoteRecord | null}>({show: false, item: null})

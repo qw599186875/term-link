@@ -25,6 +25,13 @@ type MacroEvent struct {
 	DelayMs uint64 `json:"delayMs"`
 }
 
+// 宏回放延时处理模式(MacroRecord.ReplayDelayMode)。
+const (
+	MacroDelayAsk       = ""           // 未指定: 回放时弹出选择
+	MacroDelayOriginal  = "original"   // 按录制时的延时执行
+	MacroDelayEnterOnly = "enter-only" // 只有回车键延时, 其他键不延时
+)
+
 // MacroRecord 宏(macros.json)。
 type MacroRecord struct {
 	ID         string       `json:"id"`
@@ -35,6 +42,8 @@ type MacroRecord struct {
 	SortOrder  int64        `json:"sortOrder"`
 	CreatedAt  string       `json:"createdAt"`
 	UpdatedAt  string       `json:"updatedAt"`
+	// ReplayDelayMode 回放延时模式: 见 MacroDelay* 常量。
+	ReplayDelayMode string `json:"replayDelayMode,omitempty"`
 }
 
 // 笔记内容类型常量(NoteRecord.ContentType)。

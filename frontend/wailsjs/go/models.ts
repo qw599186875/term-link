@@ -379,6 +379,7 @@ export namespace model {
 	    sortOrder: number;
 	    createdAt: string;
 	    updatedAt: string;
+	    replayDelayMode?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new MacroRecord(source);
@@ -394,6 +395,7 @@ export namespace model {
 	        this.sortOrder = source["sortOrder"];
 	        this.createdAt = source["createdAt"];
 	        this.updatedAt = source["updatedAt"];
+	        this.replayDelayMode = source["replayDelayMode"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

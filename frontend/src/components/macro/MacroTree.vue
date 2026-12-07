@@ -1,12 +1,14 @@
 <script lang="ts" setup>
 import {computed, reactive, ref, watch} from 'vue'
 import {CircleDot, Keyboard, Play, Plus, Save, Trash2} from 'lucide-vue-next'
-import {NButton, NForm, NFormItem, NInput, NInputNumber, NModal} from 'naive-ui'
+import {NButton, NForm, NFormItem, NInput, NInputNumber, NModal, NSelect} from 'naive-ui'
 import ContentTree, {type LeafLike} from '@/components/content/ContentTree.vue'
 import {useMessage} from 'naive-ui'
 import {useSessionStore} from '@/stores/session'
 import {useMacroStore} from '@/stores/macro'
-import {activePaneTarget, execRawOnPane, paneEngine} from '@/utils/exec'
+import {
+  DELAY_MODE_OPTIONS, useMacroReplay, type MacroDelayMode
+} from '@/composables/useMacroReplay'
 import {
   MacroAdd, MacroDelete, MacroFolderAdd, MacroFolderDelete, MacroFolderRename, MacroUpdate,
   PickLocalFile, PickSaveFile, ReadTextFile, SaveTextFile
@@ -20,11 +22,12 @@ interface EvRow {key: string; keyChar: string; delayMs: number}
 const session = useSessionStore()
 const macroRec = useMacroStore()
 const message = useMessage()
+const {replayMacro} = useMacroReplay()
 
 const dialog = reactive<{show: boolean; item: Macro | null}>({show: false, item: null})
 const defaultFolder = ref('')
 const rows = ref<EvRow[]>([])
-const form = reactive({name: '', note: ''})
+const form = reactive({name: '', note: '', replayDelayMode: '' as MacroDelayMode})
 
 const leaves = computed<LeafLike[]>(() =>
   session.macros.map((m) => ({
@@ -138,6 +141,7 @@ function openSaveDialog(evs?: EvRow[], m?: Macro | null, folderPath = '') {
   rows.value = evs ?? m?.events?.map((e) => ({key: uid(), keyChar: e.keyChar, delayMs: Number(e.delayMs) || 0})) ?? []
   form.name = m?.name || ''
   form.note = m?.note || ''
+  form.replayDelayMode = (m?.replayDelayMode || '') as MacroDelayMode
   dialog.show = true
 }
 function createIn(folderPath: string) {
@@ -181,7 +185,8 @@ async function saveMacro() {
     folderPath: (isNew ? defaultFolder.value : dialog.item?.folderPath) || '',
     sortOrder: dialog.item?.sortOrder || 0,
     createdAt: dialog.item?.createdAt || now,
-    updatedAt: now
+    updatedAt: now,
+    replayDelayMode: form.replayDelayMode || undefined
   })
   try {
     if (isNew) await MacroAdd(payload)
@@ -194,30 +199,10 @@ async function saveMacro() {
   }
 }
 
-// ---- 回放 ----
-async function replay(l: LeafLike) {
+// ---- 回放(延时模式逻辑在 composable 中统一处理) ----
+function replay(l: LeafLike) {
   const m = session.macros.find((x) => x.id === l.id)
-  if (!m) return
-  if (!m.events?.length) {
-    message.warning('该宏没有按键事件')
-    return
-  }
-  const t = activePaneTarget()
-  if (!t.pane || !paneEngine(t.pane)) {
-    message.warning('请先在右侧打开一个终端会话')
-    return
-  }
-  if (!t.live) {
-    message.warning(`「${t.pane.title}」尚未连接`)
-    return
-  }
-  message.info(`回放「${m.name}」到 ${t.pane.title}…`)
-  for (const ev of m.events) {
-    if (!ev.keyChar) continue
-    if (Number(ev.delayMs) > 0) await new Promise((r) => setTimeout(r, Number(ev.delayMs)))
-    await execRawOnPane(t.pane, ev.keyChar)
-  }
-  message.success(`回放完成(${m.events.length} 键)`)
+  if (m) void replayMacro(m)
 }
 
 watch(() => dialog.show, (open) => {
@@ -267,7 +252,7 @@ watch(() => dialog.show, (open) => {
       :show="dialog.show"
       :mask-closable="false"
       preset="card"
-      style="width: 560px"
+      style="width: 600px"
       :title="dialog.item ? '编辑宏' : '保存宏'"
       @update:show="dialog.show = $event"
     >
@@ -296,7 +281,7 @@ watch(() => dialog.show, (open) => {
                 placeholder="按键字符(回车=\\r)"
                 style="font-family: Consolas, monospace"
               />
-              <NInputNumber v-model:value="r.delayMs" :min="0" :step="50" style="width: 92px">
+              <NInputNumber v-model:value="r.delayMs" :min="0" :step="50" style="width: 140px">
                 <template #suffix>ms</template>
               </NInputNumber>
               <button class="icon-btn" title="删除该事件" @click="delRow(r.key)">
@@ -308,6 +293,9 @@ watch(() => dialog.show, (open) => {
               添加事件
             </NButton>
           </div>
+        </NFormItem>
+        <NFormItem label="回放延时处理">
+          <NSelect v-model:value="form.replayDelayMode" :options="DELAY_MODE_OPTIONS"/>
         </NFormItem>
         <NFormItem label="备注">
           <NInput v-model:value="form.note" type="textarea" :rows="2" placeholder="可选"/>
