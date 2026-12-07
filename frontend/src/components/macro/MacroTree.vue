@@ -15,6 +15,7 @@ import {
 } from '@/bridge'
 import {model} from '../../../wailsjs/go/models'
 import {uid} from '@/utils/uid'
+import {escapeMacroKey} from '@/utils/macroKey'
 
 type Macro = model.MacroRecord
 interface EvRow {key: string; keyChar: string; delayMs: number}
@@ -138,7 +139,9 @@ async function toggleRecord() {
 function openSaveDialog(evs?: EvRow[], m?: Macro | null, folderPath = '') {
   dialog.item = m ?? null
   defaultFolder.value = folderPath || ''
-  rows.value = evs ?? m?.events?.map((e) => ({key: uid(), keyChar: e.keyChar, delayMs: Number(e.delayMs) || 0})) ?? []
+  rows.value = evs ?? m?.events?.map((e) => ({
+    key: uid(), keyChar: escapeMacroKey(e.keyChar), delayMs: Number(e.delayMs) || 0
+  })) ?? []
   form.name = m?.name || ''
   form.note = m?.note || ''
   form.replayDelayMode = (m?.replayDelayMode || '') as MacroDelayMode
@@ -161,6 +164,10 @@ function remove(l: LeafLike) {
 function addRow() {
   rows.value.push({key: uid(), keyChar: '', delayMs: 200})
 }
+/** 编辑框内敲物理回车: 插入字面 "\r"(回放时还原成回车), 不触发弹窗默认提交。 */
+function insertEnter(row: EvRow) {
+  row.keyChar += '\\r'
+}
 function delRow(key: string) {
   rows.value = rows.value.filter((r) => r.key !== key)
 }
@@ -181,7 +188,9 @@ async function saveMacro() {
     note: form.note,
     events: rows.value
       .filter((r) => r.keyChar !== '')
-      .map((r) => new model.MacroEvent({keyChar: r.keyChar, delayMs: Number(r.delayMs) || 0})),
+      .map((r) => new model.MacroEvent({
+        keyChar: escapeMacroKey(r.keyChar), delayMs: Number(r.delayMs) || 0
+      })),
     folderPath: (isNew ? defaultFolder.value : dialog.item?.folderPath) || '',
     sortOrder: dialog.item?.sortOrder || 0,
     createdAt: dialog.item?.createdAt || now,
@@ -278,8 +287,9 @@ watch(() => dialog.show, (open) => {
               <NInput
                 v-model:value="r.keyChar"
                 class="flex-1"
-                placeholder="按键字符(回车=\\r)"
+                placeholder="按键字符(回车=\\r, 按 Enter 插入)"
                 style="font-family: Consolas, monospace"
+                @keydown.enter.prevent.stop="insertEnter(r)"
               />
               <NInputNumber v-model:value="r.delayMs" :min="0" :step="50" style="width: 140px">
                 <template #suffix>ms</template>

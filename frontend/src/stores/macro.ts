@@ -1,5 +1,6 @@
 import {defineStore} from 'pinia'
 import {ref} from 'vue'
+import {escapeMacroKey} from '@/utils/macroKey'
 import {model} from '../../wailsjs/go/models'
 
 type MacroEvent = model.MacroEvent
@@ -23,7 +24,8 @@ export const useMacroStore = defineStore('macro', () => {
     const now = Date.now()
     const delay = Math.max(0, now - lastAt)
     lastAt = now
-    events.value.push({keyChar: text, delayMs: delay})
+    // 回车/换行转义成字面 "\r"/"\n", 避免保存成不可见控制字符。
+    events.value.push({keyChar: escapeMacroKey(text), delayMs: delay})
   }
 
   function stop(): MacroEvent[] {

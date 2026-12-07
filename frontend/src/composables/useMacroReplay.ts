@@ -3,6 +3,7 @@
 import {h, ref} from 'vue'
 import {NRadioButton, NRadioGroup, useDialog, useMessage} from 'naive-ui'
 import {activePaneTarget, execRawOnPane, paneEngine} from '@/utils/exec'
+import {unescapeMacroKey} from '@/utils/macroKey'
 import {model} from '../../wailsjs/go/models'
 
 type Macro = model.MacroRecord
@@ -17,9 +18,9 @@ export const DELAY_MODE_OPTIONS: {label: string; value: MacroDelayMode}[] = [
   {label: '只有回车延时（其他键不延时）', value: 'enter-only'}
 ]
 
-/** 回车键兼容: 控制字符 \r/\n、字面 "\\r" 或 "Enter"。 */
+/** 回车键兼容: 控制字符 \r/\n、字面 "\r"/"\n" 或 "Enter"(含组合键, 如 "ls\r")。 */
 function isEnterKey(keyChar: string): boolean {
-  return keyChar === '\r' || keyChar === '\n' || keyChar === '\\r' || keyChar === 'Enter'
+  return /(\r|\n|\\r|\\n|Enter)/.test(keyChar)
 }
 
 /** 该事件是否需要等待延时。 */
@@ -99,7 +100,7 @@ export function useMacroReplay() {
       if (ms > 0 && shouldDelay(ev.keyChar, mode)) {
         await new Promise((r) => setTimeout(r, ms))
       }
-      await execRawOnPane(t.pane, ev.keyChar)
+      await execRawOnPane(t.pane, unescapeMacroKey(ev.keyChar))
     }
     message.success(`回放完成(${m.events.length} 键)`)
   }
