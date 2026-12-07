@@ -5,6 +5,7 @@ import type {
   LocalTermDataPayload,
   LocalTermStatusPayload,
   SerialStatusPayload,
+  SshShellReadyPayload,
   SshStatusPayload,
   TerminalDataPayload,
   TelnetStatusPayload,
@@ -24,6 +25,8 @@ export const onSshStatus = (cb: (p: SshStatusPayload) => void) => on(EVT.sshStat
 export const onSshData = (cb: (p: TerminalDataPayload) => void) => on(EVT.sshData, cb)
 export const onSshAuthRequest = (cb: (p: AuthInfoPayload) => void) =>
   on(EVT.sshAuthRequest, cb)
+export const onSshShellReady = (cb: (p: SshShellReadyPayload) => void) =>
+  on(EVT.sshShellReady, cb)
 export const onTransferProgress = (cb: (p: TransferProgressPayload) => void) =>
   on(EVT.transferProgress, cb)
 export const onLocalTermData = (cb: (p: LocalTermDataPayload) => void) =>

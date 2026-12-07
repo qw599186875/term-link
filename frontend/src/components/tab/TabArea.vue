@@ -1,7 +1,8 @@
 <script lang="ts" setup>
 import {computed, nextTick, ref} from 'vue'
 import {
-  ArrowLeftToLine, ArrowRightToLine, Columns2, Copy, Layers, Palette, Pencil, Rows2, X
+  ArrowLeftToLine, ArrowRightToLine, Columns2, Copy, Layers, Palette, Pencil, PlugZap,
+  Rows2, X
 } from 'lucide-vue-next'
 import {NModal, NButton, useMessage} from 'naive-ui'
 import {useTabStore} from '@/stores/tab'
@@ -95,6 +96,19 @@ function tabContext(e: MouseEvent, t: TabItem) {
     items.push({divider: true}, {
       label: '退出分屏(窗格独立为标签)',
       onClick: () => tabStore.unsplit()
+    })
+  }
+  // 停止态 SSH 窗格支持原标签重连(复用 pane.id 与会话配置)
+  const stoppedSshPanes = t.panes.filter((p) =>
+    p.kind === 'session' && (p.status === 'disconnected' || p.status === 'error')
+  )
+  if (stoppedSshPanes.length) {
+    items.push({divider: true}, {
+      label: '重新连接',
+      icon: PlugZap,
+      onClick: () => {
+        for (const p of stoppedSshPanes) tabStore.requestReconnect(p.id)
+      }
     })
   }
   // 复制(必备) / 重命名 / 颜色

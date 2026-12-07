@@ -351,7 +351,7 @@ async function onDropInto(folderId: string, ev: DragEvent) {
   const [kind, id] = raw.split(':')
   if (kind === 'session') {
     const list = (sessionStore.sessions as Session[]).map((s) =>
-      s.id === id ? {...s, parentFolderId: folderId || undefined} : s
+      s.id === id ? model.SessionConfig.createFrom({...s, parentFolderId: folderId || undefined}) : s
     )
     const paths = deriveFolderPaths(sessionStore.folders as Folder[])
     await SaveSessions(reconcileLeafPaths(list, paths))

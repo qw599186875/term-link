@@ -2,8 +2,8 @@
 import {computed, ref} from 'vue'
 import {NButton, NColorPicker, NModal, NRadioButton, NRadioGroup, useMessage} from 'naive-ui'
 import {
-  Check, ChevronDown, ChevronRight, Globe, Layout, Monitor, Network, Palette, Server,
-  Settings, Terminal
+  Check, ChevronDown, ChevronRight, Globe, KeyRound, Layout, Monitor, Network, Palette,
+  Server, Settings, Terminal
 } from 'lucide-vue-next'
 import {useUiStore} from '@/stores/ui'
 import {buildCustomPalette, buildPalette, CUSTOM_SKIN_ID, SKIN_PRESETS, type SkinMode, type ToneId} from '@/theme/skins'
@@ -15,6 +15,7 @@ const ui = useUiStore()
 /** 已接入功能的菜单项 label → action key。 */
 const actionMap: Record<string, string> = {
   'SSH 隧道': 'tools-tunnel',
+  '凭据管理…': 'tools-credential',
   '网络工具': 'tools-network',
   '远程监控': 'tools-monitor',
   '内置服务器': 'tools-server',
@@ -74,6 +75,7 @@ const menus: Menu[] = [
       {label: '网络工具', icon: Network},
       {label: '远程监控', icon: Monitor},
       {label: '宏管理', icon: Terminal},
+      {label: '凭据管理…', icon: KeyRound},
       {label: 'SSH 隧道', icon: Globe}
     ]
   },

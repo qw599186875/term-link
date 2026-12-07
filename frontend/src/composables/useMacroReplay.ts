@@ -28,6 +28,26 @@ function shouldDelay(keyChar: string, mode: ReplayDelayMode): boolean {
   return mode === 'original' || isEnterKey(keyChar)
 }
 
+/** 对指定 pane 回放宏(无弹窗, 模式由调用方给定), 返回实际发送的按键数。
+ *  登录脚本自动执行走此函数, 不会中断流程询问用户。 */
+export async function replayMacroOnPane(
+  m: Macro,
+  pane: Parameters<typeof execRawOnPane>[0],
+  mode: ReplayDelayMode
+): Promise<number> {
+  let sent = 0
+  for (const ev of m.events || []) {
+    if (!ev.keyChar) continue
+    const ms = Number(ev.delayMs) || 0
+    if (ms > 0 && shouldDelay(ev.keyChar, mode)) {
+      await new Promise((r) => setTimeout(r, ms))
+    }
+    await execRawOnPane(pane, unescapeMacroKey(ev.keyChar))
+    sent++
+  }
+  return sent
+}
+
 export function useMacroReplay() {
   const dialog = useDialog()
   const message = useMessage()
@@ -94,15 +114,8 @@ export function useMacroReplay() {
 
     const label = mode === 'original' ? '按原延时' : '仅回车延时'
     message.info(`回放「${m.name}」到 ${t.pane.title}（${label}）…`)
-    for (const ev of m.events) {
-      if (!ev.keyChar) continue
-      const ms = Number(ev.delayMs) || 0
-      if (ms > 0 && shouldDelay(ev.keyChar, mode)) {
-        await new Promise((r) => setTimeout(r, ms))
-      }
-      await execRawOnPane(t.pane, unescapeMacroKey(ev.keyChar))
-    }
-    message.success(`回放完成(${m.events.length} 键)`)
+    const sent = await replayMacroOnPane(m, t.pane, mode)
+    message.success(`回放完成(${sent} 键)`)
   }
 
   return {replayMacro, askDelayMode}

@@ -3,6 +3,7 @@ export const EVT = {
   sshStatus: 'ssh-status',
   sshData: 'ssh-data',
   sshAuthRequest: 'ssh-auth-info-request',
+  sshShellReady: 'ssh-shell-ready',
   transferProgress: 'transfer-progress',
   localTermData: 'local-term-data',
   localTermStatus: 'local-term-status',
@@ -24,6 +25,11 @@ export interface SshStatusPayload {
   sessionId: string
   status: 'connecting' | 'connected' | 'disconnected' | 'error'
   message?: string
+}
+
+export interface SshShellReadyPayload {
+  connectionId: string
+  sessionId: string
 }
 
 export interface TerminalDataPayload {

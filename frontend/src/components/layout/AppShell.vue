@@ -18,7 +18,9 @@ import MonitorDialog from '@/components/monitor/MonitorDialog.vue'
 import ServerManagerDialog from '@/components/server/ServerManagerDialog.vue'
 import CryptoGate from '@/components/crypto/CryptoGate.vue'
 import CryptoSetupDialog from '@/components/crypto/CryptoSetupDialog.vue'
+import CredentialManagerDialog from '@/components/credential/CredentialManagerDialog.vue'
 import {useUiStore} from '@/stores/ui'
+import {useCredentialStore} from '@/stores/credential'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {useTransferStore} from '@/stores/transfer'
@@ -33,8 +35,10 @@ const session = useSessionStore()
 const tabStore = useTabStore()
 const transfer = useTransferStore()
 const cryptoStore = useCryptoStore()
+const credentialStore = useCredentialStore()
 const dialog = useDialog()
 
+const credentialOpen = ref(false)
 const newSessionOpen = ref(false)
 const editSession = ref<Session | null>(null)
 const batchOpen = ref(false)
@@ -54,6 +58,7 @@ function onMenuAction(action: string) {
   else if (action === 'tools-network') netOpen.value = true
   else if (action === 'tools-monitor') monitorOpen.value = true
   else if (action === 'tools-server') serverOpen.value = true
+  else if (action === 'tools-credential') credentialOpen.value = true
   else if (action === 'crypto-lock') void cryptoStore.lock().catch(() => undefined)
   else if (action === 'crypto-setup') cryptoSetupOpen.value = true
   else if (action === 'app-quit') requestQuit()
@@ -77,6 +82,7 @@ function requestQuit() {
 onMounted(() => {
   void ui.init()
   void session.loadAll().catch(() => undefined)
+  void credentialStore.load().catch(() => undefined)
   void transfer.init()
   // 启动时尝试自动解锁(设置过"记住密码"时), 未设置则进入锁屏门
   void CryptoAutoUnlock().catch(() => undefined)
@@ -117,6 +123,7 @@ onMounted(() => {
     <NetToolsDialog v-model:show="netOpen"/>
     <MonitorDialog v-model:show="monitorOpen"/>
     <ServerManagerDialog v-model:show="serverOpen"/>
+    <CredentialManagerDialog v-model:show="credentialOpen"/>
 
     <SessionEditDialog
       v-model:show="newSessionOpen"

@@ -28,6 +28,26 @@ const (
 	StatusError        = "error"
 )
 
+// 连接保活模式(SessionConfig.KeepAliveMode)。
+const (
+	KeepAliveInherit = ""        // 跟随全局设置
+	KeepAliveCustom  = "custom"  // 使用会话自己的 keepAliveInterval
+	KeepAliveOff     = "off"     // 关闭保活
+)
+
+// 连接保活方式(SessionConfig.KeepAliveMethod / AppSettings.KeepAliveMethod)。
+const (
+	KeepAliveTransport = "transport" // SSH 协议层 keepalive@openssh.com
+	KeepAliveNullByte  = "nullByte"  // 向 stdin 写 NUL 空字节(不回显, 不影响输入)
+)
+
+// LoginScriptRef 登录脚本引用(命令库命令或宏)。
+type LoginScriptRef struct {
+	ID    string `json:"id"`
+	Type  string `json:"type"` // command | macro
+	RefID string `json:"refId"`
+}
+
 // SessionConfig 会话配置(sessions.json)。password/privateKey/passphrase
 // 在未开启主密码时为明文；开启后为 base64(nonce||AES-GCM密文)。
 type SessionConfig struct {
@@ -52,6 +72,16 @@ type SessionConfig struct {
 	Extra     map[string]string `json:"extra,omitempty"`
 	CreatedAt string            `json:"createdAt"`
 	UpdatedAt string            `json:"updatedAt"`
+
+	// KeepAliveMode 保活模式: 空/inherit=跟随全局, custom=用本会话 keepAliveInterval, off=关闭。
+	KeepAliveMode string `json:"keepAliveMode,omitempty"`
+	// KeepAliveMethod 保活方式: 空=跟随全局, transport=SSH协议层, nullByte=发送空字符。
+	KeepAliveMethod string `json:"keepAliveMethod,omitempty"`
+	// 全局凭据引用(未填时仍使用上面会话自身填写的凭据)。
+	PasswordCredentialID   string `json:"passwordCredentialId,omitempty"`
+	PrivateKeyCredentialID string `json:"privateKeyCredentialId,omitempty"`
+	// LoginScripts 连接后按顺序自动执行的命令/宏引用。
+	LoginScripts []LoginScriptRef `json:"loginScripts,omitempty"`
 }
 
 // SessionFolder 会话文件夹(folders.json)。
@@ -83,6 +113,13 @@ type AppSettings struct {
 	ProxyTimeout           uint32 `json:"proxyTimeout"`
 	ClientFingerprint      string `json:"clientFingerprint"`
 	CustomClientBanner     string `json:"customClientBanner"`
+
+	// KeepAliveEnabled 全局连接保活总开关, 默认开启。
+	KeepAliveEnabled bool `json:"keepAliveEnabled"`
+	// KeepAliveSecs 全局保活间隔(秒), 默认 30。
+	KeepAliveSecs uint32 `json:"keepAliveSecs"`
+	// KeepAliveMethod 全局保活方式: transport(SSH协议层) | nullByte(发送空字符)。
+	KeepAliveMethod string `json:"keepAliveMethod"`
 }
 
 // DefaultAppSettings 返回默认设置。
@@ -98,6 +135,9 @@ func DefaultAppSettings() AppSettings {
 		ProxyTimeout:          60,
 		ClientFingerprint:     "xshell",
 		MasterPasswordEnabled: false,
+		KeepAliveEnabled:      true,
+		KeepAliveSecs:         30,
+		KeepAliveMethod:       KeepAliveTransport,
 	}
 }
 

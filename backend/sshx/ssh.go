@@ -25,10 +25,11 @@ type ConnectRequest struct {
 	Password       string `json:"password,omitempty"`
 	PrivateKey     string `json:"privateKey,omitempty"`
 	Passphrase     string `json:"passphrase,omitempty"`
-	TimeoutSecs    int    `json:"timeoutSecs"`
-	KeepAliveSecs  int    `json:"keepAliveSecs"`
-	ProxySessionID string `json:"proxySessionId,omitempty"` // M8 跳板复用
-	ClientVersion  string `json:"clientVersion,omitempty"`
+	TimeoutSecs     int    `json:"timeoutSecs"`
+	KeepAliveSecs   int    `json:"keepAliveSecs"`
+	KeepAliveMethod string `json:"keepAliveMethod,omitempty"` // transport(协议层) | nullByte(发送空字符), 空=默认协议层
+	ProxySessionID  string `json:"proxySessionId,omitempty"`  // M8 跳板复用
+	ClientVersion   string `json:"clientVersion,omitempty"`
 }
 
 // AuthAnswers 键盘交互答复。
@@ -37,6 +38,8 @@ type AuthAnswers struct {
 }
 
 // ConnHandle 单个 SSH 连接。
+// keepAliveStop: 保活 ticker 的停止信号, 每个连接独立一个, 关闭即回收 goroutine。
+// manager: 供保活失败时统一回调用 handleDisconnected 收尾。
 type ConnHandle struct {
 	id        string
 	sessionID string
@@ -47,6 +50,10 @@ type ConnHandle struct {
 	stdin     io.WriteCloser
 	done      chan struct{}
 	closed    bool
+
+	keepAliveStop   chan struct{}
+	keepAliveMethod string
+	manager         *ConnManager
 
 	emitter events.Emitter
 }
@@ -166,12 +173,18 @@ func (m *ConnManager) AuthRespond(requestID string, answers *AuthAnswers) error 
 }
 
 // Connect 建立 SSH 连接(异步)。状态经事件推送。
+// 重连同一 connID 时先关闭旧 handle, 避免 client 与保活 ticker 泄漏。
 func (m *ConnManager) Connect(connID, sessionID string, req ConnectRequest) {
+	if old := m.get(connID); old != nil {
+		m.handleDisconnected(old, "会话已重新连接")
+	}
+
 	h := &ConnHandle{
 		id:        connID,
 		sessionID: sessionID,
 		done:      make(chan struct{}),
 		emitter:   m.emitter,
+		manager:   m,
 	}
 	m.mu.Lock()
 	m.conns[connID] = h
@@ -182,14 +195,141 @@ func (m *ConnManager) Connect(connID, sessionID string, req ConnectRequest) {
 		client, err := m.dial(connID, req)
 		if err != nil {
 			m.emitStatus(h, model.StatusError, err.Error())
-			m.remove(connID)
+			// 仅移除自己, 避免 dial 期间被重连时误删新 handle。
+			m.mu.Lock()
+			if m.conns[connID] == h {
+				delete(m.conns, connID)
+			}
+			m.mu.Unlock()
 			return
 		}
 		h.mu.Lock()
+		if h.closed {
+			// 本连接已被重连/关闭取代: 关闭迟到的 client, 不启动保活。
+			h.mu.Unlock()
+			_ = client.Close()
+			return
+		}
 		h.client = client
 		h.mu.Unlock()
+		m.startKeepAlive(h, req)
 		m.emitStatus(h, model.StatusConnected, "已连接")
 	}()
+}
+
+// startKeepAlive 为连接启动唯一的保活 ticker; secs<=0 时不启动。
+// 每个连接只创建一个 goroutine, 退出路径统一由 handleDisconnected 关闭 keepAliveStop。
+func (m *ConnManager) startKeepAlive(h *ConnHandle, req ConnectRequest) {
+	secs := req.KeepAliveSecs
+	if secs <= 0 {
+		return
+	}
+	method := req.KeepAliveMethod
+	if method == "" {
+		method = model.KeepAliveTransport
+	}
+	stopCh := make(chan struct{})
+	h.mu.Lock()
+	if h.closed {
+		// 连接已关闭, 不再启动保活 goroutine。
+		h.mu.Unlock()
+		return
+	}
+	h.keepAliveMethod = method
+	h.keepAliveStop = stopCh
+	h.mu.Unlock()
+
+	go func() {
+		ticker := time.NewTicker(time.Duration(secs) * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				sendKeepAliveOnce(h)
+			case <-stopCh:
+				return
+			case <-h.done:
+				return
+			}
+		}
+	}()
+}
+
+// sendKeepAliveOnce 发送一次保活探测。
+// transport: 走 SSH 协议层 keepalive@openssh.com, 失败视为连接失效。
+// nullByte: 向 stdin 写 NUL(0x00), 终端与 shell 均忽略且不回显, 不影响当前输入行。
+//
+//	shell 未就绪时跳过本轮; 写入失败不判定断线, 仅记录日志等待输出泵确认。
+func sendKeepAliveOnce(h *ConnHandle) {
+	h.mu.Lock()
+	method := h.keepAliveMethod
+	client := h.client
+	h.mu.Unlock()
+
+	if method == model.KeepAliveNullByte {
+		h.mu.Lock()
+		stdin := h.stdin
+		var err error
+		if stdin != nil {
+			_, err = stdin.Write([]byte{0x00})
+		}
+		h.mu.Unlock()
+		if err != nil {
+			slog.Warn("sshx", "conn", h.id, "keepalive nullByte failed", err)
+		}
+		return
+	}
+
+	if client == nil {
+		return
+	}
+	if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+		slog.Warn("sshx", "conn", h.id, "keepalive transport failed", err)
+		if h.manager != nil {
+			h.manager.handleDisconnected(h, "连接已断开")
+		}
+	}
+}
+
+// handleDisconnected 统一处理连接关闭(主动断开或被动断线), 内部保证只发一次状态事件。
+// h.closed 作为幂等守卫: 先置位再收尾, 输出泵/保活/主动断开多路并发调用也只会生效一次。
+func (m *ConnManager) handleDisconnected(h *ConnHandle, reason string) {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.closed = true
+	select {
+	case <-h.done:
+	default:
+		close(h.done)
+	}
+	if h.keepAliveStop != nil {
+		close(h.keepAliveStop)
+		h.keepAliveStop = nil
+	}
+	sess := h.sess
+	client := h.client
+	h.sess = nil
+	h.stdin = nil
+	h.client = nil
+	h.mu.Unlock()
+
+	if sess != nil {
+		_ = sess.Close()
+	}
+	if client != nil {
+		_ = client.Close()
+	}
+	h.closeSFTP()
+	// 只移除自己持有的 handle, 防止旧连接的延迟回调把新重连的 handle 误删。
+	m.mu.Lock()
+	if m.conns[h.id] == h {
+		delete(m.conns, h.id)
+	}
+	m.mu.Unlock()
+	m.emitStatus(h, model.StatusDisconnected, reason)
 }
 
 func (m *ConnManager) dial(connID string, req ConnectRequest) (*ssh.Client, error) {
@@ -260,9 +400,13 @@ func (m *ConnManager) OpenShell(connID string, cols, rows int) error {
 	}
 	h.sess = sess
 	h.stdin = stdin
-	// 输出泵
+	// 输出泵: 读取远端输出并推送事件; 读取结束视为被动断线, 统一走 handleDisconnected 收尾。
 	go func() {
-		defer h.closeSession()
+		defer func() {
+			if h.manager != nil {
+				h.manager.handleDisconnected(h, "会话已停止")
+			}
+		}()
 		buf := make([]byte, 8192)
 		for {
 			n, rerr := stdout.Read(buf)
@@ -279,17 +423,14 @@ func (m *ConnManager) OpenShell(connID string, cols, rows int) error {
 			}
 		}
 	}()
-	return nil
-}
 
-func (h *ConnHandle) closeSession() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.sess != nil {
-		_ = h.sess.Close()
-		h.sess = nil
-		h.stdin = nil
+	// shell 与 stdin 已就绪, 通知前端按顺序执行登录脚本。
+	if h.emitter != nil {
+		h.emitter.Emit(events.SshShellReady, events.SshShellReadyPayload{
+			ConnectionID: h.id, SessionID: h.sessionID,
+		})
 	}
+	return nil
 }
 
 // Write 写入标准输入。
@@ -321,34 +462,13 @@ func (m *ConnManager) Resize(connID string, cols, rows int) error {
 	return h.sess.WindowChange(rows, cols)
 }
 
-// Disconnect 关闭连接。
+// Disconnect 主动关闭连接, 复用统一断线收尾(停止保活/关闭 client/移除 handle/发事件)。
 func (m *ConnManager) Disconnect(connID string) {
 	h := m.get(connID)
 	if h == nil {
 		return
 	}
-	h.mu.Lock()
-	h.closed = true
-	select {
-	case <-h.done:
-	default:
-		close(h.done)
-	}
-	client := h.client
-	sess := h.sess
-	h.sess = nil
-	h.stdin = nil
-	h.client = nil
-	h.mu.Unlock()
-	if sess != nil {
-		_ = sess.Close()
-	}
-	if client != nil {
-		_ = client.Close()
-	}
-	h.closeSFTP()
-	m.remove(connID)
-	m.emitStatus(h, model.StatusDisconnected, "已断开")
+	m.handleDisconnected(h, "已断开")
 }
 
 // ExecOutput 在已连接客户端上执行一次命令并返回组合输出(监控等复用)。
@@ -378,11 +498,15 @@ func (m *ConnManager) ExecOutput(connID, command string) (string, error) {
 // ConnectSftpOnly 同步建立连接但不开启 shell, 供"独立 SFTP 会话"使用。
 // 认证期间 keyboard-interactive 提示仍会发事件(前端可应答)。
 func (m *ConnManager) ConnectSftpOnly(connID, sessionID string, req ConnectRequest) error {
+	if old := m.get(connID); old != nil {
+		m.handleDisconnected(old, "会话已重新连接")
+	}
 	h := &ConnHandle{
 		id:        connID,
 		sessionID: sessionID,
 		done:      make(chan struct{}),
 		emitter:   m.emitter,
+		manager:   m,
 	}
 	m.emitStatus(h, model.StatusConnecting, "正在连接 "+req.Host)
 	client, err := m.dial(connID, req)
@@ -393,6 +517,7 @@ func (m *ConnManager) ConnectSftpOnly(connID, sessionID string, req ConnectReque
 	h.mu.Lock()
 	h.client = client
 	h.mu.Unlock()
+	m.startKeepAlive(h, req)
 	m.mu.Lock()
 	m.conns[connID] = h
 	m.mu.Unlock()

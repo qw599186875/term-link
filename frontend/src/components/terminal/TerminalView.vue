@@ -5,25 +5,26 @@ import {FitAddon} from '@xterm/addon-fit'
 import {WebLinksAddon} from '@xterm/addon-web-links'
 import {WebglAddon} from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
-import {NButton, NInput, NModal} from 'naive-ui'
-import {Activity, LoaderCircle, PlugZap, X} from 'lucide-vue-next'
+import {NButton, NInput, NModal, useMessage} from 'naive-ui'
+import {Activity, LoaderCircle, PlugZap, Save, X} from 'lucide-vue-next'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {useMacroStore} from '@/stores/macro'
-import {useUiStore} from '@/stores/ui'
 import {useMonitorStore} from '@/stores/monitor'
-import {resolveClientVersion} from '@/utils/fingerprint'
 import type {TabPane} from '@/stores/tab'
 import {getTarget} from '@/utils/transient'
 import {dropSessionConn, setSessionConn} from '@/utils/sessionConn'
 import {
   LocalTermClose, LocalTermResize, LocalTermSpawn, LocalTermWrite,
+  PickSaveFile, SaveTextFile,
   SshAuthRespond, SshConnect, SshDisconnect, SshOpenShell, SshResize, SshWrite,
   SerialClose, SerialConnect, SerialWrite,
   TelnetClose, TelnetConnect, TelnetWrite,
-  onLocalTermData, onSerialData, onSshAuthRequest, onSshData, onSshStatus,
-  onTelnetData
+  onLocalTermData, onSerialData, onSshAuthRequest, onSshData, onSshShellReady,
+  onSshStatus, onTelnetData
 } from '@/bridge'
+import {buildSSHRequest} from '@/utils/sshreq'
+import {useLoginScripts} from '@/composables/useLoginScripts'
 import type {AuthInfoPayload} from '@/types/events'
 import SshSidePanel from '@/components/sidebar/SshSidePanel.vue'
 import MiniMonitorBar from '@/components/monitor/MiniMonitorBar.vue'
@@ -34,8 +35,9 @@ const props = defineProps<{pane: TabPane; active: boolean}>()
 const sessionStore = useSessionStore()
 const tabStore = useTabStore()
 const macroRec = useMacroStore()
-const uiStore = useUiStore()
 const monitorStore = useMonitorStore()
+const message = useMessage()
+const {runLoginScripts} = useLoginScripts()
 
 const host = ref<HTMLDivElement | null>(null)
 const state = ref<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting')
@@ -113,25 +115,19 @@ function currentDim() {
 
 function sshRequest() {
   const s = sessionStore.sessionById(groupId)
+  if (s) return buildSSHRequest(s)
   const t = getTarget(groupId)
-  const base = s ?? (t ? {
-    host: t.host, port: t.port, username: t.username, password: t.password || '',
-    authMethod: 'password', privateKey: '', passphrase: ''
-  } : null)
-  if (!base) return null
-  return {
-    host: base.host,
-    port: base.port,
-    username: base.username,
-    authMethod: s?.authMethod || base.authMethod || 'password',
-    password: s?.password || base.password || '',
-    privateKey: s?.privateKey || '',
-    passphrase: s?.passphrase || '',
-    timeoutSecs: 15,
-    keepAliveSecs: s?.keepAliveInterval || 30,
-    clientVersion: resolveClientVersion(uiStore.settings),
-    proxySessionId: s?.proxySessionId || ''
-  }
+  if (!t) return null
+  return buildSSHRequest({
+    id: connId,
+    host: t.host,
+    port: t.port,
+    username: t.username,
+    password: t.password || '',
+    authMethod: 'password',
+    privateKey: '',
+    passphrase: ''
+  })
 }
 
 function serialOpt() {
@@ -196,6 +192,9 @@ function subscribe() {
   offs.push(onSshData((p) => {
     if (p.connectionId === connId) writeToTerm(p.data)
   }))
+  offs.push(onSshShellReady((p) => {
+    if (p.connectionId === connId) void runLoginScripts(props.pane, groupId)
+  }))
   offs.push(onSshStatus((p) => {
     if (p.connectionId !== connId) return
     if (p.status === 'connected') {
@@ -257,12 +256,39 @@ function closeTab() {
   if (k) tabStore.closeTab(k)
 }
 
+/** 保存 xterm scrollback 全部文本到本地文件(停止态 S 键/按钮共用)。 */
+async function saveOutput() {
+  const buf = term?.buffer.active
+  if (!buf) return
+  const lines: string[] = []
+  for (let i = 0; i < buf.length; i++) {
+    lines.push(buf.getLine(i)?.translateToString(true) || '')
+  }
+  const text = lines.join('\n')
+  if (!text.trim()) {
+    message.warning('终端没有可保存的输出')
+    return
+  }
+  const safe = props.pane.title.replace(/[\\/:*?"<>|]/g, '_')
+  const path = await PickSaveFile('保存终端输出', `${safe}.txt`)
+  if (!path) return
+  let ok = true
+  await SaveTextFile(path, text).catch((e) => {
+    console.error('保存终端输出失败', e)
+    ok = false
+  })
+  if (ok) message.success('终端输出已保存')
+}
+
 function onKeyDown(ev: KeyboardEvent) {
-  // 终端已断开/失败时: R 重连, Enter 关卡 (避免与正常输入冲突)
+  // 停止态: R 重连, S 保存输出, Enter 关闭标签 (避免与正常输入冲突)
   if (state.value !== 'error' && state.value !== 'disconnected') return
   if (ev.key === 'r' || ev.key === 'R') {
     ev.preventDefault()
     void retry()
+  } else if (ev.key === 's' || ev.key === 'S') {
+    ev.preventDefault()
+    void saveOutput()
   } else if (ev.key === 'Enter') {
     ev.preventDefault()
     closeTab()
@@ -432,15 +458,24 @@ if (typeof ResizeObserver !== 'undefined') {
         <LoaderCircle :size="26" class="tl-spin text-primary"/>
         <div class="text-xs text-text-sub">正在连接 {{ pane.title }} …</div>
       </div>
-      <!-- 错误遮罩 -->
+      <!-- 停止态遮罩: MobaXterm 风格提示 + 快捷键 -->
       <div
         v-else-if="state === 'error' || state === 'disconnected'"
-        class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60"
+        class="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/70"
       >
-        <div class="text-sm" :class="state === 'error' ? 'text-danger' : 'text-warn'">
+        <div class="flex items-center gap-2">
+          <span class="h-2 w-2 rounded-full bg-danger"/>
+          <span class="text-[15px] font-semibold text-text-main">会话已停止</span>
+        </div>
+        <div class="max-w-[80%] truncate text-xs text-text-sub">
           {{ state === 'error' ? (errText || '连接失败') : '连接已断开' }}
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-col items-center gap-0.5 text-[11px] text-text-dim">
+          <span>按 <kbd class="rounded border border-line bg-white/5 px-1">回车</kbd> 退出选项卡</span>
+          <span>按 <kbd class="rounded border border-line bg-white/5 px-1">R</kbd> 重启会话</span>
+          <span>按 <kbd class="rounded border border-line bg-white/5 px-1">S</kbd> 将终端输出保存到文件</span>
+        </div>
+        <div class="mt-1 flex gap-2">
           <button
             class="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-white hover:bg-primary/85"
             @click="retry"
@@ -449,7 +484,13 @@ if (typeof ResizeObserver !== 'undefined') {
           </button>
           <button
             class="flex items-center gap-1.5 rounded-md border border-line bg-white/5 px-3 py-1.5 text-xs text-text-sub hover:text-text-main"
-            @click="tabStore.closeTab(tabStore.tabs.find(t => t.panes.some(p => p.id === pane.id))?.key || '')"
+            @click="saveOutput"
+          >
+            <Save :size="13"/> 保存输出
+          </button>
+          <button
+            class="flex items-center gap-1.5 rounded-md border border-line bg-white/5 px-3 py-1.5 text-xs text-text-sub hover:text-text-main"
+            @click="closeTab"
           >
             <X :size="13"/> 关闭
           </button>

@@ -50,6 +50,22 @@ export function CommandUpdate(arg1) {
   return window['go']['app']['App']['CommandUpdate'](arg1);
 }
 
+export function CredentialAdd(arg1) {
+  return window['go']['app']['App']['CredentialAdd'](arg1);
+}
+
+export function CredentialDelete(arg1) {
+  return window['go']['app']['App']['CredentialDelete'](arg1);
+}
+
+export function CredentialList() {
+  return window['go']['app']['App']['CredentialList']();
+}
+
+export function CredentialUpdate(arg1) {
+  return window['go']['app']['App']['CredentialUpdate'](arg1);
+}
+
 export function Crypto() {
   return window['go']['app']['App']['Crypto']();
 }

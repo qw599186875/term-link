@@ -219,6 +219,15 @@ export const useTabStore = defineStore('tab', () => {
     activeKey.value = ''
   }
 
+  /** 请求重连指定窗格: 派发事件由对应 TerminalView 接收, 复用原 pane.id 与原会话配置重建连接。 */
+  function requestReconnect(paneId: string) {
+    const pane = tabs.value.flatMap((t) => t.panes).find((p) => p.id === paneId)
+    if (!pane) return
+    window.dispatchEvent(new CustomEvent('tl-ssh-reconnect', {
+      detail: {connId: pane.id, sessionId: pane.sessionId}
+    }))
+  }
+
   /** 当前激活标签的首窗格(命令执行/宏回放的终端目标)。 */
   const activePane = computed<TabPane | null>(() => {
     const tab = tabs.value.find((t) => t.key === activeKey.value)
@@ -227,7 +236,7 @@ export const useTabStore = defineStore('tab', () => {
 
   return {
     tabs, activeKey, activePane,
-    openTab, closeTab, activate, split, unsplit, updatePaneStatus, patchPane,
+    openTab, closeTab, activate, split, unsplit, updatePaneStatus, patchPane, requestReconnect,
     cloneTab, renameTab, setTabColor, closeTabsToLeft, closeTabsToRight, closeOtherTabs, closeAllTabs
   }
 })

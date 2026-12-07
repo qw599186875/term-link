@@ -7,6 +7,7 @@ const (
 	SshStatus      = "ssh-status"
 	SshData        = "ssh-data"
 	SshAuthRequest = "ssh-auth-info-request"
+	SshShellReady  = "ssh-shell-ready"
 
 	TransferProgress = "transfer-progress"
 
@@ -29,6 +30,12 @@ type SshStatusPayload struct {
 	SessionID    string `json:"sessionId"`
 	Status       string `json:"status"`
 	Message      string `json:"message,omitempty"`
+}
+
+// SshShellReadyPayload ssh-shell-ready 负载: shell 与 stdin 已就绪, 可安全执行登录脚本。
+type SshShellReadyPayload struct {
+	ConnectionID string `json:"connectionId"`
+	SessionID    string `json:"sessionId"`
 }
 
 // TerminalDataPayload ssh-data 负载。Data 序列化为 base64(Go 默认 []byte JSON 规则)，

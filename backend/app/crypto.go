@@ -67,10 +67,16 @@ func (a *App) CryptoChangePassword(oldPassword, newPassword string) error {
 	if err := a.crypto.Unlock(oldPassword, meta); err != nil {
 		return err
 	}
-	// 用旧密钥解密全部敏感字段为明文。
+	// 用旧密钥解密全部敏感字段为明文(会话 + 全局凭据)。
 	sessions := a.store.Sessions()
 	for i := range sessions {
 		if err := a.decryptSensitive(&sessions[i]); err != nil {
+			return err
+		}
+	}
+	credentials := a.store.Credentials()
+	for i := range credentials {
+		if err := a.decryptCredential(&credentials[i]); err != nil {
 			return err
 		}
 	}
@@ -85,7 +91,15 @@ func (a *App) CryptoChangePassword(oldPassword, newPassword string) error {
 			return err
 		}
 	}
+	for i := range credentials {
+		if err := a.encryptCredential(&credentials[i]); err != nil {
+			return err
+		}
+	}
 	if err := a.store.SaveSessions(sessions); err != nil {
+		return err
+	}
+	if err := a.store.SaveCredentials(credentials); err != nil {
 		return err
 	}
 	// 记住的旧 token 失效。
@@ -107,7 +121,16 @@ func (a *App) CryptoRemove() error {
 			return err
 		}
 	}
+	credentials := a.store.Credentials()
+	for i := range credentials {
+		if err := a.decryptCredential(&credentials[i]); err != nil {
+			return err
+		}
+	}
 	if err := a.store.SaveSessions(sessions); err != nil {
+		return err
+	}
+	if err := a.store.SaveCredentials(credentials); err != nil {
 		return err
 	}
 	if err := a.store.DeleteCryptoMeta(); err != nil {

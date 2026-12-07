@@ -37,6 +37,14 @@ export function CommandToTrash(arg1:string):Promise<void>;
 
 export function CommandUpdate(arg1:model.Command):Promise<void>;
 
+export function CredentialAdd(arg1:model.Credential):Promise<void>;
+
+export function CredentialDelete(arg1:string):Promise<void>;
+
+export function CredentialList():Promise<Array<model.Credential>>;
+
+export function CredentialUpdate(arg1:model.Credential):Promise<void>;
+
 export function Crypto():Promise<crypto.Manager>;
 
 export function CryptoAutoUnlock():Promise<void>;

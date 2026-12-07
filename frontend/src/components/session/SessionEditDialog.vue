@@ -4,6 +4,7 @@ import {NButton, NInput, NModal, NSelect, NSwitch} from 'naive-ui'
 import {PROTOCOLS, protocolMeta} from '@/utils/protocol'
 import {useMessage} from 'naive-ui'
 import {useSessionStore} from '@/stores/session'
+import SessionAdvancedPanel from './SessionAdvancedPanel.vue'
 import {AddSession, SaveFolders, SaveSessions, UpdateSession} from '@/bridge'
 import {model} from '../../../wailsjs/go/models'
 import {nowISO, uid} from '@/utils/uid'
@@ -56,6 +57,11 @@ interface FormState {
   tagColor: string
   enableX11: boolean
   keepAliveInterval: number
+  keepAliveMode: string
+  keepAliveMethod: string
+  passwordCredentialId: string
+  privateKeyCredentialId: string
+  loginScripts: model.LoginScriptRef[]
   proxySessionId: string
   // serial
   portName: string
@@ -79,6 +85,11 @@ const form = reactive<FormState>({
   tagColor: '',
   enableX11: false,
   keepAliveInterval: 30,
+  keepAliveMode: '',
+  keepAliveMethod: '',
+  passwordCredentialId: '',
+  privateKeyCredentialId: '',
+  loginScripts: [],
   proxySessionId: '',
   portName: 'COM1',
   baudRate: 115200,
@@ -113,6 +124,13 @@ watch(
       form.tagColor = s.tagColor || ''
       form.enableX11 = !!s.enableX11
       form.keepAliveInterval = s.keepAliveInterval || 30
+      form.keepAliveMode = s.keepAliveMode || ''
+      form.keepAliveMethod = s.keepAliveMethod || ''
+      form.passwordCredentialId = s.passwordCredentialId || ''
+      form.privateKeyCredentialId = s.privateKeyCredentialId || ''
+      form.loginScripts = (s.loginScripts || []).map(
+        (x) => new model.LoginScriptRef({id: x.id, type: x.type, refId: x.refId})
+      )
       form.proxySessionId = s.proxySessionId || ''
       form.portName = s.extra?.['portName'] || 'COM1'
       form.baudRate = Number(s.extra?.['baudRate'] || 115200)
@@ -132,6 +150,12 @@ watch(
       form.privateKey = ''
       form.passphrase = ''
       form.tagColor = ''
+      form.keepAliveMode = ''
+      form.keepAliveMethod = ''
+      form.keepAliveInterval = 30
+      form.passwordCredentialId = ''
+      form.privateKeyCredentialId = ''
+      form.loginScripts = []
       form.proxySessionId = ''
     }
   }
@@ -144,7 +168,7 @@ function onProtocolChange(key: string) {
 
 function buildSession(): Session {
   const now = nowISO()
-  const base: Session = {
+  const base = new model.SessionConfig({
     id: props.session?.id || uid(),
     name: form.name,
     protocol: form.protocol,
@@ -161,6 +185,13 @@ function buildSession(): Session {
     tagColor: form.tagColor || undefined,
     enableX11: isSerial.value ? false : form.enableX11,
     keepAliveInterval: form.keepAliveInterval,
+    keepAliveMode: form.keepAliveMode || undefined,
+    keepAliveMethod: form.keepAliveMethod || undefined,
+    passwordCredentialId: form.passwordCredentialId || undefined,
+    privateKeyCredentialId: form.privateKeyCredentialId || undefined,
+    loginScripts: form.protocol === 'ssh'
+      ? form.loginScripts.map((x) => new model.LoginScriptRef({id: x.id, type: x.type, refId: x.refId}))
+      : undefined,
     proxySessionId: needProxy.value ? form.proxySessionId : '',
     extra: isSerial.value
       ? {
@@ -174,7 +205,7 @@ function buildSession(): Session {
       : undefined,
     createdAt: props.session?.createdAt || now,
     updatedAt: now
-  }
+  })
   return base
 }
 
@@ -219,7 +250,7 @@ function close() {
     :show="show"
     preset="card"
     :title="props.session ? `编辑会话 — ${props.session.name}` : '新建会话'"
-    style="width: 620px"
+    style="width: 680px; max-height: 86vh; overflow-y: auto"
     :bordered="false"
     @update:show="close"
   >
@@ -312,6 +343,8 @@ function close() {
             </div>
           </template>
         </template>
+
+        <SessionAdvancedPanel v-if="form.protocol === 'ssh'" :form="form"/>
 
         <!-- 串口参数 -->
         <template v-else>

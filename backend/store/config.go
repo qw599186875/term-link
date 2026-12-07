@@ -47,7 +47,7 @@ func dataFiles() []string {
 		CommandsFile, CommandFoldersFile,
 		MacrosFile, MacroFoldersFile,
 		NotesFile, NoteFoldersFile,
-		StarredFile, TrashFile, TunnelsFile, ServersFile,
+		StarredFile, TrashFile, CredentialsFile, TunnelsFile, ServersFile,
 		TransferHistoryFile, CryptoFile,
 	}
 }
