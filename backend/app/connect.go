@@ -41,6 +41,14 @@ func (a *App) SshElevate(connectionID string) (model.ElevateResult, error) {
 	return model.ElevateResult{OK: ok, Message: msg}, err
 }
 
+// SshTestConnection 同步测试连接(不注册连接、不发状态事件), 返回逐步诊断报告。
+func (a *App) SshTestConnection(req sshx.ConnectRequest) (*model.TestConnReport, error) {
+	if a.ssh == nil {
+		return nil, errNoService
+	}
+	return a.ssh.TestConnection(req)
+}
+
 // SftpElevationError 返回提权 SFTP 启动失败原因(空串表示正常/未启用)。
 func (a *App) SftpElevationError(connectionID string) string {
 	if a.ssh == nil {

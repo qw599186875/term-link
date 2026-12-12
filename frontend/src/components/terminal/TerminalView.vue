@@ -39,6 +39,7 @@ import SshSidePanel from '@/components/sidebar/SshSidePanel.vue'
 import MiniMonitorBar from '@/components/monitor/MiniMonitorBar.vue'
 import MonitorDetailDialog from '@/components/monitor/MonitorDetailDialog.vue'
 import HostKeyTrustDialog from '@/components/common/HostKeyTrustDialog.vue'
+import ModalFrame from '@/components/common/ModalFrame.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import {bufferToText} from '@/utils/terminalBuffer'
@@ -64,6 +65,30 @@ const stoppedAt = ref('')
 const authOpen = ref(false)
 const authReq = ref<AuthInfoPayload | null>(null)
 const authAnswers = ref<string[]>([])
+
+/* 连接前补录登录密码: 会话未配置密码时仅用于本次连接, 不落盘。 */
+const pwdPromptOpen = ref(false)
+const pwdPromptValue = ref('')
+let pwdResolve: ((v: string | null) => void) | null = null
+
+function askPassword(): Promise<string | null> {
+  pwdPromptValue.value = ''
+  pwdPromptOpen.value = true
+  return new Promise((resolve) => {
+    pwdResolve = resolve
+  })
+}
+function submitPwdPrompt() {
+  if (!pwdPromptValue.value) return
+  pwdPromptOpen.value = false
+  pwdResolve?.(pwdPromptValue.value)
+  pwdResolve = null
+}
+function cancelPwdPrompt() {
+  pwdPromptOpen.value = false
+  pwdResolve?.(null)
+  pwdResolve = null
+}
 
 /* 主机密钥指纹确认(首次连接 TOFU): 信任后自动重连本窗格。 */
 const {
@@ -216,6 +241,18 @@ async function start() {
     stopReason.value = '无法解析连接目标(会话不存在)'
     patchStatus('error')
     return
+  }
+  // 会话未配置密码: 先提示输入, 避免直接以 [none] 认证失败。
+  if (req.authMethod === 'password' && !req.password) {
+    const pwd = await askPassword()
+    if (!pwd) {
+      state.value = 'error'
+      stopReason.value = '未配置登录密码, 已取消输入'
+      stoppedAt.value = new Date().toISOString()
+      patchStatus('error')
+      return
+    }
+    req.password = pwd
   }
   await SshConnect(connId, groupId, req)
 }
@@ -646,6 +683,8 @@ onBeforeUnmount(() => {
   monitorStore.stopMonitor(connId)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('tl-ssh-reconnect', onReconnectEvent as EventListener)
+  pwdResolve?.(null)
+  pwdResolve = null
   void shutdown()
   term?.dispose()
   term = null
@@ -822,6 +861,32 @@ if (typeof ResizeObserver !== 'undefined') {
 
     <!-- 监控详情(点底部条打开; 也可从「工具→远程监控」入口打开选择模式) -->
     <MonitorDetailDialog v-model:show="detailOpen" :conn-id="connId" :session-id="groupId" :title="pane.title"/>
+
+    <!-- 连接前补录密码(仅本次连接, 不落盘); 关闭弹窗等同取消, 避免连接一直等待 -->
+    <ModalFrame
+      :show="pwdPromptOpen"
+      title="需要登录密码"
+      :width="380"
+      max-height="40vh"
+      @update:show="(v: boolean) => { if (!v) cancelPwdPrompt() }"
+    >
+      <div class="text-[11px] leading-5 text-text-dim">
+        会话未配置密码。输入的密码仅用于本次连接，不会保存到会话配置。
+      </div>
+      <NInput
+        v-model:value="pwdPromptValue"
+        type="password"
+        show-password-on="click"
+        placeholder="登录密码"
+        class="mt-2"
+        autofocus
+        @keydown.enter="submitPwdPrompt"
+      />
+      <template #footer>
+        <NButton size="small" @click="cancelPwdPrompt">取消</NButton>
+        <NButton size="small" type="primary" :disabled="!pwdPromptValue" @click="submitPwdPrompt">连接</NButton>
+      </template>
+    </ModalFrame>
 
     <!-- 认证交互弹窗 -->
     <n-modal

@@ -5,8 +5,12 @@ import {NButton, NInput} from 'naive-ui'
 import {useMessage, useDialog} from 'naive-ui'
 import {CryptoResetForget} from '@/bridge'
 import {useCryptoStore} from '@/stores/crypto'
+import {useSessionStore} from '@/stores/session'
+import {useCredentialStore} from '@/stores/credential'
 
 const cryptoStore = useCryptoStore()
+const sessionStore = useSessionStore()
+const credentialStore = useCredentialStore()
 const message = useMessage()
 const dialog = useDialog()
 const password = ref('')
@@ -38,6 +42,8 @@ async function doUnlock() {
   try {
     await cryptoStore.unlock(password.value, remember.value)
     password.value = ''
+    // 解锁后重载: 锁定期加载的会话/凭据可能是密文或空值, 不重载会导致连接时密码为空。
+    await Promise.allSettled([sessionStore.loadAll(), credentialStore.load()])
     message.success('已解锁')
   } catch (e) {
     message.error(String(e))

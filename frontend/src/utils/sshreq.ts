@@ -77,12 +77,12 @@ export function buildSSHRequest(s?: SessionConfig | null): sshx.ConnectRequest {
     ? (s?.passphrase || keyCred?.passphrase || defaultKeyCred?.passphrase || '')
     : ''
 
-  // 提权密码: 会话明文 > 引用的全局密码凭据(不套用登录默认凭据, 避免误用)。
+  // 提权密码: 会话明文 > 会话引用的密码凭据 > 全局默认密码凭据(用户选择全局密码时的兜底)。
   const elevateEnabled = Boolean(s?.elevateEnabled)
   const elevateCred = s?.elevatePasswordCredentialId
     ? creds.byId(s.elevatePasswordCredentialId)
     : undefined
-  const elevatePassword = s?.elevatePassword || elevateCred?.value || ''
+  const elevatePassword = s?.elevatePassword || elevateCred?.value || defaultPwdCred?.value || ''
 
   return new sshx.ConnectRequest({
     host: s?.host || '',

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +79,9 @@ type ConnHandle struct {
 	elevTerminal bool
 	elevMonitor  bool
 	elevSftp     bool
+	// su 提权: 输出观察通道, 输出泵匹配到 Password 提示时通知, 避免定时盲写密码。
+	suMu   sync.Mutex
+	suWait *suWatch
 	// 特权 SFTP 的独立会话(通过 sudo 启动 sftp-server), 关闭连接时需一并释放。
 	sftpSess *ssh.Session
 	// sftpElevErr 上次提权 SFTP 失败原因(前端用于提示“当前为普通权限”)。
@@ -127,8 +132,9 @@ func reqTimeout(req ConnectRequest) time.Duration {
 	return 10 * time.Second
 }
 
-func (m *ConnManager) authMethods(req ConnectRequest, connID string) []ssh.AuthMethod {
-	promptFn := func(name, instruction string, questions []string, echos []bool) ([]string, error) {
+// authMethods 组装认证方式; 必要凭据缺失时直接返回错误, 不再静默退化为“无认证方式”。
+func (m *ConnManager) authMethods(req ConnectRequest, connID string) ([]ssh.AuthMethod, error) {
+	return m.authMethodsWith(req, func(name, instruction string, questions []string, echos []bool) ([]string, error) {
 		ans := m.registerAuthPrompt(connID, questions, echos)
 		if ans == nil {
 			return nil, errors.New("sshx: 认证输入超时")
@@ -137,29 +143,37 @@ func (m *ConnManager) authMethods(req ConnectRequest, connID string) []ssh.AuthM
 			return nil, errors.New("sshx: 认证答复数量不匹配")
 		}
 		return ans.Answers, nil
-	}
+	})
+}
+
+// authMethodsWith 用指定交互回调组装认证方式(连接测试可传入“不支持交互”的回调)。
+func (m *ConnManager) authMethodsWith(req ConnectRequest, promptFn ssh.KeyboardInteractiveChallenge) ([]ssh.AuthMethod, error) {
 	var out []ssh.AuthMethod
 	switch req.AuthMethod {
 	case "password":
-		if req.Password != "" {
-			out = append(out, ssh.Password(req.Password))
+		if strings.TrimSpace(req.Password) == "" {
+			return nil, errors.New("未配置登录密码: 请在连接时输入, 或在会话/全局设置中选择密码凭据")
 		}
+		out = append(out, ssh.Password(req.Password))
 		// 服务器可能走 keyboard-interactive(如堡垒机 OTP)
 		out = append(out, ssh.KeyboardInteractive(promptFn))
 	case "publickey":
-		if key, err := parsePrivateKey(req.PrivateKey, req.Passphrase); err == nil {
-			out = append(out, ssh.PublicKeys(key))
+		key, err := parsePrivateKey(req.PrivateKey, req.Passphrase)
+		if err != nil {
+			return nil, fmt.Errorf("私钥不可用: %w", err)
 		}
+		out = append(out, ssh.PublicKeys(key))
 		out = append(out, ssh.KeyboardInteractive(promptFn))
 	case "keyboard-interactive":
 		out = append(out, ssh.KeyboardInteractive(promptFn))
 	default:
-		if req.Password != "" {
-			out = append(out, ssh.Password(req.Password))
+		if strings.TrimSpace(req.Password) == "" {
+			return nil, errors.New("未配置登录凭据: 请在连接时输入密码, 或选择密码/私钥认证")
 		}
+		out = append(out, ssh.Password(req.Password))
 		out = append(out, ssh.KeyboardInteractive(promptFn))
 	}
-	return out
+	return out, nil
 }
 
 // parsePrivateKey 解析私钥。入参既可以是 PEM 文本, 也可以是本地私钥文件路径
@@ -313,14 +327,13 @@ func (m *ConnManager) startKeepAlive(h *ConnHandle, req ConnectRequest) {
 
 // sendKeepAliveOnce 执行一次保活。
 // 两种方式都会先做协议层探测(keepalive@openssh.com, 要求应答): 收到应答才算对端存活,
-// 探测返回错误即判定断线。nullByte 额外向 shell stdin 写 NUL 模拟用户输入(兼容老设备);
-// 无 shell(SFTP-only)时只做协议探测, 不再静默空转。
+// 探测返回错误即判定断线。nullByte 改为开关一个空 session 通道, 产生会话层流量,
+// 但绝不写交互 shell 的 stdin(避免 ^@ 污染 vi/top/su 密码输入)。
 // IO 一律在 h.mu 之外执行, 避免远端窗口耗尽时阻塞键盘输入与断线收口。
 func sendKeepAliveOnce(h *ConnHandle) {
 	h.mu.Lock()
 	method := h.keepAliveMethod
 	client := h.client
-	stdin := h.stdin
 	h.mu.Unlock()
 
 	if client == nil {
@@ -334,15 +347,15 @@ func sendKeepAliveOnce(h *ConnHandle) {
 		}
 		return
 	}
-	// 空字符方式: 在探测成功后再写 NUL; 无 shell 的连接跳过写入。
-	if method != model.KeepAliveNullByte || stdin == nil {
+	// 会话层探测: 打开并立即关闭空通道; 服务端限制通道数时只记录, 不判定断线。
+	if method != model.KeepAliveNullByte {
 		return
 	}
-	if _, err := stdin.Write([]byte{0x00}); err != nil {
-		slog.Warn("sshx", "conn", h.id, "keepalive nullByte failed", err)
-		if h.manager != nil {
-			h.manager.handleDisconnected(h, "保活写入失败")
-		}
+	if ch, _, err := client.OpenChannel("session", nil); err != nil {
+		slog.Debug("sshx", "conn", h.id, "keepalive session channel unavailable", err)
+		return
+	} else {
+		_ = ch.Close()
 	}
 }
 
@@ -397,15 +410,43 @@ func (m *ConnManager) dial(connID string, req ConnectRequest) (*ssh.Client, erro
 	if req.VerifyHostKey {
 		hostKeyCb = m.hostKeyCallback(connID)
 	}
+	auth, err := m.authMethods(req, connID)
+	if err != nil {
+		return nil, err
+	}
 	cfg := &ssh.ClientConfig{
 		User:            req.Username,
-		Auth:            m.authMethods(req, connID),
+		Auth:            auth,
 		HostKeyCallback: hostKeyCb,
 		Timeout:         reqTimeout(req),
 		ClientVersion:   clientVersion,
 	}
-	addr := fmt.Sprintf("%s:%d", req.Host, req.Port)
+	addr := net.JoinHostPort(req.Host, strconv.Itoa(req.Port))
+	if req.ProxySessionID != "" {
+		return m.dialViaProxy(req, addr, cfg)
+	}
 	return ssh.Dial("tcp", addr, cfg)
+}
+
+// dialViaProxy 经已连接的跳板会话拨号目标主机(复用现成 SSH 连接, 不在本机直连)。
+func (m *ConnManager) dialViaProxy(req ConnectRequest, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	proxy := m.ClientBySession(req.ProxySessionID)
+	if proxy == nil {
+		return nil, errors.New("跳板会话未连接: 请先打开承载跳板的 SSH 会话")
+	}
+	raw, err := proxy.Dial("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("经跳板连接 %s 失败: %w", addr, err)
+	}
+	timeout := reqTimeout(req)
+	_ = raw.SetDeadline(time.Now().Add(timeout))
+	conn, chans, reqs, err := ssh.NewClientConn(raw, addr, cfg)
+	if err != nil {
+		_ = raw.Close()
+		return nil, fmt.Errorf("目标 SSH 握手失败(%s): %w", addr, err)
+	}
+	_ = raw.SetDeadline(time.Time{})
+	return ssh.NewClient(conn, chans, reqs), nil
 }
 
 // OpenShell 在连接上开启交互 shell(幂等)。
@@ -472,6 +513,8 @@ func (m *ConnManager) OpenShell(connID string, cols, rows int) error {
 			n, rerr := stdout.Read(buf)
 			if n > 0 {
 				payload := append([]byte(nil), buf[:n]...)
+				// su 提权等待密码提示: 先观察再转发, 不改变终端输出内容。
+				h.notifyOutput(payload)
 				if h.emitter != nil {
 					h.emitter.Emit(events.SshData, events.TerminalDataPayload{
 						ConnectionID: h.id, SessionID: h.sessionID, Data: payload,

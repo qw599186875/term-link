@@ -116,42 +116,124 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 		_, err := stdin.Write([]byte(s))
 		return err
 	}
-	// 先关闭回显再输入密码, 避免密码明文显示; 提权成功/失败后都恢复回显
-	if err := write("stty -echo\n"); err != nil {
-		return false, "", err
-	}
-	time.Sleep(120 * time.Millisecond)
 
-	var cmd string
 	if h.elevMode == modeSudo {
+		// 先关闭回显再输入密码, 避免密码明文显示; 提权成功后恢复回显
+		if err := write("stty -echo\n"); err != nil {
+			return false, "", err
+		}
+		time.Sleep(120 * time.Millisecond)
 		flags := sudoFlags(h.elevPassword)
+		var cmd string
 		if target == "" {
 			cmd = "sudo " + flags + " -i"
 		} else {
 			cmd = "sudo " + flags + " -u " + target + " -i"
 		}
-	} else {
-		cmd = "su - " + target
+		if err := write(cmd + "\n"); err != nil {
+			return false, "", err
+		}
+		time.Sleep(250 * time.Millisecond)
+		if h.elevPassword != "" {
+			if err := write(h.elevPassword + "\n"); err != nil {
+				return false, "", err
+			}
+		}
+		time.Sleep(450 * time.Millisecond)
+		if err := write("stty echo\n"); err != nil {
+			slog.Warn("sshx elevate", "conn", connID, "restore echo failed", err)
+		}
+		slog.Info("sshx elevate", "conn", connID, "mode", h.elevMode, "user", target)
+		return true, "已通过 sudo 提权到 " + target, nil
 	}
-	if err := write(cmd + "\n"); err != nil {
+
+	// su: 等 Password 提示后再写密码, 避免固定延时导致密码被原 shell 吞掉或重复提示。
+	watch := h.expectSuPrompt()
+	defer h.stopSuPrompt()
+	_ = write("stty -echo\n")
+	time.Sleep(100 * time.Millisecond)
+	if err := write("su - " + target + "\n"); err != nil {
 		return false, "", err
 	}
-	time.Sleep(250 * time.Millisecond)
+	select {
+	case <-watch.prompt:
+	case <-watch.fail:
+		_ = write("stty echo\n")
+		return false, "su 切换失败: 目标用户不允许切换或认证被拒绝", nil
+	case <-time.After(5 * time.Second):
+		// 未等到提示时 su 可能仍在等待密码, 先 Ctrl+C 结束它, 否则后续命令会被当成密码输入。
+		_ = write("\x03")
+		time.Sleep(120 * time.Millisecond)
+		_ = write("stty echo\n")
+		return false, "未检测到 su 密码提示(5s), 可能已免密切换或 su 不可用", nil
+	}
 	if h.elevPassword != "" {
 		if err := write(h.elevPassword + "\n"); err != nil {
 			return false, "", err
 		}
 	}
-	// 等待密码校验与 shell 切换, 再恢复回显(该行由提权后的 shell 执行)
-	time.Sleep(450 * time.Millisecond)
+	select {
+	case <-watch.prompt:
+		// 密码错误后 su 会再次提示; 输入 Ctrl+C 退出 su, 避免恢复回显的文本被当作密码重试。
+		_ = write("\x03")
+		time.Sleep(120 * time.Millisecond)
+		_ = write("stty echo\n")
+		return false, "su 密码错误: 终端再次要求输入密码", nil
+	case <-watch.fail:
+		_ = write("stty echo\n")
+		return false, "su 认证失败: 密码错误或目标用户不可切换", nil
+	case <-time.After(1200 * time.Millisecond):
+	}
 	if err := write("stty echo\n"); err != nil {
 		slog.Warn("sshx elevate", "conn", connID, "restore echo failed", err)
 	}
 	slog.Info("sshx elevate", "conn", connID, "mode", h.elevMode, "user", target)
-	if h.elevMode == modeSu {
-		return true, "su 提权命令已发送, 无法自动校验结果; 若终端提示密码错误请检查配置", nil
+	return true, "已通过 su 提权到 " + target, nil
+}
+
+// suWatch su 提权期间的一次性输出观察信号(由终端输出泵通知)。
+type suWatch struct {
+	prompt chan struct{}
+	fail   chan struct{}
+}
+
+// expectSuPrompt 登记本次 su 的输出观察; 同一连接同一时刻只允许一个。
+func (h *ConnHandle) expectSuPrompt() *suWatch {
+	w := &suWatch{prompt: make(chan struct{}, 1), fail: make(chan struct{}, 1)}
+	h.suMu.Lock()
+	h.suWait = w
+	h.suMu.Unlock()
+	return w
+}
+
+func (h *ConnHandle) stopSuPrompt() {
+	h.suMu.Lock()
+	h.suWait = nil
+	h.suMu.Unlock()
+}
+
+// notifyOutput 观察终端输出: 识别 Password/密码 提示与认证失败文案, 仅通知不修改内容。
+// 只匹配带冒号的提示串, 避免普通输出中出现 password 字样时被误判而提前写入密码。
+func (h *ConnHandle) notifyOutput(data []byte) {
+	h.suMu.Lock()
+	w := h.suWait
+	h.suMu.Unlock()
+	if w == nil {
+		return
 	}
-	return true, "已通过 sudo 提权到 " + target, nil
+	if bytes.Contains(data, []byte("assword:")) || bytes.Contains(data, []byte("assword：")) ||
+		bytes.Contains(data, []byte("密码:")) || bytes.Contains(data, []byte("密码：")) {
+		select {
+		case w.prompt <- struct{}{}:
+		default:
+		}
+	}
+	if bytes.Contains(data, []byte("Authentication failure")) || bytes.Contains(data, []byte("认证失败")) {
+		select {
+		case w.fail <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // RunRemote 执行一次性远端命令(递归 chmod/chown、快速删除等), 带 120s 超时。

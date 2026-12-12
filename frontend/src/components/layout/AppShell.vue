@@ -282,9 +282,15 @@ onMounted(() => {
   void session.loadAll().catch(() => undefined)
   void credentialStore.load().catch(() => undefined)
   void transfer.init()
-  // 启动时尝试自动解锁(设置过"记住密码"时), 未设置则进入锁屏门
-  void CryptoAutoUnlock().catch(() => undefined)
-  void cryptoStore.refresh()
+  // 启动时尝试自动解锁(设置过"记住密码"时), 未设置则进入锁屏门;
+  // 解锁完成后重载会话/凭据, 避免锁定期加载到密文或空值。
+  void CryptoAutoUnlock()
+    .catch(() => undefined)
+    .finally(() => {
+      void cryptoStore.refresh()
+      void session.loadAll().catch(() => undefined)
+      void credentialStore.load().catch(() => undefined)
+    })
 })
 
 onBeforeUnmount(() => {

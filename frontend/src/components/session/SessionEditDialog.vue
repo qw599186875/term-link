@@ -1,16 +1,18 @@
 <script lang="ts" setup>
-import {computed, reactive, watch} from 'vue'
+import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NInput, NModal, NRadioButton, NRadioGroup, NSelect, NSwitch} from 'naive-ui'
-import {ShieldCheck} from 'lucide-vue-next'
+import {CircleCheck, CircleX, Copy, PlugZap, ShieldCheck} from 'lucide-vue-next'
 import {PROTOCOLS, protocolMeta} from '@/utils/protocol'
 import {useMessage} from 'naive-ui'
 import {useSessionStore} from '@/stores/session'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
 import SessionAdvancedPanel from './SessionAdvancedPanel.vue'
+import ModalFrame from '@/components/common/ModalFrame.vue'
 import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
 import {sessionPickerData} from '@/utils/sessionPicker'
-import {AddSession, SaveFolders, SaveSessions, UpdateSession} from '@/bridge'
+import {AddSession, ClipboardSetText, SaveFolders, SaveSessions, SshTestConnection, UpdateSession} from '@/bridge'
+import {buildSSHRequest} from '@/utils/sshreq'
 import {model} from '../../../wailsjs/go/models'
 import {nowISO, uid} from '@/utils/uid'
 
@@ -35,6 +37,11 @@ const sessionStore = useSessionStore()
 const credentialStore = useCredentialStore()
 const ui = useUiStore()
 const message = useMessage()
+
+/** 连接测试(不落盘): 逐步诊断报告与弹窗状态。 */
+const testing = ref(false)
+const testOpen = ref(false)
+const testReport = ref<model.TestConnReport | null>(null)
 
 const protocols = PROTOCOLS
 const authOptions = [
@@ -343,11 +350,16 @@ function validate(): string {
         : '请选择全局私钥凭据(或在全局设置中配置默认私钥凭据)'
     }
   }
-  // 提权校验: 目标用户必须有值; su 必须提供密码; 引用全局凭据时确认仍存在。
+  // 提权校验: 目标用户必须有值; su 的密码可手填/引用凭据/全局默认密码; 引用凭据需仍存在。
   if (form.protocol === 'ssh' && form.elevateEnabled) {
     if (!form.elevateUser.trim()) return '请输入提权目标用户(通常为 root)'
     if (form.elevateMode === 'su') {
-      if (!form.elevatePassword.trim()) return 'su 提权需要填写目标用户的密码(如 root 的密码)'
+      const hasManual = Boolean(form.elevatePassword.trim())
+      const hasCredential = Boolean(form.elevatePasswordCredentialId)
+      const hasGlobalPwd = Boolean(ui.settings?.sshPasswordCredentialId)
+      if (!hasManual && !hasCredential && !hasGlobalPwd) {
+        return 'su 需要密码: 可手动填写、引用密码凭据, 或先在全局设置中配置默认密码凭据'
+      }
     }
     if (form.elevatePasswordCredentialId
       && !passwordOptions.value.some((o) => o.value === form.elevatePasswordCredentialId)) {
@@ -397,6 +409,43 @@ function onQuickConnect() {
   }
   emit('connect', buildSession())
   emit('update:show', false)
+}
+
+/** 测试连接: 用当前表单(未保存)构造请求, 逐步展示 TCP/握手/认证/命令执行结果。 */
+async function onTest() {
+  if (form.protocol !== 'ssh') return message.warning('仅 SSH 会话支持测试连接')
+  if (!form.host.trim()) return message.warning('请先填写主机地址')
+  testing.value = true
+  testReport.value = null
+  testOpen.value = true
+  try {
+    const s = buildSession()
+    testReport.value = await SshTestConnection(buildSSHRequest(s))
+  } catch (e) {
+    message.error(String(e))
+    testOpen.value = false
+  } finally {
+    testing.value = false
+  }
+}
+
+async function copyTestReport() {
+  const rep = testReport.value
+  if (!rep) return
+  const lines = [
+    `连接测试: ${rep.ok ? '成功' : '失败'}`,
+    rep.serverVersion ? `服务端: ${rep.serverVersion}` : '',
+    rep.hostKeyFingerprint ? `主机密钥: ${rep.hostKeyType} ${rep.hostKeyFingerprint}` : '',
+    ...(rep.steps || []).map(
+      (x) => `${x.ok ? '[OK]' : '[FAIL]'} ${x.name} (${x.durationMs}ms)${x.detail ? ' - ' + x.detail : ''}`
+    )
+  ].filter(Boolean)
+  try {
+    await ClipboardSetText(lines.join('\n'))
+    message.success('测试报告已复制')
+  } catch (e) {
+    message.error(String(e))
+  }
 }
 </script>
 
@@ -694,11 +743,60 @@ function onQuickConnect() {
     </div>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex items-center justify-end gap-2">
+        <n-button
+          v-if="form.protocol === 'ssh'"
+          size="small"
+          class="mr-auto"
+          :loading="testing"
+          :disabled="testing"
+          @click="onTest"
+        >
+          <template #icon><PlugZap :size="12"/></template>
+          测试连接
+        </n-button>
         <n-button size="small" @click="close">取消</n-button>
         <n-button v-if="props.quick" size="small" type="primary" @click="onQuickConnect">连接</n-button>
         <n-button v-else size="small" type="primary" @click="onSave">保存</n-button>
       </div>
     </template>
   </n-modal>
+
+  <!-- 连接测试报告(可拖动, 逐步诊断) -->
+  <ModalFrame v-model:show="testOpen" title="连接测试" :width="560" max-height="70vh">
+    <div class="flex flex-col gap-1.5">
+      <div v-if="!testReport" class="py-6 text-center text-xs text-text-dim">正在测试…</div>
+      <div
+        v-for="(step, i) in testReport?.steps || []"
+        :key="i"
+        class="flex items-start gap-2 rounded border border-line/50 bg-raised/30 px-2 py-1.5"
+      >
+        <component
+          :is="step.ok ? CircleCheck : CircleX"
+          :size="13"
+          class="mt-0.5 shrink-0"
+          :class="step.ok ? 'text-success' : 'text-danger'"
+        />
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2 text-[12px] text-text-main">
+            <span class="min-w-0 truncate">{{ step.name }}</span>
+            <span class="ml-auto shrink-0 text-[10px] text-text-dim">{{ step.durationMs }}ms</span>
+          </div>
+          <div v-if="step.detail" class="mt-0.5 break-all text-[11px] leading-4 text-text-sub select-text">
+            {{ step.detail }}
+          </div>
+        </div>
+      </div>
+      <div v-if="testReport && !testReport.ok" class="mt-1 text-[11px] text-text-dim">
+        失败步骤已在上面标红; 可复制报告后排查网络、认证或跳板配置。
+      </div>
+    </div>
+    <template #footer>
+      <n-button size="small" :disabled="!testReport" @click="copyTestReport">
+        <template #icon><Copy :size="12"/></template>
+        复制报告
+      </n-button>
+      <n-button size="small" type="primary" @click="testOpen = false">关闭</n-button>
+    </template>
+  </ModalFrame>
 </template>

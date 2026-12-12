@@ -586,6 +586,10 @@ export function SshResize(arg1, arg2, arg3) {
   return window['go']['app']['App']['SshResize'](arg1, arg2, arg3);
 }
 
+export function SshTestConnection(arg1) {
+  return window['go']['app']['App']['SshTestConnection'](arg1);
+}
+
 export function SshTrustHostKey(arg1) {
   return window['go']['app']['App']['SshTrustHostKey'](arg1);
 }
