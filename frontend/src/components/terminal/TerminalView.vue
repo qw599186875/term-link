@@ -19,6 +19,7 @@ import {useUiStore} from '@/stores/ui'
 import type {TabPane} from '@/stores/tab'
 import {getTarget} from '@/utils/transient'
 import {formatLocalShort} from '@/utils/time'
+import {hasOpenModal, isActiveTermPane, isTypingFocus, setActiveTermPane} from '@/utils/focusGuard'
 import {dropSessionConn, setSessionConn} from '@/utils/sessionConn'
 import {
   ClipboardGetText, ClipboardSetText,
@@ -560,8 +561,14 @@ function onTermKey(ev: KeyboardEvent): boolean {
 }
 
 function onKeyDown(ev: KeyboardEvent) {
-  // 停止态: R 重连, S 保存输出, Enter 关闭标签 (避免与正常输入冲突)
+  // 停止态: R 重连, S 保存输出, Enter 关闭标签。
+  // 守卫: 输入框/弹窗内不响应(如在会话编辑页输入密码), 分屏时只响应最近交互的窗格。
   if (state.value !== 'error' && state.value !== 'disconnected') return
+  if (!props.active) return
+  if (ev.defaultPrevented || ev.isComposing || ev.repeat) return
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return
+  if (isTypingFocus(ev.target) || hasOpenModal()) return
+  if (!host.value?.contains(document.activeElement) && !isActiveTermPane(connId)) return
   if (ev.key === 'r' || ev.key === 'R') {
     ev.preventDefault()
     void retry()
@@ -590,6 +597,23 @@ function retry() {
   void start()
 }
 
+/** 复制断开/失败详情(提示文字此前不可选中, 便于反馈问题)。 */
+async function copyStopReason() {
+  const status = state.value === 'error' ? '连接失败' : '连接已断开'
+  const lines = [
+    `会话: ${props.pane.title}`,
+    `状态: ${status}`,
+    `原因: ${stopReason.value || '未知'}`,
+    `断开时间: ${stoppedAt.value ? formatLocalShort(stoppedAt.value) : '—'}`
+  ]
+  try {
+    await ClipboardSetText(lines.join('\n'))
+    message.success('已复制断开详情')
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
 /* ---- 会话监控(仅 SSH 连接可开启, 默认关闭) ---- */
 const detailOpen = ref(false)
 const isSshSession = computed(() => engine() === 'ssh' && props.pane.kind === 'session')
@@ -614,6 +638,8 @@ function disableMonitor() {
 watch(
   () => state.value,
   (s) => {
+    // 停止态把快捷键归属切到本窗格(分屏时后停止的窗格优先响应 R/S/回车)
+    if (s === 'error' || s === 'disconnected') setActiveTermPane(connId)
     if (engine() !== 'ssh') return
     if (s === 'connected') {
       // 建立采样槽(不自动开启), 恢复可见性状态
@@ -725,7 +751,10 @@ if (typeof ResizeObserver !== 'undefined') {
 
 <template>
   <!-- 纵向: 上(终端+右侧栏) + 下(可选的简版监控条), 监控条挤压终端高度由 ResizeObserver 自动 fit -->
-  <div class="relative flex h-full w-full flex-col overflow-hidden bg-[#070A0E]">
+  <div
+    class="relative flex h-full w-full flex-col overflow-hidden bg-[#070A0E]"
+    @pointerdown.capture="setActiveTermPane(connId)"
+  >
     <div class="relative flex min-h-0 flex-1 flex-row overflow-hidden">
       <!-- 终端主体 -->
       <div class="relative min-w-0 flex-1" @contextmenu="openTermMenu">
@@ -809,8 +838,10 @@ if (typeof ResizeObserver !== 'undefined') {
           <span class="h-2 w-2 rounded-full bg-danger"/>
           <span class="text-[15px] font-semibold text-text-main">会话已停止</span>
         </div>
-        <div class="max-w-[80%] truncate text-xs text-text-sub">
-          {{ state === 'error' ? (stopReason || '连接失败') : (stopReason || '连接已断开') }}
+        <div class="flex max-h-24 w-[80%] items-start justify-center overflow-auto">
+          <div class="select-text whitespace-pre-wrap break-all text-center text-xs leading-5 text-text-sub">
+            {{ state === 'error' ? (stopReason || '连接失败') : (stopReason || '连接已断开') }}
+          </div>
         </div>
         <div class="text-[11px] text-text-dim">
           断开时间 {{ stoppedAt ? formatLocalShort(stoppedAt) : '—' }}
@@ -820,7 +851,7 @@ if (typeof ResizeObserver !== 'undefined') {
           <span>按 <kbd class="rounded border border-line bg-white/5 px-1">R</kbd> 重启会话</span>
           <span>按 <kbd class="rounded border border-line bg-white/5 px-1">S</kbd> 将终端输出保存到文件</span>
         </div>
-        <div class="mt-1 flex gap-2">
+        <div class="mt-1 flex flex-wrap justify-center gap-2">
           <button
             type="button"
             class="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-white hover:bg-primary/85"
@@ -834,6 +865,14 @@ if (typeof ResizeObserver !== 'undefined') {
             @click.stop="saveOutput"
           >
             <Save :size="13"/> 保存输出
+          </button>
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-md border border-line bg-white/5 px-3 py-1.5 text-xs text-text-sub hover:text-text-main"
+            title="复制失败原因与断开时间"
+            @click.stop="copyStopReason"
+          >
+            <Copy :size="13"/> 复制原因
           </button>
           <button
             type="button"

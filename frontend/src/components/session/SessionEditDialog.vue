@@ -1,6 +1,6 @@
 <script lang="ts" setup>
-import {computed, reactive, ref, watch} from 'vue'
-import {NButton, NInput, NModal, NRadioButton, NRadioGroup, NSelect, NSwitch} from 'naive-ui'
+import {computed, nextTick, reactive, ref, watch} from 'vue'
+import {NButton, NInput, NRadioButton, NRadioGroup, NSelect, NSwitch, useDialog} from 'naive-ui'
 import {CircleCheck, CircleX, Copy, PlugZap, ShieldCheck} from 'lucide-vue-next'
 import {PROTOCOLS, protocolMeta} from '@/utils/protocol'
 import {useMessage} from 'naive-ui'
@@ -37,6 +37,19 @@ const sessionStore = useSessionStore()
 const credentialStore = useCredentialStore()
 const ui = useUiStore()
 const message = useMessage()
+const dialog = useDialog()
+
+/** 打开时的表单快照, 用于「有未保存修改」判断与新表单脏检查。 */
+const baseline = ref('')
+
+function formSnapshot(): string {
+  return JSON.stringify(form)
+}
+
+/** 与打开时快照对比是否已修改(新建会话未填写任何内容时为 false)。 */
+function isDirty(): boolean {
+  return formSnapshot() !== baseline.value
+}
 
 /** 连接测试(不落盘): 逐步诊断报告与弹窗状态。 */
 const testing = ref(false)
@@ -231,7 +244,12 @@ watch(
       form.elevateMonitor = true
       form.elevateSftp = true
     }
-  }
+    // 等联动 watch(authMethod/elevateMode)执行完再记快照, 避免刚打开就判为已修改
+    void nextTick(() => {
+      baseline.value = formSnapshot()
+    })
+  },
+  {immediate: true}
 )
 
 /** 切换认证方式时重置凭据来源与另一类凭据 ID, 避免串用密码/私钥。 */
@@ -372,31 +390,58 @@ function validate(): string {
   return ''
 }
 
-async function onSave() {
+/** 保存: 先校验, 再二次确认(防误操作), 最后落盘。 */
+function onSave() {
   const err = validate()
   if (err) {
     message.warning(err)
     return
   }
-  const s = buildSession()
-  const parent = props.parentFolderId
-  if (!props.session && parent) {
-    // 新建于文件夹下: 保证 folders 里有该父节点路径字段, 后端以 parentFolderId 为准
-    const folder = sessionStore.folderById(parent)
-    if (folder) s.folderPath = folder.folderPath || ''
-  }
-  if (props.session) {
-    await UpdateSession(s)
-  } else {
-    await AddSession(s)
-  }
-  await sessionStore.refreshSessions()
-  emit('saved', s)
-  emit('update:show', false)
+  dialog.success({
+    title: '保存会话',
+    content: `确认保存「${form.name || '未命名会话'}」的配置?`,
+    positiveText: '保存',
+    negativeText: '取消',
+    onPositiveClick: () => saveNow()
+  })
 }
 
-function close() {
-  emit('update:show', false)
+/** 实际落盘(校验与确认已由 onSave 完成)。 */
+async function saveNow() {
+  try {
+    const s = buildSession()
+    const parent = props.parentFolderId
+    if (!props.session && parent) {
+      // 新建于文件夹下: 保证 folders 里有该父节点路径字段, 后端以 parentFolderId 为准
+      const folder = sessionStore.folderById(parent)
+      if (folder) s.folderPath = folder.folderPath || ''
+    }
+    if (props.session) {
+      await UpdateSession(s)
+    } else {
+      await AddSession(s)
+    }
+    await sessionStore.refreshSessions()
+    emit('saved', s)
+    emit('update:show', false)
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
+/** 关闭: 有未保存修改时二次确认, 避免误关丢失编辑。 */
+function requestClose() {
+  if (!isDirty()) {
+    emit('update:show', false)
+    return
+  }
+  dialog.warning({
+    title: '放弃未保存的修改?',
+    content: '当前会话有未保存的修改, 关闭后将丢失。',
+    positiveText: '放弃并关闭',
+    negativeText: '继续编辑',
+    onPositiveClick: () => emit('update:show', false)
+  })
 }
 
 /** 快速连接: 不保存会话, 直接回传配置由外层注册临时目标并打开标签。 */
@@ -450,13 +495,13 @@ async function copyTestReport() {
 </script>
 
 <template>
-  <n-modal
-    :show="show"
-    preset="card"
+  <!-- 可拖动弹窗: 标题栏拖动, 内容区独立滚动; 关闭需确认未保存修改 -->
+  <ModalFrame
+    :show="props.show"
     :title="props.quick ? '快速连接' : (props.session ? `编辑会话 — ${props.session.name}` : '新建会话')"
-    style="width: 680px; max-height: 86vh; overflow-y: auto"
-    :bordered="false"
-    @update:show="close"
+    :width="680"
+    max-height="78vh"
+    @update:show="requestClose"
   >
     <div class="flex gap-4">
       <!-- 协议选择(快速连接固定 SSH) -->
@@ -755,12 +800,12 @@ async function copyTestReport() {
           <template #icon><PlugZap :size="12"/></template>
           测试连接
         </n-button>
-        <n-button size="small" @click="close">取消</n-button>
+        <n-button size="small" @click="requestClose">取消</n-button>
         <n-button v-if="props.quick" size="small" type="primary" @click="onQuickConnect">连接</n-button>
         <n-button v-else size="small" type="primary" @click="onSave">保存</n-button>
       </div>
     </template>
-  </n-modal>
+  </ModalFrame>
 
   <!-- 连接测试报告(可拖动, 逐步诊断) -->
   <ModalFrame v-model:show="testOpen" title="连接测试" :width="560" max-height="70vh">

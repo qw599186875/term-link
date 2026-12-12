@@ -33,6 +33,7 @@ import {CryptoAutoUnlock} from '@/bridge'
 import {reconcileFolderPaths} from '@/utils/tree'
 import {promptForInput} from '@/utils/prompt'
 import {matchShortcut} from '@/utils/shortcuts'
+import {hasOpenModal, isEditingFocus} from '@/utils/focusGuard'
 import {useTabClose} from '@/composables/useTabClose'
 import {registerTarget} from '@/utils/transient'
 import {uid} from '@/utils/uid'
@@ -246,19 +247,6 @@ function requestQuit() {
 }
 
 /* ---- 全局快捷键: 与菜单栏标注同源(utils/shortcuts), 避免文案与行为不一致 ---- */
-
-/** 焦点是否在终端或可编辑区: 这些位置保留 Ctrl+W/N/K 等终端与输入框语义, 不抢键。 */
-function isEditingFocus(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null
-  if (!el?.closest) return false
-  return Boolean(el.closest('input, textarea, select, [contenteditable="true"], .xterm'))
-}
-
-/** 是否有可见的模态弹窗: 弹窗期间不抢快捷键, 避免误建/误关标签。 */
-function hasOpenModal(): boolean {
-  const list = document.querySelectorAll<HTMLElement>('.n-modal, .n-dialog, .n-drawer')
-  return Array.from(list).some((el) => el.getBoundingClientRect().width > 0)
-}
 
 function onGlobalKey(ev: KeyboardEvent) {
   // 已被终端/子组件消费(如 xterm 已 preventDefault)或正在输入法组合时不介入。
