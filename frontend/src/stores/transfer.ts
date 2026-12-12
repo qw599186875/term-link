@@ -1,7 +1,7 @@
 import {defineStore} from 'pinia'
 import {ref} from 'vue'
 import {
-  TransferCancel, TransferList, TransferPause, TransferRemove,
+  TransferCancel, TransferHistoryClear, TransferHistoryList, TransferList, TransferPause, TransferRemove,
   onTransferProgress
 } from '@/bridge'
 import type {TransferProgressPayload} from '@/types/events'
@@ -19,10 +19,33 @@ export interface TransferTask {
   error?: string
   /** 估算传输速率(bytes/s), 由相邻两次进度事件差分得出 */
   speed: number
+  /** 任务类型: file / dirDownload; 整目录任务额外带条目进度与当前文件 */
+  kind?: string
+  itemsDone?: number
+  itemsTotal?: number
+  currentFile?: string
+}
+
+/** 传输历史条目(后端 transfer_history.json 的最新在前视图)。 */
+export interface TransferHistoryItem {
+  id: string
+  sessionId: string
+  serverIp: string
+  fileName: string
+  remotePath: string
+  localPath: string
+  direction: string
+  fileSize: number
+  status: string
+  error?: string
+  createdAt: string
 }
 
 export const useTransferStore = defineStore('transfer', () => {
   const tasks = ref<TransferTask[]>([])
+  /** 传输历史(最多 200 条, 最新在前), 由后端落盘。 */
+  const history = ref<TransferHistoryItem[]>([])
+  const historyLoading = ref(false)
   let un: (() => void) | null = null
 
   /** 速率估算缓存: 记录每个任务上次事件的时间戳与已传输字节。 */
@@ -61,7 +84,11 @@ export const useTransferStore = defineStore('transfer', () => {
       transferredBytes: Number(p.sentBytes),
       status: p.status,
       error: p.error,
-      speed: speed
+      speed: speed,
+      kind: p.kind,
+      itemsDone: p.itemsDone,
+      itemsTotal: p.itemsTotal,
+      currentFile: p.currentFile
     }
     if (i >= 0) tasks.value[i] = item
     else tasks.value.unshift(item)
@@ -97,5 +124,34 @@ export const useTransferStore = defineStore('transfer', () => {
     void TransferPause(id)
   }
 
-  return {tasks, init, remove, cancel, pause}
+  /** 拉取传输历史(最新在前); 失败时保留旧列表, 由调用方提示。 */
+  async function loadHistory(): Promise<void> {
+    historyLoading.value = true
+    try {
+      const list = await TransferHistoryList()
+      history.value = (list ?? []).map((e) => ({
+        id: e.id,
+        sessionId: e.sessionId,
+        serverIp: e.serverIp,
+        fileName: e.fileName,
+        remotePath: e.remotePath,
+        localPath: e.localPath,
+        direction: e.direction,
+        fileSize: Number(e.fileSize || 0),
+        status: e.status,
+        error: e.error,
+        createdAt: e.createdAt
+      }))
+    } finally {
+      historyLoading.value = false
+    }
+  }
+
+  /** 清空传输历史(调用方负责二次确认)。 */
+  async function clearHistory(): Promise<void> {
+    await TransferHistoryClear()
+    history.value = []
+  }
+
+  return {tasks, history, historyLoading, init, remove, cancel, pause, loadHistory, clearHistory}
 })

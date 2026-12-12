@@ -46,7 +46,7 @@ export const useTabStore = defineStore('tab', () => {
     activeKey.value = key
   }
 
-  /** 打开(或聚焦)一个标签。kind/sessionId 唯一聚焦, 否则新开。 */
+  /** 打开(或聚焦)一个标签。kind/sessionId 唯一聚焦, forceNew 时强制新建(同会话多开)。 */
   function openTab(opt: {
     kind: PanelKind
     title: string
@@ -56,10 +56,13 @@ export const useTabStore = defineStore('tab', () => {
     shell?: string
     distro?: string
     focusKey?: string
-  }): string {
+  }, forceNew = false): string {
     const {sessionId, protocol} = opt
-    const exists = tabs.value.find(
-      (t) => t.sessionId === sessionId && sessionId !== undefined
+    // 去重同时匹配 kind: 同一会话的终端标签与独立 SFTP 标签不能互相抢占
+    const exists = forceNew ? undefined : tabs.value.find(
+      (t) => t.sessionId === sessionId
+        && sessionId !== undefined
+        && (t.panes[0]?.kind || 'session') === opt.kind
     )
     if (exists) {
       activate(exists.key)

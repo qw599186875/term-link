@@ -8,6 +8,8 @@ import {useDialog, useMessage} from 'naive-ui'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import SessionEditDialog from './SessionEditDialog.vue'
+import HostKeyTrustDialog from '@/components/common/HostKeyTrustDialog.vue'
+import {useHostKeyTrust} from '@/composables/useHostKeyTrust'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {
@@ -32,6 +34,15 @@ const sessionStore = useSessionStore()
 const tabStore = useTabStore()
 const message = useMessage()
 const naiveDialog = useDialog()
+
+/* 独立 SFTP 建连时的主机密钥指纹确认(首次连接 TOFU)。 */
+const {
+  visible: hostKeyOpen,
+  busy: hostKeyBusy,
+  state: hostKeyState,
+  openPending: promptPendingHostKey,
+  trust: trustHostKey
+} = useHostKeyTrust()
 
 const dialog = reactive({show: false, session: null as Session | null, parentFolderId: ''})
 const menuRef = ref<InstanceType<typeof ContextMenu>>()
@@ -119,37 +130,80 @@ function openEdit(id: string) {
   dialog.show = true
 }
 
-async function connect(id: string) {
+/**
+ * 聚焦已存在的同会话标签并给出反馈。
+ * 返回 true 表示已处理(不再新建); SSH 标签处于断开/失败态时顺带发起重连。
+ */
+function focusExistingTab(s: Session, kind: 'session' | 'sftp'): boolean {
+  const tab = tabStore.tabs.find(
+    (t) => t.sessionId === s.id && (t.panes[0]?.kind || 'session') === kind
+  )
+  if (!tab) return false
+  tabStore.activate(tab.key)
+  const pane = tab.panes[0]
+  if (pane && (pane.status === 'error' || pane.status === 'disconnected') && s.protocol === 'ssh') {
+    tabStore.requestReconnect(pane.id)
+    message.info(`已切换到「${s.name}」, 正在重新连接`)
+  } else if (pane?.status === 'connecting') {
+    message.info(`「${s.name}」正在连接, 已切换到该标签`)
+  } else {
+    message.info(`「${s.name}」已在标签中打开`)
+  }
+  return true
+}
+
+/** 同会话多开时给标题加序号, 便于区分。 */
+function titleFor(s: Session, forceNew: boolean): string {
+  if (!forceNew) return s.name
+  const n = tabStore.tabs.filter((t) => t.sessionId === s.id).length + 1
+  return n > 1 ? `${s.name} (${n})` : s.name
+}
+
+/**
+ * 独立 SFTP: 先用专用连接(无终端)建连, 成功后再开标签。
+ * 失败若是主机密钥未确认, 弹指纹确认; 信任后复用同一连接 id 重试, 后端才能取回缓存的密钥。
+ */
+async function openSftp(s: Session, forceNew: boolean, connID = ''): Promise<void> {
+  const id = connID || `sftp-${uid()}`
+  try {
+    message.loading('正在建立 SFTP 会话…')
+    const cid = await SftpSessionConnect(id, s.id, buildSSHRequest(s))
+    setSessionConn(s.id, cid)
+    message.destroyAll()
+    tabStore.openTab({
+      kind: 'sftp',
+      sessionId: s.id,
+      title: `${titleFor(s, forceNew)} · SFTP`,
+      protocol: 'sftp',
+      color: protocolMeta('sftp').color
+    }, forceNew)
+  } catch (e) {
+    message.destroyAll()
+    const retried = await promptPendingHostKey(id, () => void openSftp(s, forceNew, id))
+    if (!retried) message.error(String(e))
+  }
+}
+
+async function connect(id: string, forceNew = false) {
   const s = sessionStore.sessionById(id)
   if (!s) return
   // 独立 SFTP: 专用会话(无终端)
   if (s.protocol === 'sftp') {
-    try {
-      message.loading('正在建立 SFTP 会话…')
-      const connID = await SftpSessionConnect(s.id, buildSSHRequest(s))
-      setSessionConn(s.id, connID)
-      message.destroyAll()
-      tabStore.openTab({
-        kind: 'sftp',
-        sessionId: s.id,
-        title: `${s.name} · SFTP`,
-        protocol: 'sftp',
-        color: protocolMeta('sftp').color
-      })
-    } catch (e) {
-      message.destroyAll()
-      message.error(String(e))
-    }
+    // 已有 SFTP 标签时直接聚焦, 避免重复建连并覆盖会话→连接映射
+    if (!forceNew && focusExistingTab(s, 'sftp')) return
+    await openSftp(s, forceNew)
     return
   }
+  // 已存在终端标签: 聚焦(断开态自动重连), 不重复建连
+  if (!forceNew && focusExistingTab(s, 'session')) return
   const meta = protocolMeta(s.protocol)
   const key = tabStore.openTab({
     kind: 'session',
     sessionId: s.id,
-    title: s.name,
+    title: titleFor(s, forceNew),
     protocol: s.protocol,
     color: s.protocol === 'ssh' && s.username === 'root' ? '#F87171' : meta.color
-  })
+  }, forceNew)
   // 非终端族(rdp/vnc/ftp/mosh…)由 PaneView 分发到对应视图,
   // 状态先落为 disconnected, 避免一直显示"连接中"。
   const pr = s.protocol
@@ -305,7 +359,8 @@ function ctx(e: MouseEvent, row?: Row) {
     )
   } else if (row?.kind === 'session') {
     items.push(
-      {label: '连接', icon: Plug, onClick: () => connect(row.id)},
+      {label: '连接', icon: Plug, onClick: () => void connect(row.id)},
+      {label: '在新标签中打开', icon: Plus, onClick: () => void connect(row.id, true)},
       {label: '编辑', icon: Pencil, onClick: () => openEdit(row.id)},
       {divider: true},
       {label: '复制', icon: Copy, onClick: () => (clipboard.value = {kind: 'session', id: row.id})},
@@ -528,6 +583,18 @@ async function onDropInto(folderId: string, ev: DragEvent) {
       :parent-folder-id="dialog.parentFolderId"
       @saved="onSaved"
     />
+
+    <!-- 独立 SFTP 首次连接: 主机密钥指纹确认 -->
+    <HostKeyTrustDialog
+      v-model:show="hostKeyOpen"
+      :host="hostKeyState?.host || ''"
+      :fingerprint="hostKeyState?.fingerprint || ''"
+      :key-type="hostKeyState?.keyType || ''"
+      :changed="!!hostKeyState?.changed"
+      :busy="hostKeyBusy"
+      @trust="trustHostKey"
+    />
+
     <ContextMenu ref="menuRef"/>
   </div>
 </template>

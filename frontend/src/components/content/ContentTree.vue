@@ -57,6 +57,8 @@ const props = defineProps<{
   onExport?: () => void
   /** 手动刷新数据(重新读盘), 传入后在按钮行显示刷新按钮 */
   onRefresh?: () => void | Promise<void>
+  /** true 时删除确认使用「不可撤销」文案(非回收站数据, 如快速面板) */
+  plainDelete?: boolean
   emptyText?: string
 }>()
 
@@ -197,11 +199,15 @@ function removeFolder(path: string) {
   if (!api) return
   dialog.warning({
     title: '删除文件夹',
-    content: `将把文件夹「${nameOf(path)}」移入回收站, 其下内容可整体还原或彻底删除。`,
-    positiveText: '移入回收站',
+    content: props.plainDelete
+      ? `确定删除文件夹「${nameOf(path)}」? 其下条目会移到上一级, 此操作不可撤销。`
+      : `将把文件夹「${nameOf(path)}」移入回收站, 其下内容可整体还原或彻底删除。`,
+    positiveText: props.plainDelete ? '删除' : '移入回收站',
     negativeText: '取消',
     onPositiveClick: () =>
-      api.remove(path).then(() => message.success('已移入回收站')).catch((e) => message.error(String(e)))
+      api.remove(path)
+        .then(() => message.success(props.plainDelete ? '已删除' : '已移入回收站'))
+        .catch((e) => message.error(String(e)))
   })
 }
 
@@ -236,13 +242,15 @@ function removeLeaf(row: Row) {
   if (!l || !props.onRemove) return
   dialog.warning({
     title: '删除',
-    content: `确定删除「${l.name}」? 将先移入回收站, 可还原或彻底删除。`,
-    positiveText: '移入回收站',
+    content: props.plainDelete
+      ? `确定删除「${l.name}」? 此操作不可撤销。`
+      : `确定删除「${l.name}」? 将先移入回收站, 可还原或彻底删除。`,
+    positiveText: props.plainDelete ? '删除' : '移入回收站',
     negativeText: '取消',
     onPositiveClick: async () => {
       try {
         await props.onRemove!(l)
-        message.success('已移入回收站')
+        message.success(props.plainDelete ? '已删除' : '已移入回收站')
       } catch (e) {
         message.error(String(e))
       }

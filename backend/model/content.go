@@ -75,6 +75,29 @@ type Favorite struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+// 快速处理条目类型(QuickItem.Type)。
+const (
+	QuickTypeCommand = "command" // 引用命令库
+	QuickTypeMacro   = "macro"   // 引用宏
+	QuickTypeInline  = "inline"  // 自定义命令(内联文本)
+	QuickTypeNote    = "note"    // 引用笔记
+)
+
+// QuickItem 会话右侧“快速处理”面板条目(保存在 SessionConfig 内, 每会话独立)。
+type QuickItem struct {
+	ID   string `json:"id"`
+	Type string `json:"type"` // 见 QuickType* 常量
+	// RefID 引用对象 id(command/macro/note); inline 时为空。
+	RefID string `json:"refId,omitempty"`
+	// Name 显示名/别名; inline 必填, 引用类型可留空(取引用对象名称)。
+	Name       string `json:"name,omitempty"`
+	Content    string `json:"content,omitempty"` // inline 命令内容
+	Note       string `json:"note,omitempty"`
+	FolderPath string `json:"folderPath"`
+	SortOrder  int64  `json:"sortOrder"`
+	CreatedAt  string `json:"createdAt"`
+}
+
 // TreeFolderOp 空文件夹路径操作参数(前端以完整路径如 "/部署/系统" 传参)。
 type TreeFolderOp struct {
 	Path    string `json:"path"`

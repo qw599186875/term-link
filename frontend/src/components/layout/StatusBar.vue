@@ -1,13 +1,25 @@
 <script lang="ts" setup>
-import {onMounted, ref} from 'vue'
+import {computed, onMounted, ref} from 'vue'
 import {Moon, Sun, Wifi, WifiOff} from 'lucide-vue-next'
 import {GetDataDir} from '@/bridge'
 import {useUiStore} from '@/stores/ui'
 import {useSessionStore} from '@/stores/session'
+import {useTransferStore} from '@/stores/transfer'
 
 const ui = useUiStore()
 const session = useSessionStore()
+const transfer = useTransferStore()
 const dataDir = ref('')
+
+/** 进行中的传输数(排队/传输/暂停), 仅用于状态栏展示。 */
+const activeTransfers = computed(
+  () => transfer.tasks.filter((t) => ['queued', 'transferring', 'paused'].includes(t.status)).length
+)
+
+/** 面板折叠时点状态栏可重新展开(否则无任务时面板会整个隐藏, 无法查看历史)。 */
+function openTransferPanel() {
+  if (ui.transferCollapsed) ui.transferCollapsed = false
+}
 
 onMounted(async () => {
   try {
@@ -30,7 +42,13 @@ onMounted(async () => {
     <div class="ml-5 hidden items-center gap-2 md:flex">
       <span>会话 {{ session.sessions.length }}</span>
       <span class="text-text-dim">·</span>
-      <span>传输 0</span>
+      <button
+        class="rounded px-1 transition-colors hover:bg-white/5 hover:text-text-sub"
+        :title="ui.transferCollapsed ? '打开传输面板(队列/历史)' : '传输面板已展开'"
+        @click="openTransferPanel"
+      >
+        传输 {{ activeTransfers }}
+      </button>
     </div>
 
     <div class="ml-auto flex items-center gap-2">

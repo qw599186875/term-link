@@ -1,6 +1,7 @@
 import {defineStore} from 'pinia'
 import {reactive, ref} from 'vue'
 import {MonitorSample} from '@/bridge'
+import {useUiStore} from '@/stores/ui'
 import {model} from '../../wailsjs/go/models'
 
 type Snap = model.MonitorSnapshot
@@ -35,15 +36,23 @@ export const useMonitorStore = defineStore('monitor', () => {
     return states.value[connId]
   }
 
+  /** 默认采样间隔: 取全局设置 monitorInterval(秒), 未配置时回退 3s。 */
+  function defaultIntervalMs(): number {
+    const ui = useUiStore()
+    const secs = Number(ui.settings?.monitorInterval || 0)
+    if (secs > 0) return Math.max(1000, Math.round(secs * 1000))
+    return DEFAULT_INTERVAL
+  }
+
   /** 初始化(幂等): 建立 connId 状态槽, 默认未开启。 */
-  function openMonitor(connId: string, sessionId: string, intervalMs = DEFAULT_INTERVAL) {
+  function openMonitor(connId: string, sessionId: string, intervalMs?: number) {
     if (states.value[connId]) return states.value[connId]
     const st = reactive<MonitorState>({
       connId,
       sessionId,
       enabled: false,
       visible: true,
-      intervalMs,
+      intervalMs: intervalMs ?? defaultIntervalMs(),
       snap: null,
       loading: false,
       error: '',

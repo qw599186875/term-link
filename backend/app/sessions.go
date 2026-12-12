@@ -45,6 +45,11 @@ func (a *App) UpdateSession(item model.SessionConfig) error {
 	return a.store.UpdateSession(item)
 }
 
+// UpdateSessionQuick 仅保存快速处理面板数据, 不改动凭据等敏感字段。
+func (a *App) UpdateSessionQuick(id string, folders []string, items []model.QuickItem) error {
+	return a.store.UpdateSessionQuick(id, folders, items)
+}
+
 // DeleteSession 删除会话 = 移入回收站(可从回收站还原或彻底删除)。
 // 收藏引用保留, 彻底删除回收站条目时才清理。
 func (a *App) DeleteSession(id string) error {
@@ -124,6 +129,11 @@ func (a *App) encryptSensitive(s *model.SessionConfig) error {
 			return err
 		}
 	}
+	if s.ElevatePassword != "" {
+		if s.ElevatePassword, err = a.crypto.EncryptField(s.ElevatePassword); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -141,6 +151,11 @@ func (a *App) decryptSensitive(s *model.SessionConfig) error {
 	}
 	if s.Passphrase != "" {
 		if s.Passphrase, err = a.crypto.DecryptField(s.Passphrase); err != nil {
+			return err
+		}
+	}
+	if s.ElevatePassword != "" {
+		if s.ElevatePassword, err = a.crypto.DecryptField(s.ElevatePassword); err != nil {
 			return err
 		}
 	}

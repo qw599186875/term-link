@@ -32,6 +32,23 @@ func (a *App) SshOpenShell(connectionID string, cols, rows int) error {
 	return a.ssh.OpenShell(connectionID, cols, rows)
 }
 
+// SshElevate 在交互 shell 就绪后执行提权(sudo/su)。
+func (a *App) SshElevate(connectionID string) (model.ElevateResult, error) {
+	if a.ssh == nil {
+		return model.ElevateResult{}, errNoService
+	}
+	ok, msg, err := a.ssh.ElevateShell(connectionID)
+	return model.ElevateResult{OK: ok, Message: msg}, err
+}
+
+// SftpElevationError 返回提权 SFTP 启动失败原因(空串表示正常/未启用)。
+func (a *App) SftpElevationError(connectionID string) string {
+	if a.ssh == nil {
+		return ""
+	}
+	return a.ssh.SftpElevationError(connectionID)
+}
+
 // SshWrite 写入终端输入。
 func (a *App) SshWrite(connectionID string, data []byte) error {
 	return a.ssh.Write(connectionID, data)
@@ -64,16 +81,34 @@ func (a *App) SftpListDir(connectionID, remotePath string) ([]model.FileEntry, e
 	return a.ssh.SftpListDir(connectionID, remotePath)
 }
 
+// SshPendingHostKey 返回连接待确认的未知主机密钥(用于指纹确认弹窗)。
+func (a *App) SshPendingHostKey(connectionID string) (sshx.HostKeyInfo, error) {
+	if a.ssh == nil {
+		return sshx.HostKeyInfo{}, errNoService
+	}
+	return a.ssh.PendingHostKey(connectionID)
+}
+
+// SshTrustHostKey 信任当前连接缓存的主机密钥并写入 known_hosts(仅首次未知主机)。
+func (a *App) SshTrustHostKey(connectionID string) error {
+	if a.ssh == nil {
+		return errNoService
+	}
+	return a.ssh.TrustHostKey(connectionID)
+}
+
 // SftpSessionConnect 建立"独立 SFTP"会话(无终端), 返回连接 id 供 SftpListDir 等使用。
-func (a *App) SftpSessionConnect(sessionID string, req sshx.ConnectRequest) (string, error) {
+func (a *App) SftpSessionConnect(connectionID, sessionID string, req sshx.ConnectRequest) (string, error) {
 	if a.ssh == nil {
 		return "", errNoService
 	}
-	connID := fmt.Sprintf("sftp-%d", time.Now().UnixNano())
-	if err := a.ssh.ConnectSftpOnly(connID, sessionID, req); err != nil {
-		return "", err
+	if connectionID == "" {
+		connectionID = fmt.Sprintf("sftp-%d", time.Now().UnixNano())
 	}
-	return connID, nil
+	if err := a.ssh.ConnectSftpOnly(connectionID, sessionID, req); err != nil {
+		return connectionID, err
+	}
+	return connectionID, nil
 }
 
 func (a *App) SftpReadAt(connectionID, remotePath string, offset, length int64) ([]byte, error) {
@@ -102,6 +137,30 @@ func (a *App) SftpChmod(connectionID, remotePath string, mode string) error {
 		return err
 	}
 	return a.ssh.SftpChmod(connectionID, remotePath, fileModeFromUint(uint32(m)))
+}
+
+// SftpChmodEx 修改权限(支持递归与目录 setgid 继承), mode 为八进制字符串。
+func (a *App) SftpChmodEx(connectionID, remotePath, mode string, recursive, inherit bool) error {
+	if a.ssh == nil {
+		return errNoService
+	}
+	return a.ssh.SftpChmodEx(connectionID, remotePath, mode, recursive, inherit)
+}
+
+// SftpChownEx 修改归属(用户/组可只填一个; 支持递归与目录组继承)。
+func (a *App) SftpChownEx(connectionID, remotePath, user, group string, recursive, inherit bool) error {
+	if a.ssh == nil {
+		return errNoService
+	}
+	return a.ssh.SftpChownEx(connectionID, remotePath, user, group, recursive, inherit)
+}
+
+// SftpDeleteFast 用 rm -rf 快速删除; 一级目录需 confirm 与目录名一致。
+func (a *App) SftpDeleteFast(connectionID, remotePath, confirm string) error {
+	if a.ssh == nil {
+		return errNoService
+	}
+	return a.ssh.SftpDeleteFast(connectionID, remotePath, confirm)
 }
 
 func (a *App) SftpStat(connectionID, remotePath string) (*model.FileEntry, error) {

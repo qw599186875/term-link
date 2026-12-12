@@ -8,9 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
+	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -18,28 +21,48 @@ import (
 	"termlink/backend/model"
 )
 
+// directDialTimeout 直连动作的连接超时。
+const directDialTimeout = 10 * time.Second
+
 // SSHProvider 按会话记录 id 提供已连接客户端。
 type SSHProvider func(sessionID string) *ssh.Client
 
 // Manager 隧道运行时管理器。
 type Manager struct {
-	mu   sync.Mutex
-	prov SSHProvider
-	runs map[string]*runState
+	mu     sync.Mutex
+	prov   SSHProvider
+	runs   map[string]*runState
+	failed map[string]failedInfo
+}
+
+// failedInfo 最近一次启动/运行失败的信息, 供 UI 回显。
+type failedInfo struct {
+	msg string
+	at  time.Time
 }
 
 type runState struct {
-	id    string
-	cfg   model.TunnelConfig
+	id  string
+	cfg model.TunnelConfig // 启动快照, 之后只读(热更新字段用独立原子量表达)
+	rs  atomic.Pointer[ruleSet]
+
 	cancel context.CancelFunc
-	done  chan struct{}
-	start time.Time
+	done   chan struct{}
+	start  time.Time
+
+	needsRestart atomic.Bool
+
+	errMu sync.RWMutex
 	err   error
+
+	connMu sync.Mutex
+	closed bool
+	conns  map[net.Conn]struct{}
 }
 
 // NewManager 创建隧道管理器。
 func NewManager(prov SSHProvider) *Manager {
-	return &Manager{prov: prov, runs: make(map[string]*runState)}
+	return &Manager{prov: prov, runs: make(map[string]*runState), failed: make(map[string]failedInfo)}
 }
 
 // Start 启动一个隧道。已运行则返回错误。
@@ -49,13 +72,34 @@ func (m *Manager) Start(cfg model.TunnelConfig) error {
 		m.mu.Unlock()
 		return errors.New("隧道已运行")
 	}
+	delete(m.failed, cfg.ID)
 	ctx, cancel := context.WithCancel(context.Background())
-	st := &runState{id: cfg.ID, cfg: cfg, cancel: cancel, done: make(chan struct{}), start: time.Now()}
+	st := &runState{
+		id:     cfg.ID,
+		cfg:    cfg,
+		cancel: cancel,
+		done:   make(chan struct{}),
+		start:  time.Now(),
+		conns:  make(map[net.Conn]struct{}),
+	}
+	st.rs.Store(m.compile(cfg))
 	m.runs[cfg.ID] = st
 	m.mu.Unlock()
 
+	slog.Info("tunnel start", "id", cfg.ID, "name", cfg.Name, "type", cfg.TunnelType,
+		"listen", net.JoinHostPort(cfg.LocalHost, strconv.Itoa(int(cfg.LocalPort))),
+		"rules", len(st.rs.Load().rules), "default", st.rs.Load().def)
 	go m.supervise(st, ctx)
 	return nil
+}
+
+// compile 编译规则快照, 非法规则只告警跳过, 不阻止隧道启动。
+func (m *Manager) compile(cfg model.TunnelConfig) *ruleSet {
+	rs, errs := compileRules(cfg.ProxyRules, cfg.ProxyDefaultAction)
+	for _, err := range errs {
+		slog.Warn("tunnel rule ignored", "id", cfg.ID, "err", err)
+	}
+	return rs
 }
 
 // supervise 循环执行直到出错且不可重连或 Stop。
@@ -75,10 +119,16 @@ func (m *Manager) supervise(st *runState, ctx context.Context) {
 		if err == nil {
 			return // 被 Stop 正常关闭
 		}
-		st.err = err
-		if ctx.Err() != nil || !st.cfg.AutoReconnect {
+		st.setErr(err)
+		if ctx.Err() != nil {
 			return
 		}
+		if !st.cfg.AutoReconnect {
+			m.markFailed(st.id, err)
+			slog.Warn("tunnel exited", "id", st.id, "err", err)
+			return
+		}
+		slog.Warn("tunnel interrupted, retrying", "id", st.id, "err", err, "interval", interval)
 		select {
 		case <-ctx.Done():
 			return
@@ -87,16 +137,30 @@ func (m *Manager) supervise(st *runState, ctx context.Context) {
 	}
 }
 
+// markFailed 记录失败信息(不再重试时), 使 UI 能展示原因。
+func (m *Manager) markFailed(id string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.runs[id]; !ok {
+		return // 已被 Stop/删除, 不再记录
+	}
+	m.failed[id] = failedInfo{msg: err.Error(), at: time.Now()}
+}
+
+// clearFailed 新的监听成功后清除历史失败记录。
+func (m *Manager) clearFailed(id string) {
+	m.mu.Lock()
+	delete(m.failed, id)
+	m.mu.Unlock()
+}
+
+// Forget 清除已删除隧道的失败记录。
+func (m *Manager) Forget(id string) {
+	m.clearFailed(id)
+}
+
 func (m *Manager) runOnce(st *runState, ctx context.Context) error {
-	st.err = nil
-	prov := m.prov
-	if prov == nil {
-		return errors.New("ssh 客户端提供者未初始化")
-	}
-	client := prov(st.cfg.SSHSessionID)
-	if client == nil {
-		return errors.New("请先建立对应的 SSH 会话再启动隧道")
-	}
+	st.setErr(nil)
 
 	var ln net.Listener
 	var err error
@@ -114,6 +178,8 @@ func (m *Manager) runOnce(st *runState, ctx context.Context) error {
 	default:
 		return errors.New("暂不支持该隧道类型")
 	}
+	m.clearFailed(st.id)
+	slog.Info("tunnel listening", "id", st.id, "addr", ln.Addr().String())
 
 	go func() {
 		<-ctx.Done()
@@ -129,24 +195,47 @@ func (m *Manager) runOnce(st *runState, ctx context.Context) error {
 			return aerr
 		}
 		if st.cfg.TunnelType == model.TunnelDynamic {
-			go handleSocks(client, conn)
+			go m.handleSocks(st, conn)
 		} else {
-			go handleForward(client, conn, st.cfg.RemoteHost, st.cfg.RemotePort)
+			go m.handleForward(st, conn)
 		}
 	}
 }
 
+// client 每次连接现取承载会话的 SSH 客户端, 使会话重连后隧道自动恢复。
+func (m *Manager) client(st *runState) *ssh.Client {
+	if m.prov == nil {
+		return nil
+	}
+	return m.prov(st.cfg.SSHSessionID)
+}
+
 // handleForward 本地转发: 经 SSH 连接目标 host:port 并桥接。
-func handleForward(client *ssh.Client, conn net.Conn, host string, port uint16) {
-	defer conn.Close()
-	if client == nil || host == "" || port == 0 {
+func (m *Manager) handleForward(st *runState, conn net.Conn) {
+	st.track(conn)
+	defer func() {
+		st.release(conn)
+		_ = conn.Close()
+	}()
+	host, port := st.cfg.RemoteHost, st.cfg.RemotePort
+	if host == "" || port == 0 {
+		return
+	}
+	client := m.client(st)
+	if client == nil {
+		slog.Warn("forward failed: ssh session unavailable", "tunnel", st.id, "target", host)
 		return
 	}
 	remote, err := client.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err != nil {
+		slog.Warn("forward dial failed", "tunnel", st.id, "target", host, "err", err)
 		return
 	}
-	defer remote.Close()
+	st.track(remote)
+	defer func() {
+		st.release(remote)
+		_ = remote.Close()
+	}()
 	relay(conn, remote)
 }
 
@@ -167,14 +256,18 @@ func relay(a, b net.Conn) {
 
 // ---- 动态 SOCKS5 ----
 
-func handleSocks(client *ssh.Client, conn net.Conn) {
-	defer conn.Close()
-	if client == nil {
-		return
-	}
+// handleSocks 处理一次 SOCKS5 CONNECT, 按规则快照分流到 proxy(SSH) 或 direct(本机)。
+func (m *Manager) handleSocks(st *runState, conn net.Conn) {
+	st.track(conn)
+	defer func() {
+		st.release(conn)
+		_ = conn.Close()
+	}()
+
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	head := make([]byte, 2)
 	if _, err := io.ReadFull(conn, head); err != nil {
+		slog.Debug("socks handshake failed", "tunnel", st.id, "err", err)
 		return
 	}
 	if head[0] != 0x05 {
@@ -192,12 +285,12 @@ func handleSocks(client *ssh.Client, conn net.Conn) {
 		return
 	}
 	if req[0] != 0x05 || req[1] != 0x01 {
-		_, _ = conn.Write([]byte{0x05, 0x07, 0, 1, 0, 0, 0, 0, 0, 0})
+		_, _ = conn.Write(socksReply(0x07))
 		return
 	}
 	host, err := readSocksAddr(conn, req[3])
 	if err != nil {
-		_, _ = conn.Write([]byte{0x05, 0x08, 0, 1, 0, 0, 0, 0, 0, 0})
+		_, _ = conn.Write(socksReply(0x08))
 		return
 	}
 	portB := make([]byte, 2)
@@ -206,12 +299,20 @@ func handleSocks(client *ssh.Client, conn net.Conn) {
 	}
 	port := binary.BigEndian.Uint16(portB)
 
-	remote, err := client.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
-	if err != nil {
-		_, _ = conn.Write([]byte{0x05, 0x05, 0, 1, 0, 0, 0, 0, 0, 0})
+	action, rule, segment := matchAction(st.rs.Load(), host, port)
+	remote, derr := m.dialByAction(st, action, host, port)
+	if derr != nil {
+		slog.Warn("socks dial failed", "tunnel", st.id, "host", host, "port", port,
+			"action", action, "rule", rule, "err", derr)
+		_, _ = conn.Write(socksReply(0x05))
 		return
 	}
-	defer remote.Close()
+	st.track(remote)
+	defer func() {
+		st.release(remote)
+		_ = remote.Close()
+	}()
+
 	// 回复成功 + 绑定地址(使用连接本地地址)
 	resp := []byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
 	if la, ok := remote.LocalAddr().(*net.TCPAddr); ok && la.IP != nil {
@@ -225,7 +326,26 @@ func handleSocks(client *ssh.Client, conn net.Conn) {
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
+	slog.Info("socks connect", "tunnel", st.id, "host", host, "port", port,
+		"action", action, "rule", rule, "segment", segment)
 	relay(conn, remote)
+}
+
+// dialByAction 按动作建立出站连接: direct 本机直连, proxy 经承载会话。
+func (m *Manager) dialByAction(st *runState, action, host string, port uint16) (net.Conn, error) {
+	target := net.JoinHostPort(host, strconv.Itoa(int(port)))
+	if action == actionDirect {
+		return net.DialTimeout("tcp", target, directDialTimeout)
+	}
+	client := m.client(st)
+	if client == nil {
+		return nil, errors.New("承载隧道的 SSH 会话未连接")
+	}
+	return client.Dial("tcp", target)
+}
+
+func socksReply(code byte) []byte {
+	return []byte{0x05, code, 0, 1, 0, 0, 0, 0, 0, 0}
 }
 
 func readSocksAddr(conn net.Conn, atyp byte) (string, error) {
@@ -257,19 +377,94 @@ func readSocksAddr(conn net.Conn, atyp byte) (string, error) {
 	}
 }
 
-// Stop 停止隧道。
+// ---- 连接与状态维护 ----
+
+// track 登记已建连接; Stop 之后到达的连接直接关闭, 避免泄漏。
+func (st *runState) track(conn net.Conn) {
+	st.connMu.Lock()
+	if st.closed {
+		st.connMu.Unlock()
+		_ = conn.Close()
+		return
+	}
+	st.conns[conn] = struct{}{}
+	st.connMu.Unlock()
+}
+
+func (st *runState) release(conn net.Conn) {
+	st.connMu.Lock()
+	delete(st.conns, conn)
+	st.connMu.Unlock()
+}
+
+// closeConns 关闭全部已建连接, 使 Stop 立即断开现存会话。
+func (st *runState) closeConns() {
+	st.connMu.Lock()
+	st.closed = true
+	list := make([]net.Conn, 0, len(st.conns))
+	for c := range st.conns {
+		list = append(list, c)
+	}
+	st.conns = make(map[net.Conn]struct{})
+	st.connMu.Unlock()
+	for _, c := range list {
+		_ = c.Close()
+	}
+}
+
+func (st *runState) setErr(err error) {
+	st.errMu.Lock()
+	st.err = err
+	st.errMu.Unlock()
+}
+
+func (st *runState) errText() string {
+	st.errMu.RLock()
+	defer st.errMu.RUnlock()
+	if st.err == nil {
+		return ""
+	}
+	return st.err.Error()
+}
+
+// UpdateConfig 配置保存后热更新运行中的隧道: 规则/默认动作立即生效,
+// 监听地址、端口、承载会话与类型变更标记为需重启。
+func (m *Manager) UpdateConfig(cfg model.TunnelConfig) {
+	m.mu.Lock()
+	st, ok := m.runs[cfg.ID]
+	if !ok {
+		delete(m.failed, cfg.ID)
+	}
+	m.mu.Unlock()
+	if !ok {
+		return
+	}
+	st.rs.Store(m.compile(cfg))
+	rs := st.rs.Load()
+	if cfg.LocalHost != st.cfg.LocalHost || cfg.LocalPort != st.cfg.LocalPort ||
+		cfg.SSHSessionID != st.cfg.SSHSessionID || cfg.TunnelType != st.cfg.TunnelType {
+		st.needsRestart.Store(true)
+		slog.Info("tunnel config changed, restart required", "id", cfg.ID)
+	}
+	slog.Info("tunnel rules reloaded", "id", cfg.ID, "rules", len(rs.rules), "default", rs.def)
+}
+
+// Stop 停止隧道并断开全部已建连接。
 func (m *Manager) Stop(id string) error {
 	m.mu.Lock()
 	st, ok := m.runs[id]
 	if ok {
 		delete(m.runs, id)
 	}
+	delete(m.failed, id)
 	m.mu.Unlock()
 	if !ok {
 		return errors.New("隧道未在运行")
 	}
 	st.cancel()
+	st.closeConns()
 	<-st.done
+	slog.Info("tunnel stopped", "id", id)
 	return nil
 }
 
@@ -281,9 +476,11 @@ func (m *Manager) StopAll() {
 		list = append(list, st)
 	}
 	m.runs = make(map[string]*runState)
+	m.failed = make(map[string]failedInfo)
 	m.mu.Unlock()
 	for _, st := range list {
 		st.cancel()
+		st.closeConns()
 		<-st.done
 	}
 }
@@ -296,19 +493,28 @@ func (m *Manager) IsRunning(id string) bool {
 	return ok
 }
 
-// States 全部运行状态。
+// States 全部运行状态(含最近一次启动失败、需重启标记)。
 func (m *Manager) States() []model.TunnelRunState {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]model.TunnelRunState, 0, len(m.runs))
+	out := make([]model.TunnelRunState, 0, len(m.runs)+len(m.failed))
 	for id, st := range m.runs {
 		out = append(out, model.TunnelRunState{
-			ID:        id,
-			Running:   true,
-			LocalPort: st.cfg.LocalPort,
-			StartTime: st.start.UTC().Format(time.RFC3339),
+			ID:           id,
+			Running:      true,
+			LocalPort:    st.cfg.LocalPort,
+			Error:        st.errText(),
+			StartTime:    st.start.UTC().Format(time.RFC3339),
+			NeedsRestart: st.needsRestart.Load(),
 		})
 	}
+	for id, f := range m.failed {
+		if _, ok := m.runs[id]; ok {
+			continue
+		}
+		out = append(out, model.TunnelRunState{ID: id, Running: false, Error: f.msg})
+	}
+	m.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 

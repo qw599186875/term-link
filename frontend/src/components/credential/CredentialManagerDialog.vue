@@ -209,7 +209,7 @@ function endDrag() {
         <span class="flex items-center gap-1 text-[11px] text-text-dim"><ShieldCheck :size="12"/>敏感值已加密存储</span>
         <div class="ml-auto flex gap-2">
           <n-button size="small" @click="emit('update:show', false)">取消</n-button>
-          <n-button size="small" type="primary" :disabled="!selectedId" @click="save">保存</n-button>
+          <n-button size="small" type="primary" :disabled="!isDirty" @click="save">保存</n-button>
         </div>
       </div>
     </div>

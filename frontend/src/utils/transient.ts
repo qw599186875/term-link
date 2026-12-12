@@ -5,6 +5,11 @@ export interface ConnTarget {
   port: number
   username: string
   password?: string
+  authMethod?: string
+  privateKey?: string
+  passphrase?: string
+  passwordCredentialId?: string
+  privateKeyCredentialId?: string
 }
 
 const map = new Map<string, ConnTarget>()

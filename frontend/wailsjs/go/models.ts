@@ -14,6 +14,28 @@ export namespace app {
 	        this.isUnlocked = source["isUnlocked"];
 	    }
 	}
+	export class TransferDirRequest {
+	    connId: string;
+	    sessionId: string;
+	    serverIp: string;
+	    name: string;
+	    localPath: string;
+	    remotePath: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TransferDirRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.connId = source["connId"];
+	        this.sessionId = source["sessionId"];
+	        this.serverIp = source["serverIp"];
+	        this.name = source["name"];
+	        this.localPath = source["localPath"];
+	        this.remotePath = source["remotePath"];
+	    }
+	}
 	export class TransferRequest {
 	    connId: string;
 	    sessionId: string;
@@ -174,6 +196,10 @@ export namespace model {
 	    keepAliveEnabled: boolean;
 	    keepAliveSecs: number;
 	    keepAliveMethod: string;
+	    sshDefaultAuthMethod?: string;
+	    sshPasswordCredentialId?: string;
+	    sshPrivateKeyCredentialId?: string;
+	    verifySshHostKey: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppSettings(source);
@@ -202,6 +228,10 @@ export namespace model {
 	        this.keepAliveEnabled = source["keepAliveEnabled"];
 	        this.keepAliveSecs = source["keepAliveSecs"];
 	        this.keepAliveMethod = source["keepAliveMethod"];
+	        this.sshDefaultAuthMethod = source["sshDefaultAuthMethod"];
+	        this.sshPasswordCredentialId = source["sshPasswordCredentialId"];
+	        this.sshPrivateKeyCredentialId = source["sshPrivateKeyCredentialId"];
+	        this.verifySshHostKey = source["verifySshHostKey"];
 	    }
 	}
 	export class Command {
@@ -272,6 +302,20 @@ export namespace model {
 	        this.percent = source["percent"];
 	    }
 	}
+	export class ElevateResult {
+	    ok: boolean;
+	    message?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ElevateResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.message = source["message"];
+	    }
+	}
 	export class Favorite {
 	    id: string;
 	    type: string;
@@ -301,6 +345,12 @@ export namespace model {
 	    permissions: string;
 	    owner?: string;
 	    group?: string;
+	    uid?: number;
+	    gid?: number;
+	    isSymlink?: boolean;
+	    linkTarget?: string;
+	    linkIsDir?: boolean;
+	    linkBroken?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new FileEntry(source);
@@ -316,6 +366,12 @@ export namespace model {
 	        this.permissions = source["permissions"];
 	        this.owner = source["owner"];
 	        this.group = source["group"];
+	        this.uid = source["uid"];
+	        this.gid = source["gid"];
+	        this.isSymlink = source["isSymlink"];
+	        this.linkTarget = source["linkTarget"];
+	        this.linkIsDir = source["linkIsDir"];
+	        this.linkBroken = source["linkBroken"];
 	    }
 	}
 	export class KeyDeployRequest {
@@ -324,6 +380,7 @@ export namespace model {
 	    port: number;
 	    username: string;
 	    password: string;
+	    verifyHostKey?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new KeyDeployRequest(source);
@@ -336,6 +393,7 @@ export namespace model {
 	        this.port = source["port"];
 	        this.username = source["username"];
 	        this.password = source["password"];
+	        this.verifyHostKey = source["verifyHostKey"];
 	    }
 	}
 	export class KeyGenerateRequest {
@@ -389,7 +447,8 @@ export namespace model {
 	export class LoginScriptRef {
 	    id: string;
 	    type: string;
-	    refId: string;
+	    refId?: string;
+	    content?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new LoginScriptRef(source);
@@ -400,6 +459,7 @@ export namespace model {
 	        this.id = source["id"];
 	        this.type = source["type"];
 	        this.refId = source["refId"];
+	        this.content = source["content"];
 	    }
 	}
 	export class MacroEvent {
@@ -635,6 +695,7 @@ export namespace model {
 	    id: string;
 	    name: string;
 	    application: string;
+	    scope?: string;
 	    targetHost: string;
 	    targetPort: number;
 	    action: string;
@@ -649,10 +710,39 @@ export namespace model {
 	        this.id = source["id"];
 	        this.name = source["name"];
 	        this.application = source["application"];
+	        this.scope = source["scope"];
 	        this.targetHost = source["targetHost"];
 	        this.targetPort = source["targetPort"];
 	        this.action = source["action"];
 	        this.sortOrder = source["sortOrder"];
+	    }
+	}
+	export class QuickItem {
+	    id: string;
+	    type: string;
+	    refId?: string;
+	    name?: string;
+	    content?: string;
+	    note?: string;
+	    folderPath: string;
+	    sortOrder: number;
+	    createdAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new QuickItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.type = source["type"];
+	        this.refId = source["refId"];
+	        this.name = source["name"];
+	        this.content = source["content"];
+	        this.note = source["note"];
+	        this.folderPath = source["folderPath"];
+	        this.sortOrder = source["sortOrder"];
+	        this.createdAt = source["createdAt"];
 	    }
 	}
 	export class ServerConfig {
@@ -766,6 +856,16 @@ export namespace model {
 	    passwordCredentialId?: string;
 	    privateKeyCredentialId?: string;
 	    loginScripts?: LoginScriptRef[];
+	    elevateEnabled?: boolean;
+	    elevateMode?: string;
+	    elevateUser?: string;
+	    elevatePassword?: string;
+	    elevatePasswordCredentialId?: string;
+	    elevateTerminal?: boolean;
+	    elevateMonitor?: boolean;
+	    elevateSftp?: boolean;
+	    quickFolders?: string[];
+	    quickItems?: QuickItem[];
 	
 	    static createFrom(source: any = {}) {
 	        return new SessionConfig(source);
@@ -798,6 +898,16 @@ export namespace model {
 	        this.passwordCredentialId = source["passwordCredentialId"];
 	        this.privateKeyCredentialId = source["privateKeyCredentialId"];
 	        this.loginScripts = this.convertValues(source["loginScripts"], LoginScriptRef);
+	        this.elevateEnabled = source["elevateEnabled"];
+	        this.elevateMode = source["elevateMode"];
+	        this.elevateUser = source["elevateUser"];
+	        this.elevatePassword = source["elevatePassword"];
+	        this.elevatePasswordCredentialId = source["elevatePasswordCredentialId"];
+	        this.elevateTerminal = source["elevateTerminal"];
+	        this.elevateMonitor = source["elevateMonitor"];
+	        this.elevateSftp = source["elevateSftp"];
+	        this.quickFolders = source["quickFolders"];
+	        this.quickItems = this.convertValues(source["quickItems"], QuickItem);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1013,6 +1123,7 @@ export namespace model {
 	    localPort?: number;
 	    error?: string;
 	    startTime?: string;
+	    needsRestart?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new TunnelRunState(source);
@@ -1026,6 +1137,7 @@ export namespace model {
 	        this.localPort = source["localPort"];
 	        this.error = source["error"];
 	        this.startTime = source["startTime"];
+	        this.needsRestart = source["needsRestart"];
 	    }
 	}
 
@@ -1120,8 +1232,16 @@ export namespace sshx {
 	    timeoutSecs: number;
 	    keepAliveSecs: number;
 	    keepAliveMethod?: string;
+	    verifyHostKey?: boolean;
 	    proxySessionId?: string;
 	    clientVersion?: string;
+	    elevateEnabled?: boolean;
+	    elevateMode?: string;
+	    elevateUser?: string;
+	    elevatePassword?: string;
+	    elevateTerminal?: boolean;
+	    elevateMonitor?: boolean;
+	    elevateSftp?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ConnectRequest(source);
@@ -1139,8 +1259,34 @@ export namespace sshx {
 	        this.timeoutSecs = source["timeoutSecs"];
 	        this.keepAliveSecs = source["keepAliveSecs"];
 	        this.keepAliveMethod = source["keepAliveMethod"];
+	        this.verifyHostKey = source["verifyHostKey"];
 	        this.proxySessionId = source["proxySessionId"];
 	        this.clientVersion = source["clientVersion"];
+	        this.elevateEnabled = source["elevateEnabled"];
+	        this.elevateMode = source["elevateMode"];
+	        this.elevateUser = source["elevateUser"];
+	        this.elevatePassword = source["elevatePassword"];
+	        this.elevateTerminal = source["elevateTerminal"];
+	        this.elevateMonitor = source["elevateMonitor"];
+	        this.elevateSftp = source["elevateSftp"];
+	    }
+	}
+	export class HostKeyInfo {
+	    host: string;
+	    fingerprint: string;
+	    keyType: string;
+	    changed: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new HostKeyInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.fingerprint = source["fingerprint"];
+	        this.keyType = source["keyType"];
+	        this.changed = source["changed"];
 	    }
 	}
 
@@ -1175,6 +1321,10 @@ export namespace transfer {
 	    remotePath: string;
 	    totalBytes: number;
 	    transferredBytes: number;
+	    kind?: string;
+	    itemsDone?: number;
+	    itemsTotal?: number;
+	    currentFile?: string;
 	    status: string;
 	    error?: string;
 	
@@ -1193,6 +1343,10 @@ export namespace transfer {
 	        this.remotePath = source["remotePath"];
 	        this.totalBytes = source["totalBytes"];
 	        this.transferredBytes = source["transferredBytes"];
+	        this.kind = source["kind"];
+	        this.itemsDone = source["itemsDone"];
+	        this.itemsTotal = source["itemsTotal"];
+	        this.currentFile = source["currentFile"];
 	        this.status = source["status"];
 	        this.error = source["error"];
 	    }

@@ -9,13 +9,19 @@ const (
 
 // ProxyRule 动态 SOCKS 隧道分流规则。
 type ProxyRule struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
+	ID string `json:"id"`
+	// Name 规则名(可空, 空时用范围文本代替, 仅用于展示与日志)。
+	Name string `json:"name"`
+	// Application 备注字段, 暂不参与匹配(SOCKS5 不携带进程信息)。
 	Application string `json:"application"`
-	TargetHost  string `json:"targetHost"`
-	TargetPort  uint16 `json:"targetPort"`
-	Action      string `json:"action"` // "proxy" | "direct"
-	SortOrder   uint32 `json:"sortOrder"`
+	// Scope 代理范围表达式, 如 "10.0.2.1:10022;192.168.5.0/24;*.corp"。
+	// 分段用分号分隔, 单段 host[:portspec]; 不写端口表示所有端口。
+	Scope string `json:"scope,omitempty"`
+	// TargetHost/TargetPort 兼容旧数据: Scope 为空时按 host + port 还原为一段范围。
+	TargetHost string `json:"targetHost"`
+	TargetPort uint16 `json:"targetPort"`
+	Action     string `json:"action"` // "proxy" | "direct"
+	SortOrder  uint32 `json:"sortOrder"`
 }
 
 // TunnelConfig SSH 隧道配置(tunnels.json)。
@@ -47,4 +53,6 @@ type TunnelRunState struct {
 	LocalPort uint16 `json:"localPort,omitempty"`
 	Error     string `json:"error,omitempty"`
 	StartTime string `json:"startTime,omitempty"`
+	// NeedsRestart 运行中但配置里的监听/会话/类型已改, 需重启才生效。
+	NeedsRestart bool `json:"needsRestart,omitempty"`
 }

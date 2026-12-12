@@ -30,22 +30,24 @@ const (
 
 // 连接保活模式(SessionConfig.KeepAliveMode)。
 const (
-	KeepAliveInherit = ""        // 跟随全局设置
-	KeepAliveCustom  = "custom"  // 使用会话自己的 keepAliveInterval
-	KeepAliveOff     = "off"     // 关闭保活
+	KeepAliveInherit = ""       // 跟随全局设置
+	KeepAliveCustom  = "custom" // 使用会话自己的 keepAliveInterval
+	KeepAliveOff     = "off"    // 关闭保活
 )
 
 // 连接保活方式(SessionConfig.KeepAliveMethod / AppSettings.KeepAliveMethod)。
 const (
-	KeepAliveTransport = "transport" // SSH 协议层 keepalive@openssh.com
-	KeepAliveNullByte  = "nullByte"  // 向 stdin 写 NUL 空字节(不回显, 不影响输入)
+	KeepAliveTransport = "transport" // SSH 协议层 keepalive@openssh.com(要求服务端应答)
+	KeepAliveNullByte  = "nullByte"  // 额外向 shell stdin 写 NUL 模拟输入; 协议层探测始终执行
 )
 
-// LoginScriptRef 登录脚本引用(命令库命令或宏)。
+// LoginScriptRef 登录脚本引用(命令库命令、宏或内联自定义脚本)。
 type LoginScriptRef struct {
 	ID    string `json:"id"`
-	Type  string `json:"type"` // command | macro
-	RefID string `json:"refId"`
+	Type  string `json:"type"` // command | macro | inline
+	RefID string `json:"refId,omitempty"`
+	// Content 内联自定义脚本内容(inline 时使用, 多行按顺序逐行执行)。
+	Content string `json:"content,omitempty"`
 }
 
 // SessionConfig 会话配置(sessions.json)。password/privateKey/passphrase
@@ -82,6 +84,25 @@ type SessionConfig struct {
 	PrivateKeyCredentialID string `json:"privateKeyCredentialId,omitempty"`
 	// LoginScripts 连接后按顺序自动执行的命令/宏引用。
 	LoginScripts []LoginScriptRef `json:"loginScripts,omitempty"`
+
+	// 提权(仅 SSH): 登录后自动切换到高权限账号, 供终端/监控/SFTP 使用。
+	ElevateEnabled bool `json:"elevateEnabled,omitempty"`
+	// ElevateMode 提权方式: sudo(终端+监控+SFTP) | su(仅终端)。
+	ElevateMode string `json:"elevateMode,omitempty"`
+	// ElevateUser 提权目标用户, 空默认 root。
+	ElevateUser string `json:"elevateUser,omitempty"`
+	// ElevatePassword 提权密码(与登录密码同样加密存储); 空表示 sudo -n(NOPASSWD)。
+	ElevatePassword string `json:"elevatePassword,omitempty"`
+	// ElevatePasswordCredentialID 提权密码引用全局密码凭据。
+	ElevatePasswordCredentialID string `json:"elevatePasswordCredentialId,omitempty"`
+	// 提权用途开关: 终端/监控/SFTP 分别控制; su 模式下监控与 SFTP 不生效。
+	ElevateTerminal bool `json:"elevateTerminal,omitempty"`
+	ElevateMonitor  bool `json:"elevateMonitor,omitempty"`
+	ElevateSftp     bool `json:"elevateSftp,omitempty"`
+
+	// QuickFolders/QuickItems 本会话右侧“快速处理”面板的树形数据。
+	QuickFolders []string    `json:"quickFolders,omitempty"`
+	QuickItems   []QuickItem `json:"quickItems,omitempty"`
 }
 
 // SessionFolder 会话文件夹(folders.json)。
@@ -120,6 +141,16 @@ type AppSettings struct {
 	KeepAliveSecs uint32 `json:"keepAliveSecs"`
 	// KeepAliveMethod 全局保活方式: transport(SSH协议层) | nullByte(发送空字符)。
 	KeepAliveMethod string `json:"keepAliveMethod"`
+
+	// SSHDefaultAuthMethod SSH 新建会话默认认证方式: password | publickey | keyboard-interactive。
+	SSHDefaultAuthMethod string `json:"sshDefaultAuthMethod,omitempty"`
+	// SSHPasswordCredentialID 密码认证未指定凭据时使用的全局默认密码凭据。
+	SSHPasswordCredentialID string `json:"sshPasswordCredentialId,omitempty"`
+	// SSHPrivateKeyCredentialID 公钥认证未指定凭据时使用的全局默认私钥凭据。
+	SSHPrivateKeyCredentialID string `json:"sshPrivateKeyCredentialId,omitempty"`
+	// VerifySSHHostKey 是否校验 SSH 服务器主机密钥(known_hosts, 首次连接需确认指纹)。
+	// 默认关闭: 本机/内网直达场景不弹确认、不写 known_hosts; 开启后启用 TOFU 校验。
+	VerifySSHHostKey bool `json:"verifySshHostKey"`
 }
 
 // DefaultAppSettings 返回默认设置。
@@ -138,6 +169,7 @@ func DefaultAppSettings() AppSettings {
 		KeepAliveEnabled:      true,
 		KeepAliveSecs:         30,
 		KeepAliveMethod:       KeepAliveTransport,
+		SSHDefaultAuthMethod:  AuthPassword,
 	}
 }
 
@@ -151,6 +183,23 @@ type FileEntry struct {
 	Permissions string `json:"permissions"`
 	Owner       string `json:"owner,omitempty"`
 	Group       string `json:"group,omitempty"`
+	// UID/GID 数值属主(用于权限/归属弹窗预填, 名称解析失败时回退展示)。
+	UID uint32 `json:"uid,omitempty"`
+	GID uint32 `json:"gid,omitempty"`
+	// 软链接信息: IsSymlink 表示条目本身是符号链接(IsDir 对链接恒为 false)。
+	IsSymlink bool `json:"isSymlink,omitempty"`
+	// LinkTarget 链接指向的绝对路径(相对目标已按所在目录解析)。
+	LinkTarget string `json:"linkTarget,omitempty"`
+	// LinkIsDir 链接目标是否为目录(断链时为 false)。
+	LinkIsDir bool `json:"linkIsDir,omitempty"`
+	// LinkBroken 链接目标不存在或无法读取。
+	LinkBroken bool `json:"linkBroken,omitempty"`
+}
+
+// ElevateResult SSH 提权执行结果(前端用于提示)。
+type ElevateResult struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message,omitempty"`
 }
 
 // SetDataDirResult set_data_dir 返回。

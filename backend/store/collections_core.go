@@ -52,6 +52,22 @@ func (s *Store) UpdateSession(item model.SessionConfig) error {
 	return s.saveNamed(SessionsFile, s.sessions)
 }
 
+// UpdateSessionQuick 只更新快速处理面板(文件夹与条目), 不触碰凭据字段。
+// 单独成方法可避免整体回写会话时对已加密凭据重复加密。
+func (s *Store) UpdateSessionQuick(id string, folders []string, items []model.QuickItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.sessions {
+		if s.sessions[i].ID != id {
+			continue
+		}
+		s.sessions[i].QuickFolders = folders
+		s.sessions[i].QuickItems = items
+		return s.saveNamed(SessionsFile, s.sessions)
+	}
+	return nil
+}
+
 // DeleteSession 删除会话。
 func (s *Store) DeleteSession(id string) error {
 	s.mu.Lock()

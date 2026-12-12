@@ -3,6 +3,7 @@ import {computed, reactive, ref, watch} from 'vue'
 import {CircleDot, Keyboard, Play, Plus, Save, Trash2} from 'lucide-vue-next'
 import {NButton, NForm, NFormItem, NInput, NInputNumber, NModal, NSelect} from 'naive-ui'
 import ContentTree, {type LeafLike} from '@/components/content/ContentTree.vue'
+import FolderPickerDialog from '@/components/common/FolderPickerDialog.vue'
 import {useMessage} from 'naive-ui'
 import {useSessionStore} from '@/stores/session'
 import {useMacroStore} from '@/stores/macro'
@@ -28,7 +29,8 @@ const {replayMacro} = useMacroReplay()
 const dialog = reactive<{show: boolean; item: Macro | null}>({show: false, item: null})
 const defaultFolder = ref('')
 const rows = ref<EvRow[]>([])
-const form = reactive({name: '', note: '', replayDelayMode: '' as MacroDelayMode})
+const form = reactive({name: '', note: '', replayDelayMode: '' as MacroDelayMode, folderPath: ''})
+const folderPicker = reactive({show: false})
 
 const leaves = computed<LeafLike[]>(() =>
   session.macros.map((m) => ({
@@ -145,6 +147,7 @@ function openSaveDialog(evs?: EvRow[], m?: Macro | null, folderPath = '') {
   form.name = m?.name || ''
   form.note = m?.note || ''
   form.replayDelayMode = (m?.replayDelayMode || '') as MacroDelayMode
+  form.folderPath = m?.folderPath || folderPath || ''
   dialog.show = true
 }
 function createIn(folderPath: string) {
@@ -191,7 +194,7 @@ async function saveMacro() {
       .map((r) => new model.MacroEvent({
         keyChar: escapeMacroKey(r.keyChar), delayMs: Number(r.delayMs) || 0
       })),
-    folderPath: (isNew ? defaultFolder.value : dialog.item?.folderPath) || '',
+    folderPath: form.folderPath || '',
     sortOrder: dialog.item?.sortOrder || 0,
     createdAt: dialog.item?.createdAt || now,
     updatedAt: now,
@@ -307,6 +310,11 @@ watch(() => dialog.show, (open) => {
         <NFormItem label="回放延时处理">
           <NSelect v-model:value="form.replayDelayMode" :options="DELAY_MODE_OPTIONS"/>
         </NFormItem>
+        <NFormItem label="目标文件夹">
+          <NButton size="small" class="w-full justify-start" @click="folderPicker.show = true">
+            <span class="tl-ellipsis">{{ form.folderPath || '根目录' }}</span>
+          </NButton>
+        </NFormItem>
         <NFormItem label="备注">
           <NInput v-model:value="form.note" type="textarea" :rows="2" placeholder="可选"/>
         </NFormItem>
@@ -321,6 +329,14 @@ watch(() => dialog.show, (open) => {
         </div>
       </template>
     </NModal>
+
+    <FolderPickerDialog
+      v-model:show="folderPicker.show"
+      title="选择宏目标文件夹"
+      :folders="session.macroFolders"
+      :initial-path="form.folderPath"
+      @confirm="(p: string) => (form.folderPath = p)"
+    />
   </div>
 </template>
 

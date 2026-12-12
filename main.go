@@ -3,6 +3,8 @@ package main
 import (
 	"embed"
 	"log"
+	"log/slog"
+	"path/filepath"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -10,17 +12,35 @@ import (
 
 	"termlink/backend/app"
 	"termlink/backend/crypto"
+	"termlink/backend/logx"
 	"termlink/backend/store"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
+// appVersion 与前端「关于」保持一致, 仅用于日志标识。
+const appVersion = "0.1.0-dev"
+
 func main() {
 	st, err := store.Open(store.Options{})
 	if err != nil {
 		log.Fatalf("初始化数据存储失败: %v", err)
 	}
+
+	// 日志落盘: 数据目录/logs/termlink.log, 单文件 10MB、保留 5 份, 同时输出到控制台。
+	// 初始化失败不影响启动, 退化为仅 stderr 输出。
+	logsDir := filepath.Join(st.DataDir(), "logs")
+	closeLogs, logErr := logx.Setup(logx.Options{Dir: logsDir})
+	if logErr != nil {
+		log.Printf("初始化日志文件失败(仅输出到控制台): %v", logErr)
+		closeLogs = func() {}
+	}
+	defer func() {
+		slog.Info("app: 退出")
+		closeLogs()
+	}()
+	slog.Info("app: 启动", "version", appVersion, "dataDir", st.DataDir(), "logDir", logsDir)
 
 	application := app.New(st, crypto.NewManager())
 
@@ -43,6 +63,6 @@ func main() {
 	})
 
 	if err != nil {
-		println("Error:", err.Error())
+		slog.Error("app: Wails 运行失败", "err", err)
 	}
 }

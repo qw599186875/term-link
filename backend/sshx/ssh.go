@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,18 +20,29 @@ import (
 
 // ConnectRequest 连接入参(与前端 bridge 对齐)。
 type ConnectRequest struct {
-	Host           string `json:"host"`
-	Port           int    `json:"port"`
-	Username       string `json:"username"`
-	AuthMethod     string `json:"authMethod"` // password | publickey | keyboard-interactive
-	Password       string `json:"password,omitempty"`
-	PrivateKey     string `json:"privateKey,omitempty"`
-	Passphrase     string `json:"passphrase,omitempty"`
+	Host            string `json:"host"`
+	Port            int    `json:"port"`
+	Username        string `json:"username"`
+	AuthMethod      string `json:"authMethod"` // password | publickey | keyboard-interactive
+	Password        string `json:"password,omitempty"`
+	PrivateKey      string `json:"privateKey,omitempty"`
+	Passphrase      string `json:"passphrase,omitempty"`
 	TimeoutSecs     int    `json:"timeoutSecs"`
 	KeepAliveSecs   int    `json:"keepAliveSecs"`
 	KeepAliveMethod string `json:"keepAliveMethod,omitempty"` // transport(协议层) | nullByte(发送空字符), 空=默认协议层
-	ProxySessionID  string `json:"proxySessionId,omitempty"`  // M8 跳板复用
-	ClientVersion   string `json:"clientVersion,omitempty"`
+	// VerifyHostKey 是否校验服务器主机密钥(known_hosts TOFU); 由全局设置下发, 默认 false 表示跳过校验。
+	VerifyHostKey  bool   `json:"verifyHostKey,omitempty"`
+	ProxySessionID string `json:"proxySessionId,omitempty"` // M8 跳板复用
+	ClientVersion  string `json:"clientVersion,omitempty"`
+
+	// 提权配置: 登录后按方式切换到高权限账号。sudo 覆盖终端/监控/SFTP, su 仅终端。
+	ElevateEnabled  bool   `json:"elevateEnabled,omitempty"`
+	ElevateMode     string `json:"elevateMode,omitempty"` // sudo | su
+	ElevateUser     string `json:"elevateUser,omitempty"` // 目标用户, 空=root
+	ElevatePassword string `json:"elevatePassword,omitempty"`
+	ElevateTerminal bool   `json:"elevateTerminal,omitempty"`
+	ElevateMonitor  bool   `json:"elevateMonitor,omitempty"`
+	ElevateSftp     bool   `json:"elevateSftp,omitempty"`
 }
 
 // AuthAnswers 键盘交互答复。
@@ -56,6 +69,22 @@ type ConnHandle struct {
 	manager         *ConnManager
 
 	emitter events.Emitter
+
+	// 提权状态(连接建立时由 ConnectRequest 复制)。
+	elevMode     string
+	elevUser     string
+	elevPassword string
+	elevTerminal bool
+	elevMonitor  bool
+	elevSftp     bool
+	// 特权 SFTP 的独立会话(通过 sudo 启动 sftp-server), 关闭连接时需一并释放。
+	sftpSess *ssh.Session
+	// sftpElevErr 上次提权 SFTP 失败原因(前端用于提示“当前为普通权限”)。
+	sftpElevErr string
+
+	// uid/gid → 用户名/组名缓存(首次列目录时通过 getent 拉取, 失败回退数字)。
+	uidNames map[uint32]string
+	gidNames map[uint32]string
 }
 
 // ConnManager 管理全部 SSH 连接与键盘交互请求。
@@ -64,17 +93,30 @@ type ConnManager struct {
 	conns   map[string]*ConnHandle
 	emitter events.Emitter
 
+	// known_hosts 校验: 文件路径 + 写入串行化 + 待确认主机密钥(按连接 id)。
+	knownHostsPath string
+	knownHostsMu   sync.Mutex
+	pendingMu      sync.Mutex
+	pending        map[string]pendingHostKey
+
 	authMu  sync.Mutex
 	authID  int
 	authReq map[string]chan *AuthAnswers
 }
 
-// NewConnManager 创建连接管理器。
-func NewConnManager(emitter events.Emitter) *ConnManager {
+// NewConnManager 创建连接管理器; dataDir 用于存放 known_hosts。
+// 文件创建失败只记录告警, 连接时会以明确错误拒绝(失败关闭, 不静默信任)。
+func NewConnManager(emitter events.Emitter, dataDir string) *ConnManager {
+	path := knownHostsPath(dataDir)
+	if err := ensureKnownHosts(path); err != nil {
+		slog.Warn("sshx: 初始化 known_hosts 失败, SSH 连接将被拒绝", "path", path, "err", err)
+	}
 	return &ConnManager{
-		conns:   make(map[string]*ConnHandle),
-		emitter: emitter,
-		authReq: make(map[string]chan *AuthAnswers),
+		conns:          make(map[string]*ConnHandle),
+		emitter:        emitter,
+		knownHostsPath: path,
+		pending:        make(map[string]pendingHostKey),
+		authReq:        make(map[string]chan *AuthAnswers),
 	}
 }
 
@@ -120,9 +162,22 @@ func (m *ConnManager) authMethods(req ConnectRequest, connID string) []ssh.AuthM
 	return out
 }
 
+// parsePrivateKey 解析私钥。入参既可以是 PEM 文本, 也可以是本地私钥文件路径
+// (界面允许填写路径); 未包含 PEM 头时按路径读取文件内容。
 func parsePrivateKey(pem, passphrase string) (ssh.Signer, error) {
-	if pem == "" {
+	raw := strings.TrimSpace(pem)
+	if raw == "" {
 		return nil, errors.New("sshx: 私钥为空")
+	}
+	// 包含 PEM/OPENSSH 头说明是内容本身, 否则按本地文件路径读取
+	if !strings.Contains(raw, "-----BEGIN") {
+		data, err := os.ReadFile(raw)
+		if err != nil {
+			return nil, fmt.Errorf("sshx: 读取私钥文件失败: %w", err)
+		}
+		pem = string(data)
+	} else {
+		pem = raw
 	}
 	if passphrase != "" {
 		return ssh.ParsePrivateKeyWithPassphrase([]byte(pem), []byte(passphrase))
@@ -186,6 +241,7 @@ func (m *ConnManager) Connect(connID, sessionID string, req ConnectRequest) {
 		emitter:   m.emitter,
 		manager:   m,
 	}
+	copyElevation(h, req)
 	m.mu.Lock()
 	m.conns[connID] = h
 	m.mu.Unlock()
@@ -194,7 +250,7 @@ func (m *ConnManager) Connect(connID, sessionID string, req ConnectRequest) {
 		m.emitStatus(h, model.StatusConnecting, "正在连接 "+req.Host)
 		client, err := m.dial(connID, req)
 		if err != nil {
-			m.emitStatus(h, model.StatusError, err.Error())
+			m.emitConnectError(h, err)
 			// 仅移除自己, 避免 dial 期间被重连时误删新 handle。
 			m.mu.Lock()
 			if m.conns[connID] == h {
@@ -255,38 +311,37 @@ func (m *ConnManager) startKeepAlive(h *ConnHandle, req ConnectRequest) {
 	}()
 }
 
-// sendKeepAliveOnce 发送一次保活探测。
-// transport: 走 SSH 协议层 keepalive@openssh.com, 失败视为连接失效。
-// nullByte: 向 stdin 写 NUL(0x00), 终端与 shell 均忽略且不回显, 不影响当前输入行。
-//
-//	shell 未就绪时跳过本轮; 写入失败不判定断线, 仅记录日志等待输出泵确认。
+// sendKeepAliveOnce 执行一次保活。
+// 两种方式都会先做协议层探测(keepalive@openssh.com, 要求应答): 收到应答才算对端存活,
+// 探测返回错误即判定断线。nullByte 额外向 shell stdin 写 NUL 模拟用户输入(兼容老设备);
+// 无 shell(SFTP-only)时只做协议探测, 不再静默空转。
+// IO 一律在 h.mu 之外执行, 避免远端窗口耗尽时阻塞键盘输入与断线收口。
 func sendKeepAliveOnce(h *ConnHandle) {
 	h.mu.Lock()
 	method := h.keepAliveMethod
 	client := h.client
+	stdin := h.stdin
 	h.mu.Unlock()
-
-	if method == model.KeepAliveNullByte {
-		h.mu.Lock()
-		stdin := h.stdin
-		var err error
-		if stdin != nil {
-			_, err = stdin.Write([]byte{0x00})
-		}
-		h.mu.Unlock()
-		if err != nil {
-			slog.Warn("sshx", "conn", h.id, "keepalive nullByte failed", err)
-		}
-		return
-	}
 
 	if client == nil {
 		return
 	}
+	// 协议层探测: err 非空表示连接已不可用; ok=false 仅代表服务端不支持该请求, 不算断线。
 	if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
-		slog.Warn("sshx", "conn", h.id, "keepalive transport failed", err)
+		slog.Warn("sshx", "conn", h.id, "keepalive probe failed", err)
 		if h.manager != nil {
-			h.manager.handleDisconnected(h, "连接已断开")
+			h.manager.handleDisconnected(h, "保活探测失败")
+		}
+		return
+	}
+	// 空字符方式: 在探测成功后再写 NUL; 无 shell 的连接跳过写入。
+	if method != model.KeepAliveNullByte || stdin == nil {
+		return
+	}
+	if _, err := stdin.Write([]byte{0x00}); err != nil {
+		slog.Warn("sshx", "conn", h.id, "keepalive nullByte failed", err)
+		if h.manager != nil {
+			h.manager.handleDisconnected(h, "保活写入失败")
 		}
 	}
 }
@@ -337,10 +392,15 @@ func (m *ConnManager) dial(connID string, req ConnectRequest) (*ssh.Client, erro
 	if clientVersion == "" {
 		clientVersion = "SSH-2.0-TermLink_0.1"
 	}
+	// 主机密钥校验由全局设置控制: 默认跳过, 开启后走 known_hosts TOFU 流程。
+	hostKeyCb := ssh.InsecureIgnoreHostKey()
+	if req.VerifyHostKey {
+		hostKeyCb = m.hostKeyCallback(connID)
+	}
 	cfg := &ssh.ClientConfig{
 		User:            req.Username,
 		Auth:            m.authMethods(req, connID),
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // TODO(M10): known_hosts 校验
+		HostKeyCallback: hostKeyCb,
 		Timeout:         reqTimeout(req),
 		ClientVersion:   clientVersion,
 	}
@@ -472,10 +532,14 @@ func (m *ConnManager) Disconnect(connID string) {
 }
 
 // ExecOutput 在已连接客户端上执行一次命令并返回组合输出(监控等复用)。
+// 开启 sudo 监控提权时自动以 sudo 执行, 密码经 stdin 传入, 不出现在命令行。
 func (m *ConnManager) ExecOutput(connID, command string) (string, error) {
 	h := m.get(connID)
 	if h == nil {
 		return "", errors.New("sshx: 连接不存在")
+	}
+	if h.elevMonitor && h.elevMode == modeSudo {
+		return m.execSudoOutput(h, command, true)
 	}
 	h.mu.Lock()
 	client := h.client
@@ -508,10 +572,11 @@ func (m *ConnManager) ConnectSftpOnly(connID, sessionID string, req ConnectReque
 		emitter:   m.emitter,
 		manager:   m,
 	}
+	copyElevation(h, req)
 	m.emitStatus(h, model.StatusConnecting, "正在连接 "+req.Host)
 	client, err := m.dial(connID, req)
 	if err != nil {
-		m.emitStatus(h, model.StatusError, err.Error())
+		m.emitConnectError(h, err)
 		return err
 	}
 	h.mu.Lock()
@@ -571,8 +636,37 @@ func (m *ConnManager) emitStatus(h *ConnHandle, status, msg string) {
 	if m.emitter == nil {
 		return
 	}
-	m.emitter.Emit(events.SshStatus, events.SshStatusPayload{
+	payload := events.SshStatusPayload{
 		ConnectionID: h.id, SessionID: h.sessionID, Status: status, Message: msg,
-	})
+	}
+	// 断开/失败是终态, 每个连接只会发送一次; 在此记录断开时间供前端展示。
+	if status == model.StatusDisconnected || status == model.StatusError {
+		payload.DisconnectedAt = time.Now().Format(time.RFC3339)
+	}
+	m.emitter.Emit(events.SshStatus, payload)
 	slog.Info("sshx", "conn", h.id, "status", status, "msg", msg)
+}
+
+// emitConnectError 推送连接失败事件; 主机密钥问题附加指纹, 供前端弹窗确认。
+// 与 emitStatus 的区别: 失败事件必须携带 host key 元信息, 否则前端无法区分普通网络错误。
+func (m *ConnManager) emitConnectError(h *ConnHandle, err error) {
+	if m.emitter == nil {
+		return
+	}
+	payload := events.SshStatusPayload{
+		ConnectionID:   h.id,
+		SessionID:      h.sessionID,
+		Status:         model.StatusError,
+		Message:        err.Error(),
+		DisconnectedAt: time.Now().Format(time.RFC3339),
+	}
+	var hke *HostKeyError
+	if errors.As(err, &hke) {
+		payload.HostKeyHost = hke.Host
+		payload.HostKeyFingerprint = hke.Fingerprint
+		payload.HostKeyType = hke.KeyType
+		payload.HostKeyChanged = hke.Changed
+	}
+	m.emitter.Emit(events.SshStatus, payload)
+	slog.Warn("sshx", "conn", h.id, "status", model.StatusError, "msg", err.Error())
 }

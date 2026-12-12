@@ -11,8 +11,10 @@ import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import PaneView from '@/components/tab/PaneView.vue'
 import {promptForInput} from '@/utils/prompt'
+import {useTabClose} from '@/composables/useTabClose'
 
 const tabStore = useTabStore()
+const {closeTab: closeTabWithConfirm, closeTabs} = useTabClose()
 const menuRef = ref<InstanceType<typeof ContextMenu>>()
 const message = useMessage()
 
@@ -37,13 +39,10 @@ function cloneCurrent(t: TabItem) {
   }
 }
 
-/** 批量关闭公共包装: 失败提示, 成功后给出反馈。 */
+/** 批量关闭公共包装: 统一走二次确认(含活动连接时), 失败给出提示。 */
 function doBatch(action: 'left' | 'right' | 'other' | 'all', key: string) {
   try {
-    if (action === 'left') tabStore.closeTabsToLeft(key)
-    else if (action === 'right') tabStore.closeTabsToRight(key)
-    else if (action === 'other') tabStore.closeOtherTabs(key)
-    else tabStore.closeAllTabs()
+    closeTabs(action, key)
   } catch (e) {
     message.error('操作失败: ' + String(e))
   }
@@ -125,7 +124,7 @@ function tabContext(e: MouseEvent, t: TabItem) {
   const hasOthers = tabStore.tabs.length > 1
   items.push(
     {divider: true},
-    {label: '关闭标签', icon: X, danger: true, onClick: () => tabStore.closeTab(t.key)},
+    {label: '关闭标签', icon: X, danger: true, onClick: () => closeTabWithConfirm(t.key)},
     {label: '关闭左侧所有选项卡', icon: ArrowLeftToLine, disabled: !hasLeft, onClick: () => doBatch('left', t.key)},
     {label: '关闭右侧所有选项卡', icon: ArrowRightToLine, disabled: !hasRight, onClick: () => doBatch('right', t.key)},
     {label: '关闭除此选项卡以外的所有选项卡', icon: Layers, disabled: !hasOthers, onClick: () => doBatch('other', t.key)},
@@ -162,7 +161,7 @@ function tabContext(e: MouseEvent, t: TabItem) {
           <span
             class="ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim opacity-0 transition group-hover:opacity-100 hover:bg-danger/20 hover:text-danger"
             title="关闭"
-            @click.stop="tabStore.closeTab(t.key)"
+            @click.stop="closeTabWithConfirm(t.key)"
           >
             <X :size="12"/>
           </span>

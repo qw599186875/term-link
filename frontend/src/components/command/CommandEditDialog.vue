@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import {computed, reactive, ref, watch} from 'vue'
-import {NButton, NForm, NFormItem, NInput, NModal, NSelect} from 'naive-ui'
+import {NButton, NForm, NFormItem, NInput, NModal} from 'naive-ui'
+import FolderPickerDialog from '@/components/common/FolderPickerDialog.vue'
 import {model} from '../../../wailsjs/go/models'
 
 type Command = model.Command
@@ -38,12 +39,7 @@ watch(
   }
 )
 
-const folderOptions = computed(() => [
-  {label: '根目录（不分组）', value: ''},
-  ...props.folderPaths
-    .filter((p) => p && p !== '/')
-    .map((p) => ({label: p, value: p}))
-])
+const folderPicker = reactive({show: false})
 
 function submit() {
   if (!form.name.trim()) return
@@ -90,7 +86,9 @@ function submit() {
         />
       </NFormItem>
       <NFormItem label="目标文件夹">
-        <NSelect v-model:value="form.folderPath" :options="folderOptions" filterable/>
+        <NButton size="small" class="w-full justify-start" @click="folderPicker.show = true">
+          <span class="tl-ellipsis">{{ form.folderPath || '根目录' }}</span>
+        </NButton>
       </NFormItem>
       <NFormItem label="备注">
         <NInput v-model:value="form.note" type="textarea" :rows="2" placeholder="可选"/>
@@ -103,4 +101,12 @@ function submit() {
       </div>
     </template>
   </NModal>
+
+  <FolderPickerDialog
+    v-model:show="folderPicker.show"
+    title="选择目标文件夹"
+    :folders="props.folderPaths"
+    :initial-path="form.folderPath"
+    @confirm="(p: string) => (form.folderPath = p)"
+  />
 </template>

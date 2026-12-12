@@ -1,0 +1,267 @@
+<script lang="ts" setup>
+/**
+ * 全局设置弹窗(可拖动)。
+ * 覆盖 SSH 默认认证方式/默认凭据/全局保活、终端字体、监控阈值。
+ * 保存后写回 settings.json 并同步 ui store, 新建会话会继承 SSH 默认项。
+ */
+import {computed, reactive, ref, watch} from 'vue'
+import {NButton, NInputNumber, NModal, NSelect, NSwitch, useMessage} from 'naive-ui'
+import {Activity, KeyRound, Settings, Terminal} from 'lucide-vue-next'
+import {GetSettings, SaveSettings} from '@/bridge'
+import {useCredentialStore} from '@/stores/credential'
+import {useUiStore} from '@/stores/ui'
+import {model} from '../../../wailsjs/go/models'
+
+const props = defineProps<{
+  show: boolean
+  /** 打开时定位到的分页(菜单「字体大小」直接进终端页)。 */
+  initialTab?: TabKey
+}>()
+const emit = defineEmits<{'update:show': [v: boolean]}>()
+
+const message = useMessage()
+const ui = useUiStore()
+const credentialStore = useCredentialStore()
+
+type TabKey = 'ssh' | 'terminal' | 'monitor'
+const tabs: {key: TabKey; label: string; icon: typeof Terminal}[] = [
+  {key: 'ssh', label: 'SSH 默认', icon: KeyRound},
+  {key: 'terminal', label: '终端', icon: Terminal},
+  {key: 'monitor', label: '监控', icon: Activity}
+]
+const tab = ref<TabKey>('ssh')
+
+const draft = ref<model.AppSettings | null>(null)
+const loading = ref(false)
+const drag = reactive({x: 0, y: 0, active: false, sx: 0, sy: 0})
+
+const authOptions = [
+  {label: '密码认证', value: 'password'},
+  {label: '公钥认证', value: 'publickey'},
+  {label: '键盘交互', value: 'keyboard-interactive'},
+  {label: '证书认证(预留, 暂未支持)', value: 'certificate', disabled: true}
+]
+const keepAliveMethodOptions = [
+  {label: 'SSH 协议层 KeepAlive', value: 'transport'},
+  {label: '发送空字符 + 协议探测', value: 'nullByte'}
+]
+const passwordOptions = computed(() => credentialStore.options('password'))
+const privateKeyOptions = computed(() => credentialStore.options('privateKey'))
+
+watch(
+  () => props.show,
+  async (v) => {
+    if (!v) return
+    drag.x = 0
+    drag.y = 0
+    tab.value = props.initialTab || 'ssh'
+    loading.value = true
+    try {
+      await credentialStore.load().catch(() => undefined)
+      const s = await GetSettings()
+      draft.value = new model.AppSettings({...s})
+      // 旧版 settings.json 没有该字段时按密码认证展示。
+      if (!draft.value.sshDefaultAuthMethod) draft.value.sshDefaultAuthMethod = 'password'
+      // 旧配置缺少主机密钥校验开关: 按默认关闭(不校验)处理。
+      if (typeof draft.value.verifySshHostKey !== 'boolean') draft.value.verifySshHostKey = false
+    } catch (e) {
+      message.error(String(e))
+    } finally {
+      loading.value = false
+    }
+  }
+)
+
+async function save() {
+  if (!draft.value) return
+  const s = new model.AppSettings({...draft.value})
+  s.keepAliveSecs = Math.max(5, Math.min(3600, Number(s.keepAliveSecs || 30)))
+  s.fontSize = Math.max(10, Math.min(24, Number(s.fontSize || 14)))
+  s.monitorInterval = Math.max(1, Math.min(60, Number(s.monitorInterval || 5)))
+  s.cpuAlertThreshold = Math.max(1, Math.min(100, Number(s.cpuAlertThreshold || 80)))
+  s.memoryAlertThreshold = Math.max(1, Math.min(100, Number(s.memoryAlertThreshold || 85)))
+  try {
+    await SaveSettings(s)
+    ui.settings = s
+    await ui.applyFontSize(s.fontSize)
+    message.success('全局设置已保存')
+    emit('update:show', false)
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
+function startDrag(e: MouseEvent) {
+  drag.active = true
+  drag.sx = e.clientX - drag.x
+  drag.sy = e.clientY - drag.y
+  window.addEventListener('mousemove', onDrag)
+  window.addEventListener('mouseup', endDrag)
+}
+function onDrag(e: MouseEvent) {
+  if (!drag.active) return
+  drag.x = e.clientX - drag.sx
+  drag.y = e.clientY - drag.sy
+}
+function endDrag() {
+  drag.active = false
+  window.removeEventListener('mousemove', onDrag)
+  window.removeEventListener('mouseup', endDrag)
+}
+</script>
+
+<template>
+  <n-modal
+    :show="props.show"
+    :mask-closable="false"
+    :auto-focus="false"
+    @update:show="(v: boolean) => emit('update:show', v)"
+  >
+    <div
+      class="flex h-[480px] w-[720px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl shadow-black/50"
+      :style="{transform: `translate(${drag.x}px, ${drag.y}px)`}"
+    >
+      <div
+        class="flex h-9 shrink-0 cursor-move items-center gap-2 border-b border-line bg-raised px-3 select-none"
+        @mousedown="startDrag"
+      >
+        <Settings :size="14" class="text-primary"/>
+        <span class="text-[13px] font-semibold text-text-main">全局设置</span>
+        <span class="text-[11px] text-text-dim">新建会话与未指定凭据的连接会使用这里的默认值</span>
+        <button class="ml-auto text-text-dim hover:text-text-main" @click="emit('update:show', false)">✕</button>
+      </div>
+
+      <div class="flex min-h-0 flex-1">
+        <div class="w-[144px] shrink-0 border-r border-line bg-raised/40 p-1.5">
+          <button
+            v-for="t in tabs"
+            :key="t.key"
+            class="mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors"
+            :class="tab === t.key ? 'bg-primary/15 text-primary' : 'text-text-sub hover:bg-white/5 hover:text-text-main'"
+            @click="tab = t.key"
+          >
+            <component :is="t.icon" :size="13"/>
+            {{ t.label }}
+          </button>
+        </div>
+
+        <div v-if="loading || !draft" class="flex flex-1 items-center justify-center text-xs text-text-dim">正在读取设置…</div>
+
+        <div v-else class="min-w-0 flex-1 space-y-3 overflow-y-auto p-3">
+          <!-- SSH 默认 -->
+          <template v-if="tab === 'ssh'">
+            <div class="text-[11px] font-semibold text-text-sub">默认认证方式</div>
+            <div class="flex items-center gap-2">
+              <n-select v-model:value="draft.sshDefaultAuthMethod" :options="authOptions" size="small" style="width: 240px"/>
+              <span class="text-[10px] text-text-dim">新建 SSH 会话时预选该方式</span>
+            </div>
+
+            <div class="text-[11px] font-semibold text-text-sub">默认凭据(按认证方式)</div>
+            <div class="space-y-1.5">
+              <div v-if="draft.sshDefaultAuthMethod === 'password'" class="flex items-center gap-2">
+                <span class="w-[88px] shrink-0 text-[11px] text-text-dim">密码凭据</span>
+                <n-select
+                  v-model:value="draft.sshPasswordCredentialId"
+                  :options="passwordOptions"
+                  size="small"
+                  clearable
+                  placeholder="不使用默认密码凭据"
+                  style="width: 260px"
+                />
+              </div>
+              <div v-else-if="draft.sshDefaultAuthMethod === 'publickey'" class="flex items-center gap-2">
+                <span class="w-[88px] shrink-0 text-[11px] text-text-dim">私钥凭据</span>
+                <n-select
+                  v-model:value="draft.sshPrivateKeyCredentialId"
+                  :options="privateKeyOptions"
+                  size="small"
+                  clearable
+                  placeholder="不使用默认私钥凭据"
+                  style="width: 260px"
+                />
+              </div>
+              <div v-else class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] text-text-dim">
+                键盘交互在连接时由服务器逐项提问, 不使用默认凭据。
+              </div>
+              <div class="text-[10px] text-text-dim">
+                凭据库由 工具 → 凭据管理 维护; 选择默认凭据后, 未填写凭据的会话连接时自动使用。
+              </div>
+            </div>
+
+            <div class="text-[11px] font-semibold text-text-sub">主机密钥校验</div>
+            <div class="flex items-center gap-2">
+              <n-switch v-model:value="draft.verifySshHostKey" size="small"/>
+              <span class="text-[11px] text-text-dim">核对服务器指纹(known_hosts / 首次信任)</span>
+            </div>
+            <div class="text-[10px] text-text-dim">
+              默认关闭: 直接连接, 不核对服务器密钥(与旧版行为一致, 适合本机或受信内网)。
+              开启后首次连接会弹窗展示 SHA256 指纹, 确认后写入数据目录 known_hosts;
+              之后指纹不一致会拒绝连接, 需人工核实后清理 known_hosts。
+            </div>
+
+            <div class="text-[11px] font-semibold text-text-sub">全局保活</div>
+            <div class="flex items-center gap-2">
+              <n-switch v-model:value="draft.keepAliveEnabled" size="small"/>
+              <n-input-number
+                v-model:value="draft.keepAliveSecs"
+                size="small"
+                :min="5"
+                :max="3600"
+                :disabled="!draft.keepAliveEnabled"
+                style="width: 110px"
+              />
+              <span class="text-[11px] text-text-dim">秒</span>
+              <n-select v-model:value="draft.keepAliveMethod" :options="keepAliveMethodOptions" size="small" style="width: 190px"/>
+            </div>
+            <div class="text-[10px] text-text-dim">
+              会话可单独覆盖: 跟随全局 / 自定义间隔 / 关闭。空字符方式会额外写 NUL 模拟按键,
+              但每轮仍发送协议层探测来判定存活。
+            </div>
+
+            <div class="text-[11px] font-semibold text-text-sub">证书认证</div>
+            <div class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] text-text-dim">
+              证书认证暂未支持, 设置项已预留; 当前请使用密码或公钥认证。
+            </div>
+          </template>
+
+          <!-- 终端 -->
+          <template v-else-if="tab === 'terminal'">
+            <div class="text-[11px] font-semibold text-text-sub">终端字体</div>
+            <div class="flex items-center gap-2">
+              <n-input-number v-model:value="draft.fontSize" size="small" :min="10" :max="24" style="width: 120px"/>
+              <span class="text-[11px] text-text-dim">px(10 - 24), 保存后立即应用</span>
+            </div>
+            <div class="text-[10px] text-text-dim">当前界面字号 {{ ui.fontSize }}px; 修改后所有终端与界面按新字号渲染。</div>
+          </template>
+
+          <!-- 监控 -->
+          <template v-else>
+            <div class="text-[11px] font-semibold text-text-sub">采集间隔</div>
+            <div class="flex items-center gap-2">
+              <n-input-number v-model:value="draft.monitorInterval" size="small" :min="1" :max="60" style="width: 120px"/>
+              <span class="text-[11px] text-text-dim">秒(1 - 60)</span>
+            </div>
+            <div class="text-[11px] font-semibold text-text-sub">告警阈值</div>
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] text-text-dim">CPU</span>
+              <n-input-number v-model:value="draft.cpuAlertThreshold" size="small" :min="1" :max="100" style="width: 110px"/>
+              <span class="text-[11px] text-text-dim">%</span>
+              <span class="ml-3 text-[11px] text-text-dim">内存</span>
+              <n-input-number v-model:value="draft.memoryAlertThreshold" size="small" :min="1" :max="100" style="width: 110px"/>
+              <span class="text-[11px] text-text-dim">%</span>
+            </div>
+            <div class="text-[10px] text-text-dim">超过阈值时远程监控面板以告警色标记。</div>
+          </template>
+        </div>
+      </div>
+
+      <div class="flex h-11 shrink-0 items-center gap-2 border-t border-line px-3">
+        <span class="text-[11px] text-text-dim">设置保存在 settings.json</span>
+        <div class="ml-auto flex gap-2">
+          <n-button size="small" @click="emit('update:show', false)">取消</n-button>
+          <n-button size="small" type="primary" :disabled="!draft" @click="save">保存</n-button>
+        </div>
+      </div>
+    </div>
+  </n-modal>
+</template>

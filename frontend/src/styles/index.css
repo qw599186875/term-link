@@ -45,6 +45,19 @@
   --tl-icon-fg-rgb: 11 15 20;
   --tl-overlay: #000000;
   --tl-overlay-rgb: 0 0 0;
+  /* 终端专用配色(SSH 连接界面独立方案, 固定深色, 不随皮肤切换) */
+  --tl-term-bg: #070A0E;
+  --tl-term-bg-rgb: 7 10 14;
+  --tl-term-panel: #0E1622;
+  --tl-term-panel-rgb: 14 22 34;
+  --tl-term-border: #24324A;
+  --tl-term-border-rgb: 36 50 74;
+  --tl-term-text: #DCE3EF;
+  --tl-term-text-rgb: 220 227 239;
+  --tl-term-dim: #8492A6;
+  --tl-term-dim-rgb: 132 146 166;
+  --tl-term-accent: #2DD4BF;
+  --tl-term-accent-rgb: 45 212 191;
 }
 
 html,

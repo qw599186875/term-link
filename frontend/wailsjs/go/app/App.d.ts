@@ -211,6 +211,8 @@ export function NoteUpdate(arg1:model.NoteRecord):Promise<void>;
 
 export function OpenLocalPath(arg1:string):Promise<void>;
 
+export function PickLocalDir(arg1:string):Promise<string>;
+
 export function PickLocalFile(arg1:string):Promise<string>;
 
 export function PickSaveFile(arg1:string,arg2:string):Promise<string>;
@@ -265,7 +267,15 @@ export function SetDataDir(arg1:string):Promise<model.SetDataDirResult>;
 
 export function SftpChmod(arg1:string,arg2:string,arg3:string):Promise<void>;
 
+export function SftpChmodEx(arg1:string,arg2:string,arg3:string,arg4:boolean,arg5:boolean):Promise<void>;
+
+export function SftpChownEx(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean,arg6:boolean):Promise<void>;
+
 export function SftpDelete(arg1:string,arg2:string):Promise<void>;
+
+export function SftpDeleteFast(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SftpElevationError(arg1:string):Promise<string>;
 
 export function SftpListDir(arg1:string,arg2:string):Promise<Array<model.FileEntry>>;
 
@@ -275,7 +285,7 @@ export function SftpReadAt(arg1:string,arg2:string,arg3:number,arg4:number):Prom
 
 export function SftpRename(arg1:string,arg2:string,arg3:string):Promise<void>;
 
-export function SftpSessionConnect(arg1:string,arg2:sshx.ConnectRequest):Promise<string>;
+export function SftpSessionConnect(arg1:string,arg2:string,arg3:sshx.ConnectRequest):Promise<string>;
 
 export function SftpStat(arg1:string,arg2:string):Promise<model.FileEntry>;
 
@@ -287,9 +297,15 @@ export function SshConnect(arg1:string,arg2:string,arg3:sshx.ConnectRequest):Pro
 
 export function SshDisconnect(arg1:string):Promise<void>;
 
+export function SshElevate(arg1:string):Promise<model.ElevateResult>;
+
 export function SshOpenShell(arg1:string,arg2:number,arg3:number):Promise<void>;
 
+export function SshPendingHostKey(arg1:string):Promise<sshx.HostKeyInfo>;
+
 export function SshResize(arg1:string,arg2:number,arg3:number):Promise<void>;
+
+export function SshTrustHostKey(arg1:string):Promise<void>;
 
 export function SshWrite(arg1:string,arg2:Array<number>):Promise<void>;
 
@@ -316,6 +332,8 @@ export function TransferPause(arg1:string):Promise<void>;
 export function TransferRemove(arg1:string):Promise<void>;
 
 export function TransferStart(arg1:app.TransferRequest):Promise<string>;
+
+export function TransferStartDir(arg1:app.TransferDirRequest):Promise<string>;
 
 export function TrashEmpty():Promise<void>;
 
@@ -348,3 +366,5 @@ export function TunnelUpdate(arg1:model.TunnelConfig):Promise<void>;
 export function UpdateFolder(arg1:model.SessionFolder):Promise<void>;
 
 export function UpdateSession(arg1:model.SessionConfig):Promise<void>;
+
+export function UpdateSessionQuick(arg1:string,arg2:Array<string>,arg3:Array<model.QuickItem>):Promise<void>;

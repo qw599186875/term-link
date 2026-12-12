@@ -1,51 +1,59 @@
 <script lang="ts" setup>
-import {computed, onMounted, reactive, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {
-  ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, FolderDown, Pencil, Plus,
-  RefreshCw, Shield, Star, Trash2, Upload, X
+  ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, FolderDown, Link2, Pencil, Plus,
+  RefreshCw, Shield, ShieldAlert, Star, Trash2, Upload, UserCog, X, Zap
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
 import {
-  PickLocalFile, PickSaveFile, RevealInFolder, SftpChmod, SftpDelete, SftpListDir,
-  SftpMkdir, SftpRename, TransferStart
+  ClipboardSetText, PickLocalDir, PickLocalFile, PickSaveFile, RevealInFolder,
+  SftpDelete, SftpDeleteFast, SftpElevationError, SftpListDir, SftpMkdir, SftpRename,
+  TransferStart, TransferStartDir, onSshStatus
 } from '@/bridge'
 import {getSessionConn} from '@/utils/sessionConn'
+import {useTabStore} from '@/stores/tab'
+import type {SshStatusPayload} from '@/types/events'
 import {loadBookmarks, saveBookmarks, type PathBookmark} from '@/utils/bookmarks'
 import {promptForInput} from '@/utils/prompt'
 import {formatLocalShort} from '@/utils/time'
 import {useTransferStore} from '@/stores/transfer'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
+import SftpAttrDialog from './SftpAttrDialog.vue'
 
 type FileEntry = model.FileEntry
 
-const props = defineProps<{sessionId: string}>()
+const props = defineProps<{sessionId: string; connId?: string}>()
 const message = useMessage()
 const dialog = useDialog()
 const transfer = useTransferStore()
 
-const connId = computed(() => getSessionConn(props.sessionId) || '')
+// 优先使用调用方传入的连接 id(同会话多开时各标签独立), 否则按会话映射回退。
+const connId = computed(() => props.connId || getSessionConn(props.sessionId) || '')
 const entries = ref<FileEntry[]>([])
 const path = ref('/')
 
 /* ---- 错误归类: SSH 会话已断开类错误 → 触发自动重连 ---- */
 function isSessionClosedError(e: unknown): boolean {
   const msg = String(e).toLowerCase()
-  return /sshx:.*(连接不存在|尚未建立连接|连接未启用)|channel\s*closed|ssh.*(closed|disconnected|terminated|reset|not connected)|broken\s*pipe|connection\s*reset|remote\s*closed|EOF/.test(msg)
+  return /sshx:.*(连接不存在|连接不可用|尚未建立连接|连接未启用)|channel\s*closed|ssh.*(closed|disconnected|terminated|reset|not connected)|broken\s*pipe|connection\s*reset|remote\s*closed|EOF/.test(msg)
 }
 
-/** 包装 SFTP 操作: 失败时若是连接已断开则派发 tl-ssh-reconnect, 否则直接报错。 */
-async function safeCall<T>(fn: () => Promise<T>, actionLabel: string): Promise<T | undefined> {
+/** 包装 SFTP 操作: 失败时若是连接已断开则派发 tl-ssh-reconnect, 否则直接报错。
+ *  silent 用于试探性调用(链接跳转、连接建立前的首次加载): 不弹提示也不触发重连。 */
+async function safeCall<T>(fn: () => Promise<T>, actionLabel: string, silent = false): Promise<T | undefined> {
   try {
     return await fn()
   } catch (e) {
     if (isSessionClosedError(e)) {
-      message.warning(`SSH 连接已断开, 正在尝试自动重连(${actionLabel})…`)
-      window.dispatchEvent(
-        new CustomEvent('tl-ssh-reconnect', {detail: {sessionId: props.sessionId, connId: connId.value, action: actionLabel}})
-      )
-    } else {
+      if (!silent) {
+        message.warning(`SSH 连接已断开, 正在尝试自动重连(${actionLabel})…`)
+        window.dispatchEvent(
+          new CustomEvent('tl-ssh-reconnect', {detail: {sessionId: props.sessionId, connId: connId.value, action: actionLabel}})
+        )
+      }
+    } else if (!silent) {
       message.error(String(e))
     }
     return undefined
@@ -57,6 +65,21 @@ const selected = ref<string | null>(null)
 const bookmarks = ref<PathBookmark[]>([])
 const menuRef = ref<InstanceType<typeof ContextMenu> | null>()
 const showTransfers = ref(true)
+
+/* ---- 提权状态: sudo 启动 sftp-server 失败时后端会回退普通 SFTP, 这里提示可关闭 ---- */
+const elevErr = ref('')
+const elevErrClosed = ref(false)
+/** 读取当前连接的 SFTP 提权失败原因(空串表示未启用或正常)。 */
+async function loadElevationInfo(id: string) {
+  elevErr.value = ''
+  elevErrClosed.value = false
+  if (!id) return
+  try {
+    elevErr.value = String((await SftpElevationError(id)) || '')
+  } catch {
+    elevErr.value = ''
+  }
+}
 
 // ---------- 列定义与列宽(每列均可拖动, 保底 40px, 持久化到 localStorage) ----------
 type ColKey = 'name' | 'size' | 'modified' | 'permissions' | 'owner'
@@ -138,8 +161,8 @@ const sortedEntries = computed(() => {
     if (sortKey.value === 'size') return (Number(a.size) - Number(b.size)) * dir
     return String(av).localeCompare(String(bv)) * dir
   })
-  // 目录始终在顶部
-  list.sort((a, b) => (a.isDir === b.isDir ? 0 : a.isDir ? -1 : 1))
+  // 目录(含指向目录的链接)始终在顶部
+  list.sort((a, b) => (entryIsDir(a) === entryIsDir(b) ? 0 : entryIsDir(a) ? -1 : 1))
   return list
 })
 
@@ -176,6 +199,27 @@ const selectedEntry = computed(() =>
   entries.value.find((e) => e.path === selected.value) || null
 )
 
+/** 选中项是否可下载: 非目录且不是断链(断链没有可读取的目标)。 */
+const selectedDownloadable = computed(() => {
+  const e = selectedEntry.value
+  return Boolean(e && !entryIsDir(e) && !(e.isSymlink && e.linkBroken))
+})
+
+/** 可进入的目录: 真实目录或指向目录的软链接。 */
+function entryIsDir(e: FileEntry): boolean {
+  return e.isDir || Boolean(e.isSymlink && e.linkIsDir && !e.linkBroken)
+}
+
+/** 链接目标短名(用于名称列提示), 断链显示明确标识, 指向根目录显示 "/"。 */
+function linkShort(e: FileEntry): string {
+  if (e.linkBroken) return '断链'
+  const raw = e.linkTarget || ''
+  const t = raw.replace(/\/+$/, '')
+  // 目标是根目录(如 / 或 /../)时替换后为空, 不能退化成 '?'
+  if (!t) return raw.startsWith('/') ? '/' : '?'
+  return t.split('/').pop() || t
+}
+
 function joinRemote(dir: string, name: string) {
   return dir.endsWith('/') ? dir + name : dir + '/' + name
 }
@@ -192,24 +236,68 @@ function fmtSize(s: number) {
   return v.toFixed(v >= 100 || i === 0 ? 0 : 1) + ' ' + u[i]
 }
 
-async function load(dir?: string) {
+async function load(dir?: string, silent = false): Promise<boolean> {
   if (dir !== undefined) path.value = dir
   if (!connId.value) {
     entries.value = []
-    return
+    return false
   }
   loading.value = true
   selected.value = null
   try {
-    const data = await safeCall(() => SftpListDir(connId.value, path.value), '列目录')
-    if (data) entries.value = data
+    const data = await safeCall(() => SftpListDir(connId.value, path.value), '列目录', silent)
+    if (data) {
+      entries.value = data
+      return true
+    }
+    return false
   } finally {
     loading.value = false
   }
 }
 
-function openEntry(e: FileEntry) {
-  if (e.isDir) void load(e.path)
+/** 双击打开: 目录进入; 目录链接优先按链接路径进入, 失败回退真实目标; 断链给出提示。 */
+async function openEntry(e: FileEntry) {
+  if (e.isDir) {
+    await load(e.path)
+    return
+  }
+  if (!e.isSymlink) return
+  if (e.linkBroken) {
+    message.warning(`链接「${e.name}」的目标不存在: ${e.linkTarget || '未知'}`)
+    return
+  }
+  if (!e.linkIsDir) {
+    message.info(`链接「${e.name}」指向文件 ${e.linkTarget}, 可右键下载`)
+    return
+  }
+  const prev = path.value
+  const ok = await load(e.path, true)
+  if (ok) return
+  // 某些服务端不允许对链接路径 opendir, 回退到解析后的真实目录。
+  if (e.linkTarget && e.linkTarget !== e.path) {
+    const ok2 = await load(e.linkTarget, true)
+    if (ok2) return
+  }
+  path.value = prev
+  pathBuf.value = prev
+  message.error(`无法进入链接「${e.name}」: 目标不可访问或权限不足`)
+}
+
+/** 从链接条目直接跳转到其解析后的目标目录。 */
+async function openLinkTarget(e: FileEntry) {
+  if (!e.linkTarget) return
+  if (e.linkBroken) return message.warning('链接目标不存在')
+  if (e.linkIsDir) await load(e.linkTarget)
+  else selected.value = e.path
+}
+
+function copyLinkTarget(e: FileEntry) {
+  if (!e.linkTarget) return
+  void ClipboardSetText(e.linkTarget).then((ok) => {
+    if (ok) message.success('链接目标已复制')
+    else message.warning('复制失败: 剪贴板不可用, 目标为 ' + e.linkTarget)
+  })
 }
 
 async function refresh() {
@@ -245,7 +333,12 @@ async function upload() {
 }
 
 async function downloadEntry(e: FileEntry) {
-  if (!connId.value || e.isDir) return
+  if (!connId.value || entryIsDir(e)) return
+  // 断链没有可读取的目标, 直接下载只会报服务端错误, 先给出明确提示
+  if (e.isSymlink && e.linkBroken) {
+    message.warning(`链接「${e.name}」的目标不存在, 无法下载`)
+    return
+  }
   const target = await PickSaveFile('保存文件到…', e.name)
   if (!target) return
   await safeCall(
@@ -264,9 +357,16 @@ async function downloadEntry(e: FileEntry) {
 }
 
 function removeEntry(e: FileEntry) {
+  const what = e.isSymlink ? '符号链接' : e.isDir ? '目录' : '文件'
+  // 后端对真实目录做递归删除, 提示里必须说明会连同内容一起删除
+  const extra = e.isSymlink
+    ? '(仅删除链接本身, 不影响目标)'
+    : e.isDir
+      ? '(目录将递归删除, 其中全部内容一并删除)'
+      : ''
   dialog.warning({
     title: '删除确认',
-    content: `删除 ${e.isDir ? '目录' : '文件'} ${e.name}?`,
+    content: `删除${what} ${e.name}${extra}?`,
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: () => {
@@ -285,21 +385,90 @@ async function renameEntry(e: FileEntry) {
   if (ok !== undefined) await refresh()
 }
 
-async function chmodEntry(e: FileEntry) {
-  const currentOctal = (e.permissions || '').match(/[0-9]+$/)?.[0] || ''
-  const mode = await promptForInput({
-    title: '修改权限',
-    defaultValue: currentOctal || '755',
-    placeholder: '八进制, 如 755 / 644'
-  })
-  if (!mode || !/^\d{3,4}$/.test(mode)) {
-    message.warning('请输入 3-4 位八进制数字')
+/** 整目录下载: 选本地根目录后交给传输队列递归枚举并聚合进度。 */
+async function downloadFolder(e: FileEntry) {
+  if (!connId.value) return message.warning('连接尚未建立')
+  if (e.isSymlink && e.linkBroken) {
+    message.warning(`链接「${e.name}」的目标不存在, 无法下载`)
     return
   }
-  const ok = await safeCall(() => SftpChmod(connId.value, e.path, mode), '修改权限')
-  if (ok !== undefined) {
+  const dir = await PickLocalDir(`选择「${e.name}」的保存目录`)
+  if (!dir) return
+  // 在所选目录下重建同名文件夹; 名称中的 Windows 非法字符替换, 避免本地建目录失败
+  const safeName = e.name.replace(/[\\/:*?"<>|]/g, '_') || 'folder'
+  const sep = dir.includes('\\') ? '\\' : '/'
+  const target = /[\\/]$/.test(dir) ? dir + safeName : dir + sep + safeName
+  // 目录链接: 优先按解析后的真实目标遍历, 部分服务端不允许对链接路径 opendir
+  const remoteRoot = e.isSymlink && e.linkIsDir && e.linkTarget ? e.linkTarget : e.path
+  const ok = await safeCall(
+    () =>
+      TransferStartDir({
+        connId: connId.value,
+        sessionId: props.sessionId,
+        serverIp: '',
+        name: e.name,
+        localPath: target,
+        remotePath: remoteRoot
+      }),
+    '下载整个文件夹'
+  )
+  if (ok) message.info(`已加入传输队列: ${e.name}`)
+}
+
+/* ---- 权限/归属对话框(标题栏可拖动, 支持递归与目录组继承) ---- */
+const attrShow = ref(false)
+const attrEntry = ref<FileEntry | null>(null)
+const attrTab = ref<'perm' | 'owner'>('perm')
+function openAttr(e: FileEntry, t: 'perm' | 'owner') {
+  if (!connId.value) return message.warning('连接尚未建立')
+  attrEntry.value = e
+  attrTab.value = t
+  attrShow.value = true
+}
+
+/** 快速删除(rm -rf): 一级目录必须输入目录名确认, 其余走普通二次确认。 */
+function fastDeleteEntry(e: FileEntry) {
+  if (!connId.value) return message.warning('连接尚未建立')
+  const segs = e.path.split('/').filter(Boolean)
+  if (!segs.length) return message.warning('不能删除根目录')
+  if (segs.length === 1) {
+    promptForInput({
+      title: `删除一级目录「${e.name}」`,
+      placeholder: `请输入 ${e.name} 以确认`,
+      defaultValue: ''
+    }).then((v) => {
+      if (!v) return
+      if (v !== e.name) {
+        message.warning('输入的目录名不匹配, 已取消')
+        return
+      }
+      void doFastDelete(e, v)
+    })
+    return
+  }
+  dialog.warning({
+    title: '快速删除确认',
+    content: `将使用 rm -rf 删除 ${e.path} 及其全部内容, 不可恢复, 确定继续?`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: () => void doFastDelete(e, '')
+  })
+}
+
+async function doFastDelete(e: FileEntry, confirm: string) {
+  try {
+    await SftpDeleteFast(connId.value, e.path, confirm)
+    message.success(`已删除 ${e.name}`)
     await refresh()
-    message.success('已更新权限')
+  } catch (err) {
+    if (isSessionClosedError(err)) {
+      message.warning('SSH 连接已断开, 正在尝试自动重连(快速删除)…')
+      window.dispatchEvent(
+        new CustomEvent('tl-ssh-reconnect', {detail: {sessionId: props.sessionId, connId: connId.value, action: '快速删除'}})
+      )
+    } else {
+      message.error(String(err))
+    }
   }
 }
 
@@ -321,10 +490,23 @@ function ctxMenu(e: MouseEvent, entry: FileEntry) {
   e.preventDefault()
   selected.value = entry.path
   const items: MenuItem[] = []
-  if (!entry.isDir) {
-    items.push({label: '下载', icon: Download, onClick: () => downloadEntry(entry)})
+  if (entry.isSymlink) {
+    if (entry.linkIsDir && !entry.linkBroken) {
+      items.push({label: '打开链接目标', icon: Link2, onClick: () => openLinkTarget(entry)})
+    }
+    items.push({label: '复制链接目标', icon: Link2, onClick: () => copyLinkTarget(entry)})
+    items.push({divider: true})
+  }
+  if (!entryIsDir(entry)) {
+    const dead = entry.isSymlink && entry.linkBroken
+    items.push({
+      label: dead ? '下载(链接已失效)' : '下载',
+      icon: Download,
+      disabled: dead,
+      onClick: () => downloadEntry(entry)
+    })
   } else {
-    items.push({label: '下载整个文件夹', icon: FolderDown, disabled: true})
+    items.push({label: '下载整个文件夹', icon: FolderDown, onClick: () => downloadFolder(entry)})
   }
   items.push({
     label: isBookmarked(entry.path) ? '取消收藏' : '收藏',
@@ -333,9 +515,21 @@ function ctxMenu(e: MouseEvent, entry: FileEntry) {
   })
   items.push({divider: true})
   items.push({label: '重命名', icon: Pencil, onClick: () => renameEntry(entry)})
-  items.push({label: '修改权限', icon: Shield, onClick: () => chmodEntry(entry)})
+  items.push({
+    label: '修改权限',
+    icon: Shield,
+    disabled: entry.isSymlink,
+    onClick: () => openAttr(entry, 'perm')
+  })
+  items.push({
+    label: '修改归属',
+    icon: UserCog,
+    disabled: entry.isSymlink,
+    onClick: () => openAttr(entry, 'owner')
+  })
   items.push({divider: true})
   items.push({label: '删除', icon: Trash2, danger: true, onClick: () => removeEntry(entry)})
+  items.push({label: '快速删除 (rm -rf)', icon: Zap, danger: true, onClick: () => fastDeleteEntry(entry)})
   void menuRef.value?.show(e, items)
 }
 
@@ -406,23 +600,68 @@ async function revealDownload(t: {localPath?: string}) {
 
 // 连接 id 变为可用(或重连为新的 id)时装载根目录; 折叠/隐藏期间同 id 不重载
 let lastConn = ''
+/** 首次加载是否失败: 失败后等待 ssh-status connected 事件补载(避免过早请求后端无此连接)。 */
+let loadFailed = false
+
+/** 本标签是否仍处于连接中(用于首次加载静默, 避免闪“已断开/重连”提示)。 */
+function paneIsConnecting(): boolean {
+  if (!props.connId) return false
+  const pane = useTabStore().tabs.flatMap((t) => t.panes).find((p) => p.id === props.connId)
+  return pane?.status === 'connecting'
+}
+
+/** 切换连接时的首次加载: 连接未就绪时静默, 成功后读取提权回退信息。 */
+async function loadInitial(cid: string) {
+  const silent = paneIsConnecting()
+  const ok = await load('/', silent)
+  if (connId.value !== cid) return
+  loadFailed = !ok
+  if (ok) void loadElevationInfo(cid)
+}
+
 watch(
   () => connId.value,
   (cid) => {
     if (!cid) {
       lastConn = ''
+      loadFailed = false
       return
     }
     if (cid !== lastConn) {
       lastConn = cid
-      void load('/')
+      loadFailed = false
+      void loadInitial(cid)
     }
   },
   {immediate: true}
 )
 
+/** 连接状态变化: connected 时补载(首次过早或断线重连), 断开/失败时标记待重载。 */
+async function onConnStatus(p: SshStatusPayload) {
+  if (!connId.value || p.connectionId !== connId.value) return
+  if (p.status === 'connected') {
+    if (loadFailed || !entries.value.length) {
+      const ok = await load(path.value)
+      loadFailed = !ok
+      if (ok) void loadElevationInfo(p.connectionId)
+    }
+    return
+  }
+  if (p.status === 'disconnected' || p.status === 'error') loadFailed = true
+}
+
+let offSshStatus: (() => void) | null = null
+
 onMounted(() => {
   bookmarks.value = loadBookmarks(props.sessionId)
+  offSshStatus = onSshStatus((p) => {
+    void onConnStatus(p)
+  })
+})
+
+onBeforeUnmount(() => {
+  offSshStatus?.()
+  offSshStatus = null
 })
 watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
 </script>
@@ -456,7 +695,7 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
       <button
         class="icon-btn"
         title="下载选中"
-        :disabled="!selectedEntry || selectedEntry.isDir"
+        :disabled="!selectedDownloadable"
         @click="selectedEntry && downloadEntry(selectedEntry)"
       ><Download :size="12"/></button>
       <button
@@ -500,6 +739,16 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
           ><X :size="9"/></button>
         </div>
       </div>
+    </div>
+
+    <!-- 提权回退提示: sudo 启动 sftp-server 失败时后端已自动回退普通权限 -->
+    <div
+      v-if="elevErr && !elevErrClosed"
+      class="flex shrink-0 items-start gap-1 border-b border-warn/40 bg-warn/10 px-2 py-1 text-[10px] text-warn"
+    >
+      <ShieldAlert :size="11" class="mt-0.5 shrink-0"/>
+      <span class="min-w-0 flex-1">SFTP 提权失败, 当前使用登录账号权限: {{ elevErr }}</span>
+      <button class="shrink-0 hover:text-text-main" title="关闭提示" @click="elevErrClosed = true"><X :size="10"/></button>
     </div>
 
     <!-- 文件表(列宽可调) -->
@@ -548,8 +797,19 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
               class="flex shrink-0 items-center gap-1 px-2"
               :style="{width: colWidth.name + 'px'}"
             >
-              <component :is="e.isDir ? Folder : File" :size="13" :class="e.isDir ? 'text-warn' : 'text-text-sub'"/>
-              <span class="min-w-0 flex-1 truncate" :title="e.name">{{ e.name }}</span>
+              <component
+                :is="e.isSymlink ? Link2 : (e.isDir ? Folder : File)"
+                :size="13"
+                :class="e.isSymlink
+                  ? (e.linkBroken ? 'text-danger' : 'text-accent')
+                  : (e.isDir ? 'text-warn' : 'text-text-sub')"
+              />
+              <span class="min-w-0 flex-1 truncate" :title="e.isSymlink ? `${e.name} → ${e.linkTarget || '?'}` : e.name">{{ e.name }}</span>
+              <span
+                v-if="e.isSymlink"
+                class="max-w-[46%] shrink-0 truncate text-[10px] text-text-dim"
+                :title="e.linkTarget"
+              >→ {{ linkShort(e) }}</span>
             </div>
             <div
               class="shrink-0 px-2 text-right text-text-dim"
@@ -646,16 +906,32 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
             <div class="h-1 min-w-0 flex-1 overflow-hidden rounded bg-overlay/30">
               <div
                 class="h-full bg-primary transition-all"
-                :style="{width: t.totalBytes ? Math.min(100, (t.transferredBytes / t.totalBytes) * 100) + '%' : '0%'}"
+                :style="{width: t.totalBytes ? Math.min(100, (t.transferredBytes / t.totalBytes) * 100) + '%' : (t.status === 'completed' ? '100%' : '0%')}"
               />
             </div>
+            <span
+              v-if="t.kind === 'dirDownload' && t.itemsTotal"
+              class="shrink-0 text-[10px] text-text-dim"
+            >{{ t.itemsDone ?? 0 }}/{{ t.itemsTotal }}</span>
             <span class="shrink-0 text-[10px] text-text-dim">{{ fmtSize(t.transferredBytes) }} / {{ fmtSize(t.totalBytes) }}</span>
           </div>
+          <div
+            v-if="t.kind === 'dirDownload' && t.currentFile"
+            class="mt-0.5 truncate text-[10px] text-text-dim"
+            :title="t.currentFile"
+          >{{ t.currentFile }}</div>
         </div>
       </div>
     </div>
 
     <ContextMenu ref="menuRef"/>
+    <SftpAttrDialog
+      v-model:show="attrShow"
+      :conn-id="connId"
+      :entry="attrEntry"
+      :initial-tab="attrTab"
+      @applied="refresh"
+    />
   </div>
 </template>
 

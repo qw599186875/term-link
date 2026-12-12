@@ -1,7 +1,7 @@
 <script lang="ts" setup>
-import {onMounted, reactive, ref} from 'vue'
-import {useDialog} from 'naive-ui'
-import {Quit} from '@/bridge'
+import {onBeforeUnmount, onMounted, ref} from 'vue'
+import {useDialog, useMessage} from 'naive-ui'
+import {CygwinDetect, ExportAllDataToFile, ImportAllDataFromFile, Quit, SaveFolders} from '@/bridge'
 import TitleBar from './TitleBar.vue'
 import MenuBar from './MenuBar.vue'
 import FavoriteToolbar from './FavoriteToolbar.vue'
@@ -19,6 +19,10 @@ import ServerManagerDialog from '@/components/server/ServerManagerDialog.vue'
 import CryptoGate from '@/components/crypto/CryptoGate.vue'
 import CryptoSetupDialog from '@/components/crypto/CryptoSetupDialog.vue'
 import CredentialManagerDialog from '@/components/credential/CredentialManagerDialog.vue'
+import GlobalSettingsDialog from '@/components/settings/GlobalSettingsDialog.vue'
+import KeyManagerDialog from '@/components/settings/KeyManagerDialog.vue'
+import DataDirDialog from '@/components/settings/DataDirDialog.vue'
+import AboutDialog from '@/components/settings/AboutDialog.vue'
 import {useUiStore} from '@/stores/ui'
 import {useCredentialStore} from '@/stores/credential'
 import {useSessionStore} from '@/stores/session'
@@ -26,9 +30,16 @@ import {useTabStore} from '@/stores/tab'
 import {useTransferStore} from '@/stores/transfer'
 import {useCryptoStore} from '@/stores/crypto'
 import {CryptoAutoUnlock} from '@/bridge'
+import {reconcileFolderPaths} from '@/utils/tree'
+import {promptForInput} from '@/utils/prompt'
+import {matchShortcut} from '@/utils/shortcuts'
+import {useTabClose} from '@/composables/useTabClose'
+import {registerTarget} from '@/utils/transient'
+import {uid} from '@/utils/uid'
 import {model} from '../../../wailsjs/go/models'
 
 type Session = model.SessionConfig
+type Folder = model.SessionFolder
 
 const ui = useUiStore()
 const session = useSessionStore()
@@ -37,9 +48,12 @@ const transfer = useTransferStore()
 const cryptoStore = useCryptoStore()
 const credentialStore = useCredentialStore()
 const dialog = useDialog()
+const message = useMessage()
+const {closeTab: closeTabWithConfirm} = useTabClose()
 
 const credentialOpen = ref(false)
 const newSessionOpen = ref(false)
+const quickOpen = ref(false)
 const editSession = ref<Session | null>(null)
 const batchOpen = ref(false)
 const tunnelOpen = ref(false)
@@ -47,21 +61,173 @@ const netOpen = ref(false)
 const monitorOpen = ref(false)
 const serverOpen = ref(false)
 const cryptoSetupOpen = ref(false)
+const settingsOpen = ref(false)
+const settingsTab = ref<'ssh' | 'terminal' | 'monitor'>('ssh')
+const keysOpen = ref(false)
+const dataDirOpen = ref(false)
+const aboutOpen = ref(false)
 
 function openNewSession() {
   editSession.value = null
   newSessionOpen.value = true
 }
 
+/** 打开本地终端标签(cmd / PowerShell / WSL / Cygwin)。 */
+async function openLocal(shell: 'cmd' | 'powershell' | 'wsl' | 'cygwin') {
+  if (shell === 'cygwin') {
+    try {
+      const info = await CygwinDetect()
+      if (!info?.found || !info.bash) {
+        message.warning('未检测到 Cygwin/MSYS2 安装, 请先安装或设置 CYGWIN_ROOT')
+        return
+      }
+      tabStore.openTab({kind: 'local', title: '本地终端 · Cygwin', sessionId: uid(), shell: info.bash})
+    } catch (e) {
+      message.error(String(e))
+    }
+    return
+  }
+  const titleMap = {
+    cmd: '本地终端 · cmd',
+    powershell: 'PowerShell',
+    wsl: '本地终端 · WSL'
+  }
+  tabStore.openTab({kind: 'local', title: titleMap[shell], sessionId: uid(), shell})
+}
+
+/** 快速连接: 不保存会话, 注册临时目标后直接打开终端标签。 */
+function onQuickConnect(s: Session) {
+  registerTarget(s.id, {
+    protocol: s.protocol,
+    host: s.host,
+    port: s.port,
+    username: s.username,
+    password: s.password,
+    authMethod: s.authMethod,
+    privateKey: s.privateKey,
+    passphrase: s.passphrase,
+    passwordCredentialId: s.passwordCredentialId,
+    privateKeyCredentialId: s.privateKeyCredentialId
+  })
+  tabStore.openTab({
+    kind: 'session',
+    sessionId: s.id,
+    title: s.name,
+    protocol: s.protocol,
+    color: '#3D8BFF'
+  })
+}
+
+/** 在根目录新建会话文件夹并修正 folderPath。 */
+async function newSessionFolder() {
+  const name = await promptForInput({title: '新建文件夹', placeholder: '文件夹名称'})
+  if (!name) return
+  const maxOrder = (session.folders as Folder[])
+    .filter((f) => !f.parentFolderId)
+    .reduce((m, f) => Math.max(m, f.sortOrder || 0), -1)
+  const f = {
+    id: uid(), name, parentFolderId: undefined, folderPath: '', sortOrder: maxOrder + 1
+  } as Folder
+  const reconciled = reconcileFolderPaths([...session.folders, f] as Folder[])
+  try {
+    await SaveFolders(reconciled)
+    await session.refreshFolders()
+    message.success('文件夹已创建')
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
+async function exportAll() {
+  const path = await ExportAllDataToFile()
+  if (path) message.success(`已导出到 ${path}`)
+  else message.info('已取消导出')
+}
+
+/** 导入全部数据: 会整体覆盖会话/文件夹/设置, 先二次确认再选文件。 */
+async function importAll() {
+  dialog.warning({
+    title: '导入确认',
+    content: '导入会用文件内容整体覆盖当前会话、文件夹与全局设置(凭据库不受影响, 已打开的连接不会被断开)。此操作不可撤销, 建议先导出备份。确定继续?',
+    positiveText: '选择文件并导入',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      void doImport()
+    }
+  })
+}
+
+async function doImport() {
+  const path = await ImportAllDataFromFile()
+  if (!path) {
+    message.info('已取消导入')
+    return
+  }
+  try {
+    // 导入包含 settings: 同步刷新界面设置与凭据列表, 避免仍显示旧配置
+    await session.loadAll()
+    await ui.init()
+    await credentialStore.load()
+    message.success(`已导入 ${path}`)
+  } catch (e) {
+    message.error('导入后刷新数据失败: ' + String(e))
+  }
+}
+
+/** 宏管理: 切到左侧宏分类并展开面板。 */
+function openMacroManage() {
+  ui.setLeftTab('macro')
+  if (ui.leftCollapsed) ui.toggleLeft()
+}
+
+function openSettings(tab: 'ssh' | 'terminal' | 'monitor') {
+  settingsTab.value = tab
+  settingsOpen.value = true
+}
+
+/** 数据目录迁移后重新加载各 store, 避免界面仍显示旧目录数据。 */
+function onDataDirChanged() {
+  void ui.init()
+  void session.loadAll().catch(() => undefined)
+  void credentialStore.load().catch(() => undefined)
+  void transfer.init()
+}
+
+/** 关闭当前标签: 走统一入口, 有活动连接时二次确认, 避免误断会话。 */
+function closeActiveTab() {
+  const key = tabStore.activeKey
+  if (!key) return message.info('当前没有打开的标签')
+  closeTabWithConfirm(key)
+}
+
 function onMenuAction(action: string) {
-  if (action === 'tools-tunnel') tunnelOpen.value = true
+  if (action === 'terminal-new-ssh') openNewSession()
+  else if (action === 'terminal-batch') batchOpen.value = true
+  else if (action === 'terminal-close-tab') closeActiveTab()
+  else if (action.startsWith('local-')) {
+    void openLocal(action.slice('local-'.length) as 'cmd' | 'powershell' | 'wsl' | 'cygwin')
+  } else if (action === 'session-new') openNewSession()
+  else if (action === 'session-new-folder') void newSessionFolder()
+  else if (action === 'session-import') void importAll()
+  else if (action === 'session-export') void exportAll()
+  else if (action === 'session-quick') quickOpen.value = true
+  else if (action === 'tools-tunnel') tunnelOpen.value = true
   else if (action === 'tools-network') netOpen.value = true
   else if (action === 'tools-monitor') monitorOpen.value = true
   else if (action === 'tools-server') serverOpen.value = true
+  else if (action === 'tools-macro') openMacroManage()
   else if (action === 'tools-credential') credentialOpen.value = true
+  else if (action === 'view-font') openSettings('terminal')
+  else if (action === 'view-toggle-left') ui.toggleLeft()
+  else if (action === 'settings-global') openSettings('ssh')
+  else if (action === 'settings-keys') keysOpen.value = true
+  else if (action === 'settings-datadir') dataDirOpen.value = true
   else if (action === 'crypto-lock') void cryptoStore.lock().catch(() => undefined)
   else if (action === 'crypto-setup') cryptoSetupOpen.value = true
-  else if (action === 'app-quit') requestQuit()
+  else if (action === 'help-about') aboutOpen.value = true
+  else if (action === 'help-update') {
+    message.info('当前版本 0.1.0-dev, 暂未配置更新源, 请手动检查发布页')
+  } else if (action === 'app-quit') requestQuit()
 }
 
 function requestQuit() {
@@ -79,7 +245,39 @@ function requestQuit() {
   })
 }
 
+/* ---- 全局快捷键: 与菜单栏标注同源(utils/shortcuts), 避免文案与行为不一致 ---- */
+
+/** 焦点是否在终端或可编辑区: 这些位置保留 Ctrl+W/N/K 等终端与输入框语义, 不抢键。 */
+function isEditingFocus(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el?.closest) return false
+  return Boolean(el.closest('input, textarea, select, [contenteditable="true"], .xterm'))
+}
+
+/** 是否有可见的模态弹窗: 弹窗期间不抢快捷键, 避免误建/误关标签。 */
+function hasOpenModal(): boolean {
+  const list = document.querySelectorAll<HTMLElement>('.n-modal, .n-dialog, .n-drawer')
+  return Array.from(list).some((el) => el.getBoundingClientRect().width > 0)
+}
+
+function onGlobalKey(ev: KeyboardEvent) {
+  // 已被终端/子组件消费(如 xterm 已 preventDefault)或正在输入法组合时不介入。
+  if (ev.defaultPrevented || ev.isComposing || ev.repeat) return
+  const action = matchShortcut(ev)
+  if (!action) return
+  // Alt+F4 属于窗口级动作: 终端内也拦截, 走应用内退出确认而非直接关窗。
+  if (action === 'app-quit') {
+    ev.preventDefault()
+    requestQuit()
+    return
+  }
+  if (isEditingFocus(ev.target) || hasOpenModal()) return
+  ev.preventDefault()
+  onMenuAction(action)
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', onGlobalKey)
   void ui.init()
   void session.loadAll().catch(() => undefined)
   void credentialStore.load().catch(() => undefined)
@@ -87,6 +285,10 @@ onMounted(() => {
   // 启动时尝试自动解锁(设置过"记住密码"时), 未设置则进入锁屏门
   void CryptoAutoUnlock().catch(() => undefined)
   void cryptoStore.refresh()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKey)
 })
 </script>
 
@@ -124,12 +326,22 @@ onMounted(() => {
     <MonitorDialog v-model:show="monitorOpen"/>
     <ServerManagerDialog v-model:show="serverOpen"/>
     <CredentialManagerDialog v-model:show="credentialOpen"/>
+    <GlobalSettingsDialog v-model:show="settingsOpen" :initial-tab="settingsTab"/>
+    <KeyManagerDialog v-model:show="keysOpen"/>
+    <DataDirDialog v-model:show="dataDirOpen" @changed="onDataDirChanged"/>
+    <AboutDialog v-model:show="aboutOpen"/>
 
     <SessionEditDialog
       v-model:show="newSessionOpen"
       :session="editSession"
       parent-folder-id=""
       @saved="void session.refreshSessions()"
+    />
+    <SessionEditDialog
+      v-model:show="quickOpen"
+      :session="null"
+      quick
+      @connect="onQuickConnect"
     />
   </div>
 </template>

@@ -398,6 +398,10 @@ export function OpenLocalPath(arg1) {
   return window['go']['app']['App']['OpenLocalPath'](arg1);
 }
 
+export function PickLocalDir(arg1) {
+  return window['go']['app']['App']['PickLocalDir'](arg1);
+}
+
 export function PickLocalFile(arg1) {
   return window['go']['app']['App']['PickLocalFile'](arg1);
 }
@@ -506,8 +510,24 @@ export function SftpChmod(arg1, arg2, arg3) {
   return window['go']['app']['App']['SftpChmod'](arg1, arg2, arg3);
 }
 
+export function SftpChmodEx(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['app']['App']['SftpChmodEx'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SftpChownEx(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['app']['App']['SftpChownEx'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
 export function SftpDelete(arg1, arg2) {
   return window['go']['app']['App']['SftpDelete'](arg1, arg2);
+}
+
+export function SftpDeleteFast(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SftpDeleteFast'](arg1, arg2, arg3);
+}
+
+export function SftpElevationError(arg1) {
+  return window['go']['app']['App']['SftpElevationError'](arg1);
 }
 
 export function SftpListDir(arg1, arg2) {
@@ -526,8 +546,8 @@ export function SftpRename(arg1, arg2, arg3) {
   return window['go']['app']['App']['SftpRename'](arg1, arg2, arg3);
 }
 
-export function SftpSessionConnect(arg1, arg2) {
-  return window['go']['app']['App']['SftpSessionConnect'](arg1, arg2);
+export function SftpSessionConnect(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SftpSessionConnect'](arg1, arg2, arg3);
 }
 
 export function SftpStat(arg1, arg2) {
@@ -550,12 +570,24 @@ export function SshDisconnect(arg1) {
   return window['go']['app']['App']['SshDisconnect'](arg1);
 }
 
+export function SshElevate(arg1) {
+  return window['go']['app']['App']['SshElevate'](arg1);
+}
+
 export function SshOpenShell(arg1, arg2, arg3) {
   return window['go']['app']['App']['SshOpenShell'](arg1, arg2, arg3);
 }
 
+export function SshPendingHostKey(arg1) {
+  return window['go']['app']['App']['SshPendingHostKey'](arg1);
+}
+
 export function SshResize(arg1, arg2, arg3) {
   return window['go']['app']['App']['SshResize'](arg1, arg2, arg3);
+}
+
+export function SshTrustHostKey(arg1) {
+  return window['go']['app']['App']['SshTrustHostKey'](arg1);
 }
 
 export function SshWrite(arg1, arg2) {
@@ -608,6 +640,10 @@ export function TransferRemove(arg1) {
 
 export function TransferStart(arg1) {
   return window['go']['app']['App']['TransferStart'](arg1);
+}
+
+export function TransferStartDir(arg1) {
+  return window['go']['app']['App']['TransferStartDir'](arg1);
 }
 
 export function TrashEmpty() {
@@ -672,4 +708,8 @@ export function UpdateFolder(arg1) {
 
 export function UpdateSession(arg1) {
   return window['go']['app']['App']['UpdateSession'](arg1);
+}
+
+export function UpdateSessionQuick(arg1, arg2, arg3) {
+  return window['go']['app']['App']['UpdateSessionQuick'](arg1, arg2, arg3);
 }

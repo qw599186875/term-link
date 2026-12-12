@@ -25,6 +25,14 @@ export interface SshStatusPayload {
   sessionId: string
   status: 'connecting' | 'connected' | 'disconnected' | 'error'
   message?: string
+  /** 断开/失败时间(RFC3339), 仅 disconnected/error 时存在。 */
+  disconnectedAt?: string
+  /** 主机密钥校验失败时附加(仅 error): 供前端弹窗展示指纹并决定是否信任。 */
+  hostKeyHost?: string
+  hostKeyFingerprint?: string
+  hostKeyType?: string
+  /** true 表示该主机已在 known_hosts 中但密钥不同(高风险, 不提供一键信任)。 */
+  hostKeyChanged?: boolean
 }
 
 export interface SshShellReadyPayload {
@@ -59,6 +67,13 @@ export interface TransferProgressPayload {
   totalBytes: number
   status: string
   error?: string
+  /** 任务类型: file 单文件 / dirDownload 整目录下载(旧后端无此字段)。 */
+  kind?: string
+  /** 整目录下载的已完成条目数与总条目数。 */
+  itemsDone?: number
+  itemsTotal?: number
+  /** 整目录下载当前正在传输的相对路径。 */
+  currentFile?: string
 }
 
 export interface LocalTermDataPayload {

@@ -156,6 +156,24 @@ func TestTransferHistoryCap(t *testing.T) {
 	}
 }
 
+// TestTransferHistoryNewestFirst 追加写入后, 读取视图应最新在前(页面按此顺序渲染)。
+func TestTransferHistoryNewestFirst(t *testing.T) {
+	s, _ := openTemp(t)
+	if err := s.AppendTransferHistory(model.TransferHistoryEntry{ID: "h1", FileName: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendTransferHistory(model.TransferHistoryEntry{ID: "h2", FileName: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	list := s.TransferHistory()
+	if len(list) != 2 {
+		t.Fatalf("应有 2 条历史, 得到 %d", len(list))
+	}
+	if list[0].FileName != "new" {
+		t.Fatalf("历史应最新在前, 首条为 %q", list[0].FileName)
+	}
+}
+
 // TestNoteContentTypeMigration 旧笔记(无 contentType)重开时应被补为 markdown 并落盘;
 // 新建/更新时 type=text 与 type=markdown 均正常保留。
 func TestNoteContentTypeMigration(t *testing.T) {

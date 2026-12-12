@@ -1,20 +1,22 @@
 <script lang="ts" setup>
 import {computed, ref} from 'vue'
-import {Bot, FolderOpen} from 'lucide-vue-next'
+import {Bot, FolderOpen, Zap} from 'lucide-vue-next'
 import SftpPanel from '@/components/sftp/SftpPanel.vue'
+import QuickPanel from '@/components/sidebar/QuickPanel.vue'
 import ResizableSplit from '@/components/common/ResizableSplit.vue'
 import {useUiStore} from '@/stores/ui'
 
-type TabKey = 'sftp' | 'ai'
+type TabKey = 'sftp' | 'quick' | 'ai'
 const tab = ref<TabKey>('sftp')
 const ui = useUiStore()
 
-const tabs: {key: TabKey; label: string; icon: typeof FolderOpen}[] = [
-  {key: 'sftp', label: 'SFTP', icon: FolderOpen},
-  {key: 'ai', label: 'AI', icon: Bot}
+const tabs: {key: TabKey; label: string; icon: typeof FolderOpen; title: string}[] = [
+  {key: 'sftp', label: 'SFTP', icon: FolderOpen, title: '文件管理(SFTP)'},
+  {key: 'quick', label: '快速', icon: Zap, title: '快速处理(命令/宏/笔记快捷入口)'},
+  {key: 'ai', label: 'AI', icon: Bot, title: 'AI 助手'}
 ]
 
-defineProps<{sessionId: string}>()
+defineProps<{sessionId: string; connId?: string}>()
 
 const visible = computed(() => ui.sftpPanelVisible)
 const contentWidth = computed(() => ui.sftpPanelWidth)
@@ -57,7 +59,11 @@ function selectTab(k: TabKey) {
     >
       <!-- SFTP 内容: 始终挂载, 避免切换 tab / 折叠后重新加载回根路径 -->
       <div v-show="tab === 'sftp'" class="h-full min-h-0 flex-1 overflow-hidden">
-        <SftpPanel :session-id="sessionId"/>
+        <SftpPanel :session-id="sessionId" :conn-id="connId"/>
+      </div>
+      <!-- 快速处理: 数据存于会话配置, 切换 tab 不丢状态 -->
+      <div v-show="tab === 'quick'" class="h-full min-h-0 flex-1 overflow-hidden">
+        <QuickPanel :session-id="sessionId" :conn-id="connId"/>
       </div>
       <!-- AI 内容 -->
       <div
@@ -74,14 +80,14 @@ function selectTab(k: TabKey) {
     <!-- 最右缘垂直 tab 条(恒显) -->
     <div
       class="flex w-[36px] shrink-0 flex-col items-stretch border-l border-line bg-panel py-2"
-      title="SFTP / AI 切换"
+      title="SFTP / 快速 / AI 切换"
     >
       <button
         v-for="t in tabs"
         :key="t.key"
         class="vtab"
         :class="isActive(t.key) ? 'active' : ''"
-        :title="t.key === 'sftp' ? '文件管理(SFTP)' : 'AI 助手'"
+        :title="t.title"
         @click="selectTab(t.key)"
       >
         <component :is="t.icon" :size="15"/>

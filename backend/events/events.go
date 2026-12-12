@@ -30,6 +30,13 @@ type SshStatusPayload struct {
 	SessionID    string `json:"sessionId"`
 	Status       string `json:"status"`
 	Message      string `json:"message,omitempty"`
+	// DisconnectedAt 断开/失败时间(RFC3339), 仅 status=disconnected|error 时填充。
+	DisconnectedAt string `json:"disconnectedAt,omitempty"`
+	// 主机密钥校验失败(仅 status=error): 供前端弹窗展示指纹并决定是否信任。
+	HostKeyHost        string `json:"hostKeyHost,omitempty"`
+	HostKeyFingerprint string `json:"hostKeyFingerprint,omitempty"`
+	HostKeyType        string `json:"hostKeyType,omitempty"`
+	HostKeyChanged     bool   `json:"hostKeyChanged,omitempty"`
 }
 
 // SshShellReadyPayload ssh-shell-ready 负载: shell 与 stdin 已就绪, 可安全执行登录脚本。

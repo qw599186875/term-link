@@ -2,6 +2,7 @@ package app
 
 import (
 	"termlink/backend/model"
+	"termlink/backend/tunnelx"
 )
 
 // ---- Commands(命令库) ----
@@ -75,10 +76,31 @@ func (a *App) FavoriteReorder(ids []string) error {
 // ---- Tunnels(CRUD; 启停见 M8) ----
 
 func (a *App) TunnelList() ([]model.TunnelConfig, error) { return a.store.Tunnels(), nil }
-func (a *App) TunnelAdd(v model.TunnelConfig) error      { return a.store.AddTunnel(v) }
-func (a *App) TunnelUpdate(v model.TunnelConfig) error   { return a.store.UpdateTunnel(v) }
-func (a *App) TunnelDelete(id string) error              { return a.store.DeleteTunnel(id) }
-func (a *App) TunnelReorder(ids []string) error          { return a.store.ReorderTunnels(ids) }
+func (a *App) TunnelAdd(v model.TunnelConfig) error {
+	if err := tunnelx.ValidateRules(v.ProxyRules); err != nil {
+		return err
+	}
+	return a.store.AddTunnel(v)
+}
+func (a *App) TunnelUpdate(v model.TunnelConfig) error {
+	if err := tunnelx.ValidateRules(v.ProxyRules); err != nil {
+		return err
+	}
+	if err := a.store.UpdateTunnel(v); err != nil {
+		return err
+	}
+	// 运行中的 dynamic 隧道规则热生效; 非热字段由状态里的 NeedsRestart 提示重启。
+	a.tunnels.UpdateConfig(v)
+	return nil
+}
+func (a *App) TunnelDelete(id string) error {
+	if err := a.store.DeleteTunnel(id); err != nil {
+		return err
+	}
+	a.tunnels.Forget(id)
+	return nil
+}
+func (a *App) TunnelReorder(ids []string) error { return a.store.ReorderTunnels(ids) }
 
 // ---- Servers(CRUD; 启停见 M9) ----
 

@@ -1,8 +1,8 @@
 <script lang="ts" setup>
-import {computed, reactive, ref, watch, onBeforeUnmount} from 'vue'
-import {NButton, NModal} from 'naive-ui'
-import {useDialog, useMessage} from 'naive-ui'
+import {computed, onBeforeUnmount, reactive, watch} from 'vue'
+import {NButton, useDialog, useMessage} from 'naive-ui'
 import {Globe, Pencil, Play, Plus, Power, RefreshCw, Trash2} from 'lucide-vue-next'
+import ModalFrame from '@/components/common/ModalFrame.vue'
 import TunnelEditDialog from './TunnelEditDialog.vue'
 import {useTunnelStore} from '@/stores/tunnel'
 import {useSessionStore} from '@/stores/session'
@@ -48,9 +48,26 @@ function sessionName(id: string) {
 }
 
 function desc(t: TunnelConfig): string {
-  if (t.tunnelType === 'dynamic') return `${t.localHost}:${t.localPort} → SOCKS5`
+  if (t.tunnelType === 'dynamic') {
+    const rules = t.proxyRules?.length ? `${t.proxyRules.length} 条规则` : '无规则'
+    const def = t.proxyDefaultAction === 'direct' ? '直连' : '代理'
+    return `${t.localHost}:${t.localPort} → SOCKS5 · ${rules}/默认${def}`
+  }
   if (t.tunnelType === 'remote') return `:${t.localPort} ← ${t.remoteHost}:${t.remotePort}`
   return `${t.localHost}:${t.localPort} → ${t.remoteHost}:${t.remotePort}`
+}
+
+function dotClass(t: TunnelConfig): string {
+  const s = tunnel.states[t.id]
+  if (s?.running) return 'bg-success shadow-[0_0_6px_var(--tl-success)]'
+  if (s?.error) return 'bg-danger'
+  return 'bg-text-dim/40'
+}
+function dotTitle(t: TunnelConfig): string {
+  const s = tunnel.states[t.id]
+  if (s?.running) return s.needsRestart ? '运行中（配置已改，需重启生效）' : '运行中'
+  if (s?.error) return `启动失败：${s.error}`
+  return '已停止'
 }
 
 async function toggleT(t: TunnelConfig) {
@@ -59,6 +76,10 @@ async function toggleT(t: TunnelConfig) {
   } catch (e) {
     message.error(String(e))
   }
+}
+
+function onSaved() {
+  void tunnel.loadConfig().then(() => tunnel.refreshStates()).catch(() => undefined)
 }
 
 watch(
@@ -83,12 +104,11 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
 </script>
 
 <template>
-  <NModal
+  <ModalFrame
     :show="show"
-    :mask-closable="false"
-    preset="card"
-    style="width: 780px"
     title="SSH 隧道管理"
+    :width="780"
+    max-height="80vh"
     @update:show="emit('update:show', $event)"
   >
     <!-- 工具行 -->
@@ -101,7 +121,7 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
         <template #icon><Play :size="13"/></template>
         全部启动
       </NButton>
-      <NButton size="small" :disabled="tunnel.runningCount === 0" @click="tunnel.stopAll()">
+      <NButton size="small" :disabled="tunnel.runningCount === 0" @click="tunnel.stopAll().catch((e) => message.error(String(e)))">
         <template #icon><Power :size="13"/></template>
         全部停止
       </NButton>
@@ -119,15 +139,25 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
         :key="t.id"
         class="flex items-center gap-2 rounded border border-line/50 bg-raised/40 px-2 py-1.5 text-xs"
       >
-        <span
-          class="h-2 w-2 shrink-0 rounded-full"
-          :class="tunnel.states[t.id]?.running ? 'bg-success shadow-[0_0_6px_var(--tl-success)]' : 'bg-text-dim/40'"
-          :title="tunnel.states[t.id]?.running ? '运行中' : '已停止'"
-        />
+        <span class="h-2 w-2 shrink-0 rounded-full" :class="dotClass(t)" :title="dotTitle(t)"/>
         <Globe :size="13" class="shrink-0 text-primary"/>
         <span class="min-w-[110px] shrink-0 truncate font-semibold text-text-main" :title="t.name">{{ t.name }}</span>
         <span class="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">{{ typeText[t.tunnelType] || t.tunnelType }}</span>
         <span class="min-w-0 flex-1 truncate text-text-sub" :title="desc(t)">{{ desc(t) }}</span>
+        <span
+          v-if="tunnel.states[t.id]?.error && !tunnel.states[t.id]?.running"
+          class="shrink-0 rounded bg-danger/15 px-1.5 py-0.5 text-[10px] text-danger"
+          :title="tunnel.states[t.id]?.error"
+        >
+          启动失败
+        </span>
+        <span
+          v-else-if="tunnel.states[t.id]?.running && tunnel.states[t.id]?.needsRestart"
+          class="shrink-0 rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn"
+          title="监听地址/端口/会话已改，重启后生效"
+        >
+          需重启
+        </span>
         <span class="hidden shrink-0 text-[10px] text-text-dim md:inline" :title="'承载会话: ' + sessionName(t.sshSessionId)">{{ sessionName(t.sshSessionId) }}</span>
         <span v-if="t.autoStart" class="shrink-0 text-[10px] text-text-dim">自启</span>
         <div class="flex shrink-0 items-center gap-0.5">
@@ -148,11 +178,11 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
     </div>
 
     <div class="mt-2 border-t border-line pt-2 text-[11px] text-text-dim">
-      说明: 本地转发/动态 SOCKS 复用已建立的 SSH 会话出网; 远程转发暂未支持。
+      说明: 本地转发/动态 SOCKS 复用已建立的 SSH 会话出网; 动态 SOCKS 按规则分流(本机直连或经 SSH); 远程转发暂未支持。
     </div>
 
-    <TunnelEditDialog v-model:show="edit.show" :item="edit.item"/>
-  </NModal>
+    <TunnelEditDialog v-model:show="edit.show" :item="edit.item" @saved="onSaved"/>
+  </ModalFrame>
 </template>
 
 <style scoped>

@@ -14,7 +14,7 @@
 | macros.json | MacroRecord | id,name,note,events[{keyChar,delayMs}],folderPath,sortOrder(int64),createdAt,updatedAt; macro_folders.json 同 |
 | notes.json | NoteRecord | id,title,content(Markdown),folderPath,sortOrder(int64),createdAt,updatedAt; note_folders.json 同 |
 | starred.json | Favorite | id,type(session/command/macro/note),refId,createdAt; 去重键 type+refId |
-| tunnels.json | TunnelConfig | tunnelType(local/remote/dynamic),sshSessionId,localHost(127.0.0.1),localPort,remoteHost,remotePort,autoStart,autoReconnect,reconnectInterval(10),active,proxyRules[{id,name,application,targetHost,targetPort,action(proxy/direct),sortOrder}],proxyDefaultAction,sortOrder,时间戳 |
+| tunnels.json | TunnelConfig | tunnelType(local/remote/dynamic),sshSessionId,localHost(127.0.0.1),localPort,remoteHost,remotePort,autoStart,autoReconnect,reconnectInterval(10),active,proxyRules[{id,name,application,scope(Go 版扩展: 范围表达式, 如 `10.0.2.1:10022;192.168.5.0/24;*.corp`),targetHost,targetPort(兼容旧字段, scope 为空时生效),action(proxy/direct),sortOrder}],proxyDefaultAction,sortOrder,时间戳 |
 | servers.json | ServerConfig(9 固定: tftp/ftp/http/ssh/telnet/nfs/vnc/cron/iperf) | 端口 69/21/8080/22/23/2049/5900/0/5201; 单 struct 覆盖各协议特有字段 |
 | transfer_history.json | TransferHistoryEntry | sessionId,serverIp,fileName,remotePath,localPath,direction,fileSize,status,error,createdAt; 上限 200, 最新在前 |
 | crypto.json | crypto.Meta | salt(base64 32B),verifyToken,version=1,remember,rememberToken,deviceSalt |
@@ -35,7 +35,7 @@
 
 | 事件 | 负载关键字段 |
 | --- | --- |
-| ssh-status | connectionId,sessionId,status(connecting/connected/disconnected/error),message |
+| ssh-status | connectionId,sessionId,status(connecting/connected/disconnected/error),message,disconnectedAt(RFC3339, 断开/失败时间) |
 | ssh-data | connectionId,sessionId,data(base64→Uint8Array) |
 | ssh-auth-info-request | requestId,name,instructions,prompts[{prompt,echo}] |
 | transfer-progress | id,name,sessionId,serverIp,direction,localPath,remotePath,progress,sentBytes,totalBytes,status(pending/inProgress/completed/failed/cancelled/paused),error |

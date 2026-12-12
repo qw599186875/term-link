@@ -4,6 +4,8 @@ package app
 
 import (
 	"context"
+	"log/slog"
+	"path/filepath"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
@@ -13,6 +15,7 @@ import (
 	"termlink/backend/ftpx"
 	"termlink/backend/keysx"
 	"termlink/backend/localterm"
+	"termlink/backend/model"
 	"termlink/backend/serialx"
 	"termlink/backend/serversx"
 	"termlink/backend/sshx"
@@ -47,17 +50,23 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 			runtime.EventsEmit(a.ctx, name, data)
 		}
 	})
-	a.ssh = sshx.NewConnManager(emit)
+	a.ssh = sshx.NewConnManager(emit, st.DataDir())
 	a.telnet = telnetx.NewManager(emit)
 	a.serial = serialx.NewManager(emit)
 	a.local = localterm.NewManager(emit)
 	a.transfer = transfer.NewQueue(&sshIO{m: a.ssh}, emit)
+	// 传输终态落盘到数据目录 transfer_history.json(上限 200), 供「传输历史」页签审计回看。
+	a.transfer.SetHistorySink(func(e model.TransferHistoryEntry) {
+		if err := a.store.AppendTransferHistory(e); err != nil {
+			slog.Error("transfer: 写入传输历史失败", "id", e.ID, "file", e.FileName, "err", err)
+		}
+	})
 	a.tunnels = tunnelx.NewManager(func(sessionID string) *ssh.Client {
 		return a.ssh.ClientBySession(sessionID)
 	})
 	a.ftp = ftpx.NewManager()
 	a.servers = serversx.NewManager()
-	if km, err := keysx.NewManager(st.ConfigDir()); err == nil {
+	if km, err := keysx.NewManager(st.ConfigDir(), filepath.Join(st.DataDir(), sshx.KnownHostsFile)); err == nil {
 		a.keys = km
 	}
 	a.tunnels.StartAuto(st.Tunnels())

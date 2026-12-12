@@ -6,6 +6,7 @@ import {
   Server, Settings, Terminal
 } from 'lucide-vue-next'
 import {useUiStore} from '@/stores/ui'
+import {shortcutHint} from '@/utils/shortcuts'
 import {buildCustomPalette, buildPalette, CUSTOM_SKIN_ID, SKIN_PRESETS, type SkinMode, type ToneId} from '@/theme/skins'
 
 const message = useMessage()
@@ -14,15 +15,39 @@ const ui = useUiStore()
 
 /** 已接入功能的菜单项 label → action key。 */
 const actionMap: Record<string, string> = {
+  '新建 SSH 会话': 'terminal-new-ssh',
+  '批量执行': 'terminal-batch',
+  '关闭当前标签': 'terminal-close-tab',
+  '新建会话…': 'session-new',
+  '新建文件夹…': 'session-new-folder',
+  '导入会话…': 'session-import',
+  '导出全部…': 'session-export',
+  '快速连接': 'session-quick',
   'SSH 隧道': 'tools-tunnel',
   '凭据管理…': 'tools-credential',
   '网络工具': 'tools-network',
   '远程监控': 'tools-monitor',
   '内置服务器': 'tools-server',
-  '锁定数据': 'crypto-lock',
+  '宏管理': 'tools-macro',
+  '字体大小…': 'view-font',
+  '显示/隐藏左侧面板': 'view-toggle-left',
+  '全局设置…': 'settings-global',
   '主密码管理…': 'crypto-setup',
+  '锁定数据': 'crypto-lock',
+  '密钥管理…': 'settings-keys',
+  '数据目录…': 'settings-datadir',
+  '关于 TermLink…': 'help-about',
+  '检查更新…': 'help-update',
   '退出': 'app-quit'
 }
+
+/** 本地终端的二级菜单项。 */
+const localItems = [
+  {label: 'cmd', action: 'local-cmd'},
+  {label: 'PowerShell', action: 'local-powershell'},
+  {label: 'WSL', action: 'local-wsl'},
+  {label: 'Cygwin', action: 'local-cygwin'}
+]
 
 interface MenuItem {
   label?: string
@@ -31,6 +56,8 @@ interface MenuItem {
   icon?: typeof Terminal
   /** 该行挂皮肤二级菜单 */
   skinSub?: boolean
+  /** 该行挂本地终端二级菜单 */
+  localSub?: boolean
 }
 
 interface Menu {
@@ -46,12 +73,12 @@ const menus: Menu[] = [
     label: '终端',
     icon: Terminal,
     items: [
-      {label: '新建 SSH 会话', hint: 'Ctrl+T'},
-      {label: '本地终端'},
+      {label: '新建 SSH 会话', hint: shortcutHint('terminal-new-ssh')},
+      {label: '本地终端', localSub: true},
       {label: '批量执行'},
       {divider: true},
-      {label: '关闭当前标签', hint: 'Ctrl+W'},
-      {label: '退出', hint: 'Alt+F4'}
+      {label: '关闭当前标签', hint: shortcutHint('terminal-close-tab')},
+      {label: '退出', hint: shortcutHint('app-quit')}
     ]
   },
   {
@@ -59,11 +86,12 @@ const menus: Menu[] = [
     label: '会话夹',
     icon: Layout,
     items: [
-      {label: '新建会话…', hint: 'Ctrl+N'},
+      {label: '新建会话…', hint: shortcutHint('session-new')},
       {label: '新建文件夹…'},
-      {label: '导入/导出…'},
+      {label: '导入会话…'},
+      {label: '导出全部…'},
       {divider: true},
-      {label: '快速连接', hint: 'Ctrl+K'}
+      {label: '快速连接', hint: shortcutHint('session-quick')}
     ]
   },
   {
@@ -86,7 +114,7 @@ const menus: Menu[] = [
     items: [
       {label: '字体大小…'},
       {divider: true},
-      {label: '显示/隐藏左侧面板', hint: 'Ctrl+B'}
+      {label: '显示/隐藏左侧面板', hint: shortcutHint('view-toggle-left')}
     ]
   },
   {
@@ -115,12 +143,12 @@ const menus: Menu[] = [
 ]
 
 function onPick(m: Menu, item: MenuItem) {
-  if (item.divider || item.skinSub) return
+  if (item.divider || item.skinSub || item.localSub) return
   if (item.label && actionMap[item.label]) {
     emit('action', actionMap[item.label])
     return
   }
-  message.info(`${m.label} → ${item.label}（待后续里程碑接入）`)
+  message.info(`${m.label} → ${item.label}（暂未实现）`)
 }
 
 /* ---- 皮肤二级菜单 ---- */
@@ -210,7 +238,10 @@ function chipStyle(color: string) {
       >
         <template v-for="(it, i) in m.items" :key="i">
           <div v-if="it.divider" class="my-1 border-t border-line"/>
-          <div v-else :class="it.skinSub ? 'group/skin relative rounded-md' : ''">
+          <div v-else :class="[
+            it.skinSub ? 'group/skin relative rounded-md' : '',
+            it.localSub ? 'group/local relative rounded-md' : ''
+          ]">
             <button
               class="flex w-full items-center justify-between whitespace-nowrap rounded-md px-2 py-1.5 text-left text-text-main transition-colors hover:bg-primary/10 hover:text-primary"
               @click="onPick(m, it)"
@@ -223,11 +254,29 @@ function chipStyle(color: string) {
                 <span class="mr-1 text-[11px]">{{ ui.isDark ? '深' : '浅' }} · {{ ui.activeToneName }}</span>
                 <ChevronRight :size="11"/>
               </span>
+              <span v-else-if="it.localSub" class="ml-3 flex shrink-0 items-center gap-1 text-text-dim">
+                <span class="text-[11px]">cmd / PS / WSL</span>
+                <ChevronRight :size="11"/>
+              </span>
               <span v-else-if="it.hint" class="ml-3 shrink-0 text-[11px] text-text-dim">{{ it.hint }}</span>
             </button>
 
+            <!-- 本地终端二级子菜单 -->
+            <div
+              v-if="it.localSub"
+              class="invisible absolute left-full top-0 z-[901] ml-1 w-[150px] rounded-lg border border-line bg-panel p-1 opacity-0 shadow-2xl shadow-black/50 transition-all group-hover/local:visible group-hover/local:opacity-100"
+            >
+              <button
+                v-for="l in localItems"
+                :key="l.action"
+                class="flex w-full items-center whitespace-nowrap rounded px-2 py-1 text-left text-xs text-text-main transition-colors hover:bg-primary/10 hover:text-primary"
+                @click="emit('action', l.action)"
+              >{{ l.label }}</button>
+            </div>
+
             <!-- 皮肤二级子菜单(向右展开, 避免遮住右侧内容) -->
             <div
+              v-if="it.skinSub"
               class="invisible absolute left-full top-0 z-[901] ml-1 max-h-[min(560px,80vh)] w-[168px] overflow-y-auto rounded-lg border border-line bg-panel p-1 opacity-0 shadow-2xl shadow-black/50 transition-all group-hover/skin:visible group-hover/skin:opacity-100"
             >
               <div v-for="g in skinGroups" :key="g.toneName">

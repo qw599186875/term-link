@@ -7,9 +7,10 @@
  * 新建默认「文本文档」; 编辑沿用记录类型(旧数据缺失时为 markdown, 由后端迁移保证)。
  */
 import {computed, reactive, ref, watch} from 'vue'
-import {NButton, NInput, NModal, NSelect} from 'naive-ui'
-import {FileCode, FileText} from 'lucide-vue-next'
+import {NButton, NInput, NModal} from 'naive-ui'
+import {FileCode, FileText, Folder} from 'lucide-vue-next'
 import MarkdownEditor from '@/components/note/MarkdownEditor.vue'
+import FolderPickerDialog from '@/components/common/FolderPickerDialog.vue'
 import {model} from '../../../wailsjs/go/models'
 
 type NoteRecord = model.NoteRecord
@@ -42,12 +43,7 @@ const isNew = computed(() => !props.item)
 /** 弹窗宽度: Markdown 编辑器需要更宽的分屏/预览空间 */
 const dialogWidth = computed(() => (form.contentType === 'markdown' ? 860 : 620))
 
-const folderOptions = computed(() => [
-  {label: '根目录（不分组）', value: ''},
-  ...props.folderPaths
-    .filter((p) => p && p !== '/')
-    .map((p) => ({label: p, value: p}))
-])
+const folderPicker = reactive({show: false})
 
 watch(
   () => props.show,
@@ -124,14 +120,15 @@ const typeItems: {value: ContentType; label: string; hint: string}[] = [
             @keydown.enter="submit"
           />
         </div>
-        <NSelect
-          v-model:value="form.folderPath"
+        <NButton
           size="small"
-          :options="folderOptions"
-          filterable
-          placeholder="目标文件夹"
-          style="width: 180px"
-        />
+          class="w-[180px] shrink-0 justify-start"
+          :title="form.folderPath || '根目录'"
+          @click="folderPicker.show = true"
+        >
+          <Folder :size="12" class="mr-1 shrink-0 text-warn/90"/>
+          <span class="tl-ellipsis">{{ form.folderPath || '根目录' }}</span>
+        </NButton>
       </div>
 
       <!-- 类型切换(分段按钮) -->
@@ -185,4 +182,12 @@ const typeItems: {value: ContentType; label: string; hint: string}[] = [
       </div>
     </template>
   </NModal>
+
+  <FolderPickerDialog
+    v-model:show="folderPicker.show"
+    title="选择笔记目标文件夹"
+    :folders="props.folderPaths"
+    :initial-path="form.folderPath"
+    @confirm="(p: string) => (form.folderPath = p)"
+  />
 </template>

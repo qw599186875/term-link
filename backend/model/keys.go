@@ -36,4 +36,6 @@ type KeyDeployRequest struct {
 	Port     uint16 `json:"port"`
 	Username string `json:"username"`
 	Password string `json:"password"`
+	// VerifyHostKey 是否校验目标主机密钥(跟随全局设置), 默认 false 跳过。
+	VerifyHostKey bool `json:"verifyHostKey,omitempty"`
 }

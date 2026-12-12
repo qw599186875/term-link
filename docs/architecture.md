@@ -65,16 +65,26 @@ nextterm-go/
 - **D5** 会话双击按协议分发: `PaneView` 统一路由 term(ssh/telnet/serial/local)/sftp/ftp/rdp/外部位, 杜绝"误当 SSH"。
 - **D6** 独立 SFTP/隧道/监控等复用 sshx 已建客户端(按 connID/记录 id 提供), 不重复拨号。
 - **D7** 前端派生状态必须基于响应式容器(reactive(Map)/pinia), 避免常驻面板 computed 失效。
+- **D8** SSH 凭据解析顺序固定为: 会话明文 > 会话引用的全局凭据 > 全局设置默认凭据; 认证方式只解析对应类型, 密码/私钥不混用。
+- **D9** SFTP 目录项按 `Lstat` 判定链接(不跟随), 软链接用 `ReadLink` 解析相对目标, `Stat` 跟随判断目标类型; 删除链接只删链接本身, 防止递归删除目标目录。
+- **D10** 登录脚本支持 `command | macro | inline` 三种类型; inline 内容随会话持久化, 连接后逐行发送。
+- **D11** 自动提权分 `sudo` / `su`: sudo 用登录账号密码(`-S` 走 stdin)覆盖终端/监控/SFTP, 其中 SFTP 通过 `sudo sftp-server` + `NewClientPipe` 启动, 失败记录原因并回退普通权限; su 只发送终端切换序列, 需目标用户密码且无法自动校验。
+- **D12** 快速处理面板按会话存于 `SessionConfig.quickItems/quickFolders`, 写入走专用接口 `UpdateSessionQuick`(只改这两个字段), 避免整体回写会话时对凭据重复加密。
 
 ## 7. 已实现模块总览(前端入口)
 | 能力 | 入口 | 后端包 |
 | --- | --- | --- |
 | 会话/命令/宏/笔记树 | 左侧四标签 + 收藏工具栏 | store |
-| SSH/Telnet/串口/本地终端 | 标签 PaneView→TerminalView | sshx/telnetx/serialx/localterm |
-| SFTP(含直连/分屏) | SFTP 面板 | sshx.SftpListDir… |
+| SSH/Telnet/串口/本地终端 | 菜单栏/标签 PaneView→TerminalView | sshx/telnetx/serialx/localterm |
+| SFTP(含直连/分屏/软链接) | SFTP 面板 | sshx.SftpListDir… |
+| SFTP 整目录下载 / 权限归属 / 快速删除 | SFTP 右键 + 传输队列 | transfer + sshx(SftpWalkFiles/SftpChmodEx/SftpChownEx/SftpDeleteFast) |
+| 快速处理面板(每会话) | 右侧「快速」标签 | store(UpdateSessionQuick) |
+| SSH 自动提权(sudo/su) | 会话编辑 → 登录后自动提权 | sshx.ElevateShell |
 | FTP / RDP | PaneView→FtpView/RdpView | ftpx/rdpx |
 | 传输队列 | SFTP 底部队列/抽屉 | transfer |
 | 隧道管理 | 工具→SSH 隧道 | tunnelx |
 | 远程监控 / 网络工具 | 工具→远程监控/网络工具 | monitor / app(nettools) |
 | 内置服务器 | 工具→内置服务器 | serversx |
+| 凭据库 / 登录脚本 | 工具→凭据管理; 会话编辑 | crypto / store |
+| 全局设置 / 密钥管理 / 数据目录 | 设置菜单(可拖动弹窗) | store / keysx |
 | 主密码锁/指纹伪装 | 设置菜单 + CryptoGate | crypto / app |

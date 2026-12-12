@@ -7,6 +7,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"termlink/backend/model"
 	"termlink/backend/sshx"
 	"termlink/backend/transfer"
 )
@@ -26,6 +27,10 @@ func (s *sshIO) Stat(connID, remotePath string) (int64, error) {
 
 func (s *sshIO) Stream(ctx context.Context, connID, direction, localPath, remotePath string, offset int64, onProgress func(done int64) error) (int64, error) {
 	return s.m.SftpStreamCopy(ctx, connID, direction, localPath, remotePath, offset, onProgress)
+}
+
+func (s *sshIO) Walk(connID, remoteRoot string) ([]model.RemoteFile, error) {
+	return s.m.SftpWalkFiles(connID, remoteRoot)
 }
 
 // TransferRequest 启动任务入参。
@@ -55,6 +60,25 @@ func (a *App) TransferStart(req TransferRequest) (string, error) {
 	}
 	return q.Start(req.ConnID, req.SessionID, req.ServerIP, req.Direction, req.Name,
 		req.LocalPath, req.RemotePath, req.Offset)
+}
+
+// TransferDirRequest 整目录下载入参(LocalPath 为本地目标根目录)。
+type TransferDirRequest struct {
+	ConnID     string `json:"connId"`
+	SessionID  string `json:"sessionId"`
+	ServerIP   string `json:"serverIp"`
+	Name       string `json:"name"`
+	LocalPath  string `json:"localPath"`
+	RemotePath string `json:"remotePath"`
+}
+
+// TransferStartDir 启动整目录下载(递归枚举 + 聚合进度)。
+func (a *App) TransferStartDir(req TransferDirRequest) (string, error) {
+	q, err := a.getQueue()
+	if err != nil {
+		return "", err
+	}
+	return q.StartDir(req.ConnID, req.SessionID, req.ServerIP, req.RemotePath, req.LocalPath, req.Name)
 }
 
 // TransferList 任务快照。
@@ -99,6 +123,11 @@ func (a *App) TransferRemove(id string) error {
 // PickLocalFile 选择一个本地文件(返回绝对路径, 取消返回空串)。
 func (a *App) PickLocalFile(title string) (string, error) {
 	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: title})
+}
+
+// PickLocalDir 选择本地目录(整目录下载目标), 取消返回空串。
+func (a *App) PickLocalDir(title string) (string, error) {
+	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: title})
 }
 
 // PickSaveFile 选择保存位置(取消返回空串)。

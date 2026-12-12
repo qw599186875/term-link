@@ -5,6 +5,8 @@ import type {Component} from 'vue'
 export interface MenuItem {
   label?: string
   icon?: Component
+  /** 右侧快捷键提示(仅展示, 不注册按键)。 */
+  shortcut?: string
   danger?: boolean
   disabled?: boolean
   divider?: boolean
@@ -65,6 +67,7 @@ defineExpose({show, close})
         class="fixed z-[3000] min-w-[160px] rounded-lg border border-line bg-raised p-1 shadow-2xl shadow-black/50"
         :style="{left: `${x}px`, top: `${y}px`}"
         @mousedown.stop
+        @contextmenu.prevent
       >
         <template v-for="(it, i) in items" :key="i">
           <div v-if="it.divider" class="my-1 border-t border-line"/>
@@ -82,7 +85,11 @@ defineExpose({show, close})
             @click="close(); it.onClick?.()"
           >
             <component v-if="it.icon" :is="it.icon" :size="13"/>
-            {{ it.label }}
+            <span class="min-w-0 flex-1 tl-ellipsis">{{ it.label }}</span>
+            <span
+              v-if="it.shortcut"
+              class="shrink-0 pl-4 text-[11px] text-text-dim"
+            >{{ it.shortcut }}</span>
           </button>
         </template>
       </div>

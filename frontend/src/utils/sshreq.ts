@@ -19,6 +19,15 @@ type SessionConfig = {
   passwordCredentialId?: string
   privateKeyCredentialId?: string
   proxySessionId?: string
+  // 提权配置(SSH): sudo 覆盖终端/监控/SFTP, su 仅终端。
+  elevateEnabled?: boolean
+  elevateMode?: string
+  elevateUser?: string
+  elevatePassword?: string
+  elevatePasswordCredentialId?: string
+  elevateTerminal?: boolean
+  elevateMonitor?: boolean
+  elevateSftp?: boolean
 }
 
 const DEFAULT_KEEP_ALIVE_SECS = 30
@@ -43,22 +52,59 @@ export function resolveKeepAlive(s?: SessionConfig | null): {secs: number; metho
 
 export function buildSSHRequest(s?: SessionConfig | null): sshx.ConnectRequest {
   const keepAlive = resolveKeepAlive(s)
+  const ui = useUiStore()
+  const settings = ui.settings
   const creds = useCredentialStore()
-  // 会话自身填写的凭据优先, 未填时才回退到全局凭据引用。
+  const authMethod = s?.authMethod || settings?.sshDefaultAuthMethod || 'password'
+
+  // 解析顺序: 会话明文 > 会话引用的全局凭据 > 全局设置中的默认凭据。
   const pwdCred = s?.passwordCredentialId ? creds.byId(s.passwordCredentialId) : undefined
   const keyCred = s?.privateKeyCredentialId ? creds.byId(s.privateKeyCredentialId) : undefined
+  const defaultPwdCred = settings?.sshPasswordCredentialId
+    ? creds.byId(settings.sshPasswordCredentialId)
+    : undefined
+  const defaultKeyCred = settings?.sshPrivateKeyCredentialId
+    ? creds.byId(settings.sshPrivateKeyCredentialId)
+    : undefined
+
+  const password = authMethod === 'password'
+    ? (s?.password || pwdCred?.value || defaultPwdCred?.value || '')
+    : ''
+  const privateKey = authMethod === 'publickey'
+    ? (s?.privateKey || keyCred?.value || defaultKeyCred?.value || '')
+    : ''
+  const passphrase = authMethod === 'publickey'
+    ? (s?.passphrase || keyCred?.passphrase || defaultKeyCred?.passphrase || '')
+    : ''
+
+  // 提权密码: 会话明文 > 引用的全局密码凭据(不套用登录默认凭据, 避免误用)。
+  const elevateEnabled = Boolean(s?.elevateEnabled)
+  const elevateCred = s?.elevatePasswordCredentialId
+    ? creds.byId(s.elevatePasswordCredentialId)
+    : undefined
+  const elevatePassword = s?.elevatePassword || elevateCred?.value || ''
+
   return new sshx.ConnectRequest({
     host: s?.host || '',
     port: Number(s?.port || 22),
     username: s?.username || '',
-    authMethod: s?.authMethod || 'password',
-    password: s?.password || pwdCred?.value || '',
-    privateKey: s?.privateKey || keyCred?.value || '',
-    passphrase: s?.passphrase || keyCred?.passphrase || '',
+    authMethod,
+    password,
+    privateKey,
+    passphrase,
     timeoutSecs: 15,
     keepAliveSecs: keepAlive.secs,
     keepAliveMethod: keepAlive.method,
-    clientVersion: resolveClientVersion(useUiStore().settings),
-    proxySessionId: s?.proxySessionId || ''
+    // 主机密钥校验跟随全局设置(默认关闭): 关闭时不弹指纹确认, 也不读写 known_hosts。
+    verifyHostKey: settings?.verifySshHostKey === true,
+    clientVersion: resolveClientVersion(settings),
+    proxySessionId: s?.proxySessionId || '',
+    elevateEnabled,
+    elevateMode: elevateEnabled ? (s?.elevateMode || 'sudo') : '',
+    elevateUser: s?.elevateUser || '',
+    elevatePassword: elevateEnabled ? elevatePassword : '',
+    elevateTerminal: elevateEnabled && s?.elevateTerminal !== false,
+    elevateMonitor: elevateEnabled && Boolean(s?.elevateMonitor),
+    elevateSftp: elevateEnabled && Boolean(s?.elevateSftp)
   })
 }

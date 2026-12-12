@@ -2,6 +2,7 @@
 import {computed} from 'vue'
 import {Activity, ChevronRight, X} from 'lucide-vue-next'
 import {useMonitorStore} from '@/stores/monitor'
+import {useUiStore} from '@/stores/ui'
 import {fmtBytes, fmtDur, pct, clampPct} from '@/utils/monfmt'
 
 /** SSH 内容面板底部简版监控条: 展示最近一次快照, 点击进入详细监控。 */
@@ -13,8 +14,14 @@ const props = defineProps<{
 const emit = defineEmits<{detail: []; close: []}>()
 
 const monitor = useMonitorStore()
+const ui = useUiStore()
 const st = computed(() => monitor.states[props.connId])
 const snap = computed(() => st.value?.snap || null)
+
+/** 告警阈值取自全局设置(百分比), 未配置时用默认值; 磁盘保持固定 85%。 */
+const cpuAlert = computed(() => Number(ui.settings?.cpuAlertThreshold) || 80)
+const memAlert = computed(() => Number(ui.settings?.memoryAlertThreshold) || 85)
+const DISK_ALERT = 85
 
 /** 除根分区外占用最高的分区(用于快速提示多分区压力) */
 const busyDisk = computed(() => {
@@ -40,24 +47,24 @@ const busyDisk = computed(() => {
     <span class="mx-1 h-3.5 w-px shrink-0 bg-line"/>
 
     <!-- CPU -->
-    <span class="flex shrink-0 items-center gap-1" title="CPU">
+    <span class="flex shrink-0 items-center gap-1" :title="`CPU (告警阈值 ${cpuAlert}%)`">
       <span class="text-text-dim">CPU</span>
-      <span class="w-9 text-right text-text-2">{{ snap ? pct(snap.cpuPercent) : '—' }}</span>
+      <span class="w-9 text-right" :class="(snap?.cpuPercent ?? 0) > cpuAlert ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.cpuPercent) : '—' }}</span>
     </span>
     <!-- 内存 -->
-    <span class="flex shrink-0 items-center gap-1" :title="snap ? `${(snap.memUsedMb ?? 0).toFixed(0)}/${(snap.memTotalMb ?? 0).toFixed(0)} MB` : '内存'">
+    <span class="flex shrink-0 items-center gap-1" :title="snap ? `${(snap.memUsedMb ?? 0).toFixed(0)}/${(snap.memTotalMb ?? 0).toFixed(0)} MB (告警阈值 ${memAlert}%)` : '内存'">
       <span class="text-text-dim">内存</span>
-      <span class="w-9 text-right" :class="(snap?.memPercent ?? 0) > 85 ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.memPercent) : '—' }}</span>
+      <span class="w-9 text-right" :class="(snap?.memPercent ?? 0) > memAlert ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.memPercent) : '—' }}</span>
     </span>
     <!-- 磁盘(根) -->
     <span class="flex shrink-0 items-center gap-1" title="磁盘">
       <span class="text-text-dim">磁盘</span>
-      <span class="w-9 text-right" :class="(snap?.diskPercent ?? 0) > 85 ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.diskPercent) : '—' }}</span>
+      <span class="w-9 text-right" :class="(snap?.diskPercent ?? 0) > DISK_ALERT ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.diskPercent) : '—' }}</span>
     </span>
     <!-- 多分区压力提示 -->
     <span v-if="busyDisk" class="flex shrink-0 items-center gap-0.5 text-[10px] text-text-dim">
       <span class="text-text-dim">/{{ busyDisk.mount }}</span>
-      <span :class="busyDisk.percent > 85 ? 'text-danger' : 'text-warn'">{{ pct(busyDisk.percent) }}</span>
+      <span :class="busyDisk.percent > DISK_ALERT ? 'text-danger' : 'text-warn'">{{ pct(busyDisk.percent) }}</span>
     </span>
     <!-- 网络 -->
     <span class="flex shrink-0 items-center gap-1" title="网络速率(上/下行)">

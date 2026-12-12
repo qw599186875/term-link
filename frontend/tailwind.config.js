@@ -19,7 +19,13 @@ export default {
         'text-2': 'rgb(var(--tl-text-2-rgb) / <alpha-value>)',
         'text-sub': 'rgb(var(--tl-text-sub-rgb) / <alpha-value>)',
         'text-dim': 'rgb(var(--tl-text-dim-rgb) / <alpha-value>)',
-        overlay: 'rgb(var(--tl-overlay-rgb) / <alpha-value>)'
+        overlay: 'rgb(var(--tl-overlay-rgb) / <alpha-value>)',
+        'term-bg': 'rgb(var(--tl-term-bg-rgb) / <alpha-value>)',
+        'term-panel': 'rgb(var(--tl-term-panel-rgb) / <alpha-value>)',
+        'term-border': 'rgb(var(--tl-term-border-rgb) / <alpha-value>)',
+        'term-text': 'rgb(var(--tl-term-text-rgb) / <alpha-value>)',
+        'term-dim': 'rgb(var(--tl-term-dim-rgb) / <alpha-value>)',
+        'term-accent': 'rgb(var(--tl-term-accent-rgb) / <alpha-value>)'
       },
       fontSize: {
         '2xs': ['11px', '16px'],

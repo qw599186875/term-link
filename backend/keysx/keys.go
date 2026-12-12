@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	"termlink/backend/model"
 )
@@ -29,16 +30,18 @@ type Manager struct {
 	mu       sync.Mutex
 	dir      string
 	metaFile string
-	keys     []model.KeyMeta
+	// knownHostsPath 用于公钥部署时的服务端主机校验, 与 SSH 连接共用同一份 known_hosts。
+	knownHostsPath string
+	keys           []model.KeyMeta
 }
 
 // NewManager 创建管理器并加载元数据。
-func NewManager(configDir string) (*Manager, error) {
+func NewManager(configDir, knownHostsPath string) (*Manager, error) {
 	dir := filepath.Join(configDir, "keys")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	m := &Manager{dir: dir, metaFile: filepath.Join(dir, "keys.json")}
+	m := &Manager{dir: dir, metaFile: filepath.Join(dir, "keys.json"), knownHostsPath: knownHostsPath}
 	if err := m.load(); err != nil {
 		return nil, err
 	}
@@ -244,10 +247,22 @@ func (m *Manager) Deploy(req model.KeyDeployRequest) error {
 	if err != nil {
 		return err
 	}
+	// 主机密钥校验与全局设置一致: 默认跳过, 开启时要求目标主机已在 known_hosts 中。
+	var hostKeyCb ssh.HostKeyCallback = ssh.InsecureIgnoreHostKey()
+	if req.VerifyHostKey {
+		if m.knownHostsPath == "" {
+			return errors.New("keysx: known_hosts 不可用, 请先在终端连接一次并确认主机指纹")
+		}
+		cb, err := knownhosts.New(m.knownHostsPath)
+		if err != nil {
+			return fmt.Errorf("keysx: 读取 known_hosts 失败: %w", err)
+		}
+		hostKeyCb = cb
+	}
 	cfg := &ssh.ClientConfig{
 		User:            req.Username,
 		Auth:            []ssh.AuthMethod{ssh.Password(req.Password)},
-		HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error { return nil },
+		HostKeyCallback: hostKeyCb,
 	}
 	client, err := ssh.Dial("tcp", net.JoinHostPort(req.Host, fmt.Sprintf("%d", req.Port)), cfg)
 	if err != nil {
