@@ -68,6 +68,21 @@ func (s *Store) UpdateSessionQuick(id string, folders []string, items []model.Qu
 	return nil
 }
 
+// UpdateSessionMonitorPrefs 只更新监控详情页的置顶项, 不触碰凭据与其他配置。
+func (s *Store) UpdateSessionMonitorPrefs(id string, processes, services []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.sessions {
+		if s.sessions[i].ID != id {
+			continue
+		}
+		s.sessions[i].MonitorPinnedProcesses = processes
+		s.sessions[i].MonitorPinnedServices = services
+		return s.saveNamed(SessionsFile, s.sessions)
+	}
+	return nil
+}
+
 // DeleteSession 删除会话。
 func (s *Store) DeleteSession(id string) error {
 	s.mu.Lock()

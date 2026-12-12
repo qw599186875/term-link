@@ -302,6 +302,64 @@ export namespace model {
 	        this.percent = source["percent"];
 	    }
 	}
+	export class DockerContainer {
+	    id: string;
+	    name: string;
+	    image: string;
+	    state: string;
+	    status: string;
+	    runningFor: string;
+	    ports: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DockerContainer(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.image = source["image"];
+	        this.state = source["state"];
+	        this.status = source["status"];
+	        this.runningFor = source["runningFor"];
+	        this.ports = source["ports"];
+	    }
+	}
+	export class DockerListResult {
+	    available: boolean;
+	    message?: string;
+	    containers: DockerContainer[];
+	
+	    static createFrom(source: any = {}) {
+	        return new DockerListResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.available = source["available"];
+	        this.message = source["message"];
+	        this.containers = this.convertValues(source["containers"], DockerContainer);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ElevateResult {
 	    ok: boolean;
 	    message?: string;
@@ -547,6 +605,7 @@ export namespace model {
 	export class ProcessInfo {
 	    pid: number;
 	    name: string;
+	    user: string;
 	    cpu: number;
 	    mem: number;
 	    rssKb: number;
@@ -563,6 +622,7 @@ export namespace model {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.pid = source["pid"];
 	        this.name = source["name"];
+	        this.user = source["user"];
 	        this.cpu = source["cpu"];
 	        this.mem = source["mem"];
 	        this.rssKb = source["rssKb"];
@@ -605,6 +665,7 @@ export namespace model {
 	    processes: ProcessInfo[];
 	    services: ServiceInfo[];
 	    timestamp: string;
+	    unavailable?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new MonitorSnapshot(source);
@@ -644,6 +705,7 @@ export namespace model {
 	        this.processes = this.convertValues(source["processes"], ProcessInfo);
 	        this.services = this.convertValues(source["services"], ServiceInfo);
 	        this.timestamp = source["timestamp"];
+	        this.unavailable = source["unavailable"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -866,6 +928,8 @@ export namespace model {
 	    elevateSftp?: boolean;
 	    quickFolders?: string[];
 	    quickItems?: QuickItem[];
+	    monitorPinnedProcesses?: string[];
+	    monitorPinnedServices?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new SessionConfig(source);
@@ -908,6 +972,8 @@ export namespace model {
 	        this.elevateSftp = source["elevateSftp"];
 	        this.quickFolders = source["quickFolders"];
 	        this.quickItems = this.convertValues(source["quickItems"], QuickItem);
+	        this.monitorPinnedProcesses = source["monitorPinnedProcesses"];
+	        this.monitorPinnedServices = source["monitorPinnedServices"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

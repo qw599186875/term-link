@@ -211,3 +211,38 @@ func TestNoteContentTypeMigration(t *testing.T) {
 		t.Fatalf("新笔记类型未保留: %+v", byID)
 	}
 }
+
+// TestUpdateSessionMonitorPrefs 监控置顶项只更新对应字段并落盘, 重开后保持。
+func TestUpdateSessionMonitorPrefs(t *testing.T) {
+	s, _ := openTemp(t)
+	now := model.NowISO()
+	if err := s.AddSession(model.SessionConfig{
+		ID: "s1", Name: "web", Protocol: "ssh", Host: "10.0.0.1", Port: 22,
+		CreatedAt: now, UpdatedAt: now, Password: "pwd",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateSessionMonitorPrefs("s1", []string{"java", "nginx"}, []string{"sshd"}); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(Options{ConfigDir: s.ConfigDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s2.Sessions()
+	if len(got) != 1 {
+		t.Fatalf("sessions=%d", len(got))
+	}
+	if strings.Join(got[0].MonitorPinnedProcesses, ",") != "java,nginx" ||
+		strings.Join(got[0].MonitorPinnedServices, ",") != "sshd" {
+		t.Fatalf("置顶项未持久化: %+v", got[0])
+	}
+	// 其他字段不应被改动
+	if got[0].Password != "pwd" || got[0].Name != "web" {
+		t.Fatalf("置顶更新不应改动其他字段: %+v", got[0])
+	}
+	// 未知会话 id 静默忽略
+	if err := s2.UpdateSessionMonitorPrefs("missing", []string{"x"}, nil); err != nil {
+		t.Fatalf("未知会话不应报错: %v", err)
+	}
+}

@@ -1,6 +1,8 @@
 package monitor
 
 import (
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -65,13 +67,19 @@ func TestParseDfSingleFs(t *testing.T) {
 }
 
 func TestParseProcesses(t *testing.T) {
-	out := "   1     0 root     S       0.0  0.1  10000 2-03:22:00 /sbin/init\n 123    12 admin    R       2.5  1.2 200000 00:12:00 /usr/bin/top -b\n"
+	// 列: pid user comm stat pcpu pmem rss etime cmd
+	out := "   1 root     systemd  S       0.0  0.1  10000 2-03:22:00 /sbin/init splash\n" +
+		" 123 admin    top      R       2.5  1.2 200000 00:12:00 /usr/bin/top -b\n" +
+		"sh: ps: command not found\n"
 	list := parseProcesses(out)
 	if len(list) != 2 {
-		t.Fatalf("count=%d", len(list))
+		t.Fatalf("count=%d want 2(非数据行应跳过)", len(list))
 	}
 	if list[1].PID != 123 || list[1].CPU != 2.5 || list[1].RssKB != 200000 {
 		t.Fatalf("bad proc: %+v", list[1])
+	}
+	if list[1].Name != "top" || list[1].User != "admin" {
+		t.Fatalf("进程名/用户解析错误: %+v", list[1])
 	}
 	if list[1].Command != "/usr/bin/top -b" {
 		t.Fatalf("cmd=%q", list[1].Command)
@@ -116,6 +124,14 @@ func TestParseServicesNoUnitFiles(t *testing.T) {
 	}
 }
 
+func TestParseServicesIgnoresNoise(t *testing.T) {
+	// 非 systemd 系统上 systemctl 不存在时输出报错文本, 不能解析成服务。
+	units := "sh: systemctl: command not found\n"
+	if list := parseServices(units, ""); len(list) != 0 {
+		t.Fatalf("噪声输出应被过滤: %+v", list)
+	}
+}
+
 func TestCpuDelta(t *testing.T) {
 	line := "cpu  100 0 100 800 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0\n"
 	a, err := parseStat(line)
@@ -133,5 +149,52 @@ func TestCpuDelta(t *testing.T) {
 	}
 	if len(cores) != 1 || cores[0] != 100 {
 		t.Fatalf("cores=%v", cores)
+	}
+}
+
+// fakeExec 让 /proc/stat 与 meminfo 成功、其余命令失败, 模拟受限容器/权限不足。
+type fakeExec struct{ allFail bool }
+
+func (f *fakeExec) ExecOutput(_ string, cmd string) (string, error) {
+	if !f.allFail {
+		switch {
+		case strings.Contains(cmd, "/proc/stat"):
+			return "cpu  100 0 100 800 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0\n", nil
+		case strings.Contains(cmd, "meminfo"):
+			return "MemTotal: 1000000 kB\nMemAvailable: 500000 kB\n", nil
+		}
+	}
+	return "", errors.New("permission denied")
+}
+
+// TestSamplePartialUnavailable 部分指标失败时仍返回快照并标记 unavailable。
+func TestSamplePartialUnavailable(t *testing.T) {
+	m := New(&fakeExec{})
+	snap, err := m.Sample("s1", "c1")
+	if err != nil {
+		t.Fatalf("部分失败不应返回错误: %v", err)
+	}
+	if snap.MemTotalMB <= 0 {
+		t.Fatalf("内存指标应可用: %+v", snap)
+	}
+	got := map[string]bool{}
+	for _, s := range snap.Unavailable {
+		got[s] = true
+	}
+	for _, want := range []string{"disk", "inode", "network", "processes", "services", "uptime"} {
+		if !got[want] {
+			t.Fatalf("缺少 unavailable 标记 %q: %v", want, snap.Unavailable)
+		}
+	}
+	if got["cpu"] || got["memory"] {
+		t.Fatalf("可用指标不应被标记: %v", snap.Unavailable)
+	}
+}
+
+// TestSampleAllFail 所有命令失败(连接不可用)时返回错误, 由上层显示断开。
+func TestSampleAllFail(t *testing.T) {
+	m := New(&fakeExec{allFail: true})
+	if _, err := m.Sample("s1", "c1"); err == nil {
+		t.Fatal("全部失败应返回错误")
 	}
 }

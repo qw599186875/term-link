@@ -33,6 +33,12 @@ const busyDisk = computed(() => {
   }
   return top && top.percent >= 70 ? top : null
 })
+
+/** 该指标段明确不可用(无权限/无 /proc 等)时隐藏, 避免显示误导性的 0%。 */
+const unavailableSet = computed(() => new Set(snap.value?.unavailable || []))
+function hide(section: string): boolean {
+  return Boolean(snap.value) && unavailableSet.value.has(section)
+}
 </script>
 
 <template>
@@ -47,17 +53,17 @@ const busyDisk = computed(() => {
     <span class="mx-1 h-3.5 w-px shrink-0 bg-line"/>
 
     <!-- CPU -->
-    <span class="flex shrink-0 items-center gap-1" :title="`CPU (告警阈值 ${cpuAlert}%)`">
+    <span v-if="!hide('cpu')" class="flex shrink-0 items-center gap-1" :title="`CPU (告警阈值 ${cpuAlert}%)`">
       <span class="text-text-dim">CPU</span>
       <span class="w-9 text-right" :class="(snap?.cpuPercent ?? 0) > cpuAlert ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.cpuPercent) : '—' }}</span>
     </span>
     <!-- 内存 -->
-    <span class="flex shrink-0 items-center gap-1" :title="snap ? `${(snap.memUsedMb ?? 0).toFixed(0)}/${(snap.memTotalMb ?? 0).toFixed(0)} MB (告警阈值 ${memAlert}%)` : '内存'">
+    <span v-if="!hide('memory')" class="flex shrink-0 items-center gap-1" :title="snap ? `${(snap.memUsedMb ?? 0).toFixed(0)}/${(snap.memTotalMb ?? 0).toFixed(0)} MB (告警阈值 ${memAlert}%)` : '内存'">
       <span class="text-text-dim">内存</span>
       <span class="w-9 text-right" :class="(snap?.memPercent ?? 0) > memAlert ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.memPercent) : '—' }}</span>
     </span>
     <!-- 磁盘(根) -->
-    <span class="flex shrink-0 items-center gap-1" title="磁盘">
+    <span v-if="!hide('disk')" class="flex shrink-0 items-center gap-1" title="磁盘">
       <span class="text-text-dim">磁盘</span>
       <span class="w-9 text-right" :class="(snap?.diskPercent ?? 0) > DISK_ALERT ? 'text-danger' : 'text-text-2'">{{ snap ? pct(snap.diskPercent) : '—' }}</span>
     </span>
@@ -67,23 +73,23 @@ const busyDisk = computed(() => {
       <span :class="busyDisk.percent > DISK_ALERT ? 'text-danger' : 'text-warn'">{{ pct(busyDisk.percent) }}</span>
     </span>
     <!-- 网络 -->
-    <span class="flex shrink-0 items-center gap-1" title="网络速率(上/下行)">
+    <span v-if="!hide('network')" class="flex shrink-0 items-center gap-1" title="网络速率(上/下行)">
       <span class="text-text-dim">↓</span>
       <span class="shrink-0 text-text-2">{{ snap ? fmtBytes(snap.netRxRate) + '/s' : '—' }}</span>
       <span class="text-text-dim">↑</span>
       <span class="shrink-0 text-text-2">{{ snap ? fmtBytes(snap.netTxRate) + '/s' : '—' }}</span>
     </span>
     <!-- 负载 -->
-    <span class="hidden shrink-0 text-text-dim lg:inline" title="负载 1/5/15 分钟">
+    <span v-if="!hide('uptime')" class="hidden shrink-0 text-text-dim lg:inline" title="负载 1/5/15 分钟">
       {{ snap ? `负载 ${(snap.load1 ?? 0).toFixed(2)}/${(snap.load5 ?? 0).toFixed(2)}/${(snap.load15 ?? 0).toFixed(2)}` : '负载 —' }}
     </span>
     <!-- 运行时长 -->
-    <span class="hidden shrink-0 text-text-dim xl:inline">
+    <span v-if="!hide('uptime')" class="hidden shrink-0 text-text-dim xl:inline">
       运行 {{ snap ? fmtDur(snap.uptimeSecs ?? 0) : '—' }}
     </span>
 
     <!-- 迷你进度条(CPU)作视觉点缀 -->
-    <span class="ml-1 hidden h-1 w-14 shrink-0 overflow-hidden rounded bg-overlay/30 sm:block">
+    <span v-if="!hide('cpu')" class="ml-1 hidden h-1 w-14 shrink-0 overflow-hidden rounded bg-overlay/30 sm:block">
       <span class="block h-full bg-primary transition-all" :style="{width: clampPct(snap?.cpuPercent) + '%'}"/>
     </span>
 

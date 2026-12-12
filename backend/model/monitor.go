@@ -2,8 +2,10 @@ package model
 
 // ProcessInfo 远端进程信息。
 type ProcessInfo struct {
-	PID       uint32  `json:"pid"`
+	PID uint32 `json:"pid"`
+	// Name 进程名(ps comm, 不含参数); User 所属用户。
 	Name      string  `json:"name"`
+	User      string  `json:"user"`
 	CPU       float64 `json:"cpu"`
 	Mem       float64 `json:"mem"`
 	RssKB     uint64  `json:"rssKb"`
@@ -67,4 +69,7 @@ type MonitorSnapshot struct {
 	Processes        []ProcessInfo `json:"processes"`
 	Services         []ServiceInfo `json:"services"`
 	Timestamp        string        `json:"timestamp"`
+	// Unavailable 本次采样不可用的指标段(权限不足/无 /proc/非 systemd 等):
+	// cpu/memory/uptime/disk/inode/network/processes/services, 前端据此隐藏对应卡片并提示。
+	Unavailable []string `json:"unavailable,omitempty"`
 }

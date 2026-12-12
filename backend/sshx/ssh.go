@@ -576,13 +576,26 @@ func (m *ConnManager) Disconnect(connID string) {
 
 // ExecOutput 在已连接客户端上执行一次命令并返回组合输出(监控等复用)。
 // 开启 sudo 监控提权时自动以 sudo 执行, 密码经 stdin 传入, 不出现在命令行。
+// 注意: 退出码非 0 但有输出时仍返回 nil 错误(兼容只关心文本的调用方);
+// 需要区分成功/失败请用 ExecOutputChecked。
 func (m *ConnManager) ExecOutput(connID, command string) (string, error) {
+	return m.execOutput(connID, command, false)
+}
+
+// ExecOutputChecked 同 ExecOutput, 但远端命令退出码非 0 时返回错误(错误信息含输出文本),
+// 用于 docker/systemctl 等需要区分「命令失败」与「正常输出」的场景。
+func (m *ConnManager) ExecOutputChecked(connID, command string) (string, error) {
+	return m.execOutput(connID, command, true)
+}
+
+// execOutput strict=true 时对非零退出码返回错误。
+func (m *ConnManager) execOutput(connID, command string, strict bool) (string, error) {
 	h := m.get(connID)
 	if h == nil {
 		return "", errors.New("sshx: 连接不存在")
 	}
 	if h.elevMonitor && h.elevMode == modeSudo {
-		return m.execSudoOutput(h, command, true)
+		return m.execSudoOutput(h, command, true, strict)
 	}
 	h.mu.Lock()
 	client := h.client
@@ -596,7 +609,13 @@ func (m *ConnManager) ExecOutput(connID, command string) (string, error) {
 	}
 	defer sess.Close()
 	out, err := sess.CombinedOutput(command)
-	if err != nil && len(out) == 0 {
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			if strict {
+				return string(out), errors.New(msg)
+			}
+			return string(out), nil
+		}
 		return "", fmt.Errorf("sshx exec: %w", err)
 	}
 	return string(out), nil

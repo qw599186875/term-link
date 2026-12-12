@@ -1,14 +1,14 @@
 <script lang="ts" setup>
 import {computed, ref} from 'vue'
-import {Eye, Play, RefreshCw, RotateCw, Search, Square, X} from 'lucide-vue-next'
+import {Eye, Pin, Play, RefreshCw, RotateCw, Search, Square, X} from 'lucide-vue-next'
 import {NModal, useDialog, useMessage} from 'naive-ui'
 import {MonitorServiceAction, MonitorServiceStatus} from '@/bridge'
 import {model} from '../../../wailsjs/go/models'
 
 type ServiceInfo = model.ServiceInfo
 
-const props = defineProps<{services: ServiceInfo[]; connId: string}>()
-const emit = defineEmits<{changed: []}>()
+const props = defineProps<{services: ServiceInfo[]; connId: string; pins?: string[]}>()
+const emit = defineEmits<{changed: []; 'toggle-pin': [name: string]}>()
 
 const dialog = useDialog()
 const message = useMessage()
@@ -22,9 +22,12 @@ const busyKey = ref('')
 const statusOpen = ref(false)
 const statusText = ref('')
 
+/** 置顶集合: 服务名随会话持久化。 */
+const pinSet = computed(() => new Set(props.pins || []))
+
 const rows = computed(() => {
   const q = kw.value.trim().toLowerCase()
-  return props.services.filter((s) => {
+  const list = props.services.filter((s) => {
     if (q && !s.name.toLowerCase().includes(q) && !(s.description || '').toLowerCase().includes(q)) return false
     if (enabledFilter.value === 'enabled' && s.enabled !== 'enabled') return false
     if (enabledFilter.value === 'disabled' && s.enabled !== 'disabled') return false
@@ -32,7 +35,18 @@ const rows = computed(() => {
     if (activeFilter.value !== 'all' && s.activeState !== activeFilter.value) return false
     return true
   })
+  // 置顶项置前, 组内保持 systemctl 原顺序
+  return [...list].sort((a, b) => {
+    const pa = pinSet.value.has(a.name)
+    const pb = pinSet.value.has(b.name)
+    if (pa !== pb) return pa ? -1 : 1
+    return 0
+  })
 })
+
+function togglePin(s: ServiceInfo) {
+  emit('toggle-pin', s.name)
+}
 
 /** 是否允许切换开机自启(仅 enabled/disabled 可切)。 */
 function canToggle(s: ServiceInfo): boolean {
@@ -147,6 +161,7 @@ function activeBtn(s: ServiceInfo) {
 
     <!-- 表头 -->
     <div class="flex items-center gap-1.5 rounded border border-line bg-raised/60 px-2 py-1 text-[10px] text-text-dim">
+      <span class="w-4 shrink-0"/>
       <span class="min-w-0 flex-1 truncate">服务名称</span>
       <span class="w-16 shrink-0 text-center">运行状态</span>
       <span class="w-14 shrink-0 text-center">开机自启</span>
@@ -159,7 +174,14 @@ function activeBtn(s: ServiceInfo) {
         v-for="s in rows"
         :key="s.name"
         class="flex items-center gap-1.5 rounded border-b border-line/30 px-2 py-[3px] text-[11px] hover:bg-white/5"
+        :class="pinSet.has(s.name) ? 'bg-primary/5' : ''"
       >
+        <button
+          class="flex w-4 shrink-0 items-center justify-center rounded text-text-dim hover:text-primary"
+          :class="pinSet.has(s.name) ? 'text-primary' : ''"
+          :title="pinSet.has(s.name) ? '取消置顶' : '置顶该服务'"
+          @click.stop="togglePin(s)"
+        ><Pin :size="10" :fill="pinSet.has(s.name) ? 'currentColor' : 'none'"/></button>
         <span class="min-w-0 flex-1 truncate text-text-main" :title="s.description || s.name">{{ s.name }}</span>
         <span class="flex w-16 shrink-0 items-center justify-center gap-1">
           <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="stateDot(s)"/>

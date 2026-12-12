@@ -45,7 +45,8 @@ func sudoCommand(password, command string) string {
 
 // execSudoOutput 在指定连接上执行命令, elevated 且当前会话为 sudo 模式时自动提权。
 // 返回值同时包含 stdout+stderr, 便于把远端错误原样展示给用户。
-func (m *ConnManager) execSudoOutput(h *ConnHandle, command string, elevated bool) (string, error) {
+// strict=true 时非零退出码返回错误(错误信息优先取远端输出)。
+func (m *ConnManager) execSudoOutput(h *ConnHandle, command string, elevated bool, strict bool) (string, error) {
 	h.mu.Lock()
 	client := h.client
 	h.mu.Unlock()
@@ -67,7 +68,13 @@ func (m *ConnManager) execSudoOutput(h *ConnHandle, command string, elevated boo
 	defer sess.Close()
 	sess.Stdin = strings.NewReader(input)
 	out, err := sess.CombinedOutput(cmd)
-	if err != nil && len(out) == 0 {
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			if strict {
+				return string(out), errors.New(msg)
+			}
+			return string(out), nil
+		}
 		return "", fmt.Errorf("sshx exec: %w", err)
 	}
 	return string(out), nil
@@ -96,7 +103,7 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 	}
 	if h.elevMode == modeSudo {
 		// 预校验: 密码错误/无 sudo 权限时直接告知, 避免把密码白写进终端
-		if out, err := m.execSudoOutput(h, "true", true); err != nil {
+		if out, err := m.execSudoOutput(h, "true", true, true); err != nil {
 			msg := strings.TrimSpace(out)
 			if msg == "" {
 				msg = err.Error()

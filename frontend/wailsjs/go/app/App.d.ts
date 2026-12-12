@@ -77,6 +77,12 @@ export function DeleteFolder(arg1:string):Promise<void>;
 
 export function DeleteSession(arg1:string):Promise<void>;
 
+export function DockerAction(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function DockerList(arg1:string):Promise<model.DockerListResult>;
+
+export function DockerLogs(arg1:string,arg2:string,arg3:number):Promise<string>;
+
 export function ExportAllData():Promise<string>;
 
 export function ExportAllDataToFile():Promise<string>;
@@ -368,5 +374,7 @@ export function TunnelUpdate(arg1:model.TunnelConfig):Promise<void>;
 export function UpdateFolder(arg1:model.SessionFolder):Promise<void>;
 
 export function UpdateSession(arg1:model.SessionConfig):Promise<void>;
+
+export function UpdateSessionMonitorPrefs(arg1:string,arg2:Array<string>,arg3:Array<string>):Promise<void>;
 
 export function UpdateSessionQuick(arg1:string,arg2:Array<string>,arg3:Array<model.QuickItem>):Promise<void>;

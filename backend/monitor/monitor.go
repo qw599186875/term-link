@@ -31,73 +31,127 @@ func (m *Monitor) run(connID, cmd string) (string, error) {
 }
 
 // Sample 采集一次完整快照(约需执行多次命令, 采样间隔 300ms 计算速率)。
+// 各指标段独立兜底: 无 /proc 读权限、非 Linux、非 systemd 时只标记 Unavailable,
+// 不整体失败; 只有所有命令都失败(连接已断)才返回错误。
 func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, error) {
 	snap := &model.MonitorSnapshot{SessionID: sessionID, Timestamp: time.Now().UTC().Format(time.RFC3339)}
+	markUnavailable := func(section string) {
+		snap.Unavailable = append(snap.Unavailable, section)
+	}
+	okRuns := 0
+	var firstErr error
+	run := func(cmd string) (string, error) {
+		out, err := m.run(connID, cmd)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			return "", err
+		}
+		okRuns++
+		return out, nil
+	}
 
 	// ---- CPU ----
 	cpu1, err := m.readCPULines(connID)
 	if err != nil {
-		return nil, err
+		markUnavailable("cpu")
+	} else {
+		okRuns++
+		time.Sleep(300 * time.Millisecond)
+		cpu2, err := m.readCPULines(connID)
+		if err != nil {
+			markUnavailable("cpu")
+		} else {
+			okRuns++
+			snap.CPUPercent, snap.CPUCores = cpuDelta(cpu1, cpu2)
+		}
 	}
-	time.Sleep(300 * time.Millisecond)
-	cpu2, err := m.readCPULines(connID)
-	if err != nil {
-		return nil, err
-	}
-	snap.CPUPercent, snap.CPUCores = cpuDelta(cpu1, cpu2)
 
 	// ---- 内存 ----
-	mem, err := m.run(connID, "cat /proc/meminfo")
-	if err != nil {
-		return nil, err
+	if mem, err := run("cat /proc/meminfo"); err != nil {
+		markUnavailable("memory")
+	} else {
+		snap.MemTotalMB, snap.MemUsedMB, snap.MemAvailableMB, snap.MemBuffersMB, snap.MemCachedMB,
+			snap.MemSwapTotalMB, snap.MemSwapUsedMB, snap.MemPercent, snap.MemSwapPercent = parseMeminfo(mem)
+		if snap.MemTotalMB <= 0 {
+			markUnavailable("memory")
+		}
 	}
-	snap.MemTotalMB, snap.MemUsedMB, snap.MemAvailableMB, snap.MemBuffersMB, snap.MemCachedMB,
-		snap.MemSwapTotalMB, snap.MemSwapUsedMB, snap.MemPercent, snap.MemSwapPercent = parseMeminfo(mem)
 
 	// ---- 负载与运行时长 ----
-	up, err := m.run(connID, "cat /proc/uptime /proc/loadavg")
-	if err == nil {
+	if up, err := run("cat /proc/uptime /proc/loadavg"); err != nil {
+		markUnavailable("uptime")
+	} else {
 		snap.UptimeSecs, snap.Load1, snap.Load5, snap.Load15 = parseUptimeLoad(up)
 	}
 
 	// ---- 磁盘(全部本地文件系统 + 根分区 inode) ----
-	df, err := m.run(connID, "df -kPT 2>/dev/null")
-	if err == nil {
+	if df, err := run("df -kPT 2>/dev/null"); err != nil {
+		markUnavailable("disk")
+	} else {
 		tot, usedGb, diskPct, disks := parseDfAll(df)
 		snap.DiskTotalGB, snap.DiskUsedGB, snap.DiskPercent = tot, usedGb, diskPct
 		snap.Disks = disks
+		if snap.DiskTotalGB <= 0 {
+			markUnavailable("disk")
+		}
 	}
-	dfi, err := m.run(connID, "df -iP / 2>/dev/null")
-	if err == nil {
+	if dfi, err := run("df -iP / 2>/dev/null"); err != nil {
+		markUnavailable("inode")
+	} else {
 		iUsed, iTot, iPct := parseRootInode(dfi)
 		snap.DiskInodeUsed, snap.DiskInodeTotal = uint64(iUsed), uint64(iTot)
 		snap.DiskInodePercent = iPct
+		if iTot <= 0 {
+			markUnavailable("inode")
+		}
 	}
 
 	// ---- 网络(两次采样算速率) ----
-	n1, err := m.run(connID, "awk '{srx+=$2; stx+=$10} END {print srx, stx}' /proc/net/dev")
-	if err == nil {
+	netCmd := "awk '{srx+=$2; stx+=$10} END {print srx, stx}' /proc/net/dev 2>/dev/null"
+	if n1, err := run(netCmd); err != nil {
+		markUnavailable("network")
+	} else {
 		time.Sleep(300 * time.Millisecond)
-		n2, err2 := m.run(connID, "awk '{srx+=$2; stx+=$10} END {print srx, stx}' /proc/net/dev")
-		if err2 == nil {
+		if n2, err := run(netCmd); err != nil {
+			markUnavailable("network")
+		} else {
 			snap.NetRxTotal, snap.NetTxTotal, snap.NetRxRate, snap.NetTxRate = netDelta(n1, n2, 300)
 		}
 	}
 
-	// ---- 进程(CPU 降序前 60) ----
-	ps, err := m.run(connID, "ps -eo pid,ppid,user,stat,pcpu,pmem,rss,etime,cmd --no-headers 2>/dev/null | head -n 60")
-	if err == nil {
+	// ---- 进程(按 CPU 降序由 ps 排序, 取前 60) ----
+	if ps, err := run("ps -eo pid,user,comm,stat,pcpu,pmem,rss,etime,cmd --no-headers 2>/dev/null | head -n 60"); err != nil {
+		markUnavailable("processes")
+	} else {
 		snap.Processes = parseProcesses(ps)
+		if len(snap.Processes) == 0 {
+			markUnavailable("processes")
+		}
 	}
 
 	// ---- systemd 服务(运行状态 + 开机自启) ----
-	svc, err := m.run(connID, "systemctl list-units --type=service --no-pager --no-legend 2>/dev/null | head -n 120")
-	enabled := ""
-	if err == nil {
-		enabled, err = m.run(connID, "systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null")
-	}
-	if err == nil {
+	svc, err := run("systemctl list-units --type=service --no-pager --no-legend 2>/dev/null | head -n 120")
+	if err != nil {
+		markUnavailable("services")
+	} else {
+		enabled, eerr := run("systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null")
+		if eerr != nil {
+			enabled = ""
+		}
 		snap.Services = parseServices(svc, enabled)
+		if len(snap.Services) == 0 {
+			markUnavailable("services")
+		}
+	}
+
+	// 一条命令都没成功: 视为连接不可用, 交由上层显示连接错误而不是空指标。
+	if okRuns == 0 {
+		if firstErr == nil {
+			firstErr = fmt.Errorf("监控采集失败: 无法读取远端指标")
+		}
+		return nil, firstErr
 	}
 	return snap, nil
 }
@@ -355,6 +409,8 @@ func netDelta(a, b string, ms uint64) (rxTotal, txTotal, rxRate, txRate uint64) 
 	return
 }
 
+// parseProcesses 解析 `ps -eo pid,user,comm,stat,pcpu,pmem,rss,etime,cmd` 输出。
+// comm 为进程名(不含参数), user 为所属用户; 非数据行(命令不存在的报错等)直接跳过。
 func parseProcesses(out string) []model.ProcessInfo {
 	var list []model.ProcessInfo
 	sc := bufio.NewScanner(strings.NewReader(out))
@@ -367,9 +423,12 @@ func parseProcesses(out string) []model.ProcessInfo {
 		if len(f) < 8 {
 			continue
 		}
-		pid, _ := strconv.ParseUint(f[0], 10, 32)
-		ppid, _ := strconv.ParseUint(f[1], 10, 32)
-		user := f[2]
+		pid, err := strconv.ParseUint(f[0], 10, 32)
+		if err != nil {
+			continue
+		}
+		user := f[1]
+		comm := f[2]
 		state := f[3]
 		cpu, _ := strconv.ParseFloat(f[4], 64)
 		mem, _ := strconv.ParseFloat(f[5], 64)
@@ -379,9 +438,8 @@ func parseProcesses(out string) []model.ProcessInfo {
 		if len(cmd) > 200 {
 			cmd = cmd[:200]
 		}
-		_ = ppid
 		list = append(list, model.ProcessInfo{
-			PID: uint32(pid), Name: user, CPU: cpu, Mem: mem, RssKB: rss,
+			PID: uint32(pid), Name: comm, User: user, CPU: cpu, Mem: mem, RssKB: rss,
 			State: state, Elapsed: elapsed, Command: cmd,
 		})
 	}
@@ -417,6 +475,7 @@ func parseUnitFileStates(out string) map[string]string {
 }
 
 // parseServices 合并 `systemctl list-units`(运行态) 与 `list-unit-files`(自启态) 两个来源。
+// 只接受以 .service 结尾的 unit 行, 过滤 "systemctl: not found" 等噪声输出。
 func parseServices(out, unitFiles string) []model.ServiceInfo {
 	enabledMap := parseUnitFileStates(unitFiles)
 	var list []model.ServiceInfo
@@ -427,7 +486,7 @@ func parseServices(out, unitFiles string) []model.ServiceInfo {
 			continue
 		}
 		f := strings.Fields(line)
-		if len(f) < 4 {
+		if len(f) < 4 || !strings.HasSuffix(f[0], ".service") {
 			continue
 		}
 		name := parseServiceUnitName(f[0])

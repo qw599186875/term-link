@@ -103,6 +103,11 @@ type SessionConfig struct {
 	// QuickFolders/QuickItems 本会话右侧“快速处理”面板的树形数据。
 	QuickFolders []string    `json:"quickFolders,omitempty"`
 	QuickItems   []QuickItem `json:"quickItems,omitempty"`
+
+	// MonitorPinnedProcesses/MonitorPinnedServices 远程监控详情页的置顶项(进程名/服务名),
+	// 随会话持久化, 下次打开监控时置顶内容保持最上方。
+	MonitorPinnedProcesses []string `json:"monitorPinnedProcesses,omitempty"`
+	MonitorPinnedServices  []string `json:"monitorPinnedServices,omitempty"`
 }
 
 // SessionFolder 会话文件夹(folders.json)。

@@ -130,6 +130,18 @@ export function DeleteSession(arg1) {
   return window['go']['app']['App']['DeleteSession'](arg1);
 }
 
+export function DockerAction(arg1, arg2, arg3) {
+  return window['go']['app']['App']['DockerAction'](arg1, arg2, arg3);
+}
+
+export function DockerList(arg1) {
+  return window['go']['app']['App']['DockerList'](arg1);
+}
+
+export function DockerLogs(arg1, arg2, arg3) {
+  return window['go']['app']['App']['DockerLogs'](arg1, arg2, arg3);
+}
+
 export function ExportAllData() {
   return window['go']['app']['App']['ExportAllData']();
 }
@@ -712,6 +724,10 @@ export function UpdateFolder(arg1) {
 
 export function UpdateSession(arg1) {
   return window['go']['app']['App']['UpdateSession'](arg1);
+}
+
+export function UpdateSessionMonitorPrefs(arg1, arg2, arg3) {
+  return window['go']['app']['App']['UpdateSessionMonitorPrefs'](arg1, arg2, arg3);
 }
 
 export function UpdateSessionQuick(arg1, arg2, arg3) {

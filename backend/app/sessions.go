@@ -50,6 +50,11 @@ func (a *App) UpdateSessionQuick(id string, folders []string, items []model.Quic
 	return a.store.UpdateSessionQuick(id, folders, items)
 }
 
+// UpdateSessionMonitorPrefs 仅保存监控详情页的置顶项(进程名/服务名), 不改动凭据等字段。
+func (a *App) UpdateSessionMonitorPrefs(id string, processes, services []string) error {
+	return a.store.UpdateSessionMonitorPrefs(id, processes, services)
+}
+
 // DeleteSession 删除会话 = 移入回收站(可从回收站还原或彻底删除)。
 // 收藏引用保留, 彻底删除回收站条目时才清理。
 func (a *App) DeleteSession(id string) error {
