@@ -141,12 +141,17 @@ type TerminalCommandTip struct {
 	Desc  string `json:"desc"`
 }
 
-// DefaultTerminalHighlights 内置高亮规则(日志级别与 IP), 可在设置中增删改。
+// DefaultTerminalHighlights 内置高亮规则(日志级别/凭据/连接串/中文提示与 IP), 可在设置中增删改。
+// 注意: 关键字不加前后词边界, 以便命中 RuntimeException、SQLException 等复合类名;
+// (?i) 为 Go 风格行内标志, 前端会转换为 JS 的 i 标志。
 func DefaultTerminalHighlights() []TerminalHighlightRule {
 	return []TerminalHighlightRule{
-		{ID: "builtin-error", Pattern: `(?i)\b(error|exception|fatal|panic|traceback|failed|failure)\b`, Regex: true, Color: "#F87171", Enabled: true},
-		{ID: "builtin-warn", Pattern: `(?i)\bwarn(ing)?\b`, Regex: true, Color: "#FBBF24", Enabled: true},
-		{ID: "builtin-info", Pattern: `(?i)\binfo\b`, Regex: true, Color: "#38BDF8", Enabled: true},
+		{ID: "builtin-error", Pattern: `(?i)(exception|error|fatal|panic|traceback|fail(ed|ure)?|denied|refused|timed?[ _-]?out|abort(ed)?|deadlock|leak(ed|ing)?|out of memory|no space|disk full|permission denied|disconnect(ed)?|异常|错误|失败|超时|拒绝|锁定|崩溃|无法|不能)`, Regex: true, Color: "#F87171", Enabled: true},
+		{ID: "builtin-warn", Pattern: `(?i)(warn(ing)?|deprecated|retry(ing)?|slow|degraded|警告|重试|降级|缓慢)`, Regex: true, Color: "#FBBF24", Enabled: true},
+		{ID: "builtin-info", Pattern: `(?i)(info|notice|debug|trace|verbose)`, Regex: true, Color: "#38BDF8", Enabled: true},
+		{ID: "builtin-success", Pattern: `(?i)(success(ful(ly)?)?|succeed(ed)?|\bok\b|done\b|成功|完成|正常)`, Regex: true, Color: "#34D399", Enabled: true},
+		{ID: "builtin-credential", Pattern: `(?i)(username|user(name)?|passwd|password|passphrase|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth\b|用户名|用户|密码|口令|密钥|凭据|账号|权限|授权)`, Regex: true, Color: "#FB923C", Enabled: true},
+		{ID: "builtin-url", Pattern: `(?i)(jdbc:[a-z0-9]+://|mongodb://|redis://|mysql://|postgres(ql)?://|https?://|ftp://|ssh://)`, Regex: true, Color: "#22D3EE", Enabled: true},
 		{ID: "builtin-ip", Pattern: `\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`, Regex: true, Color: "#C084FC", Enabled: true},
 	}
 }

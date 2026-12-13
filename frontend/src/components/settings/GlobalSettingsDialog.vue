@@ -11,7 +11,7 @@ import {GetSettings, SaveSettings} from '@/bridge'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
 import {TERMINAL_THEMES, resolveTerminalTheme} from '@/theme/terminalThemes'
-import {HIGHLIGHT_COLORS, cloneDefaultRules, validateRegexRule} from '@/utils/terminalHighlight'
+import {HIGHLIGHT_COLORS, cloneDefaultRules, syncDefaultRules, validateRegexRule} from '@/utils/terminalHighlight'
 import {model} from '../../../wailsjs/go/models'
 
 const props = defineProps<{
@@ -146,6 +146,12 @@ function removeHighlightRule(index: number) {
 function restoreHighlightDefaults() {
   if (!draft.value) return
   draft.value.terminalHighlights = cloneDefaultRules()
+}
+
+/** 同步内置规则: 补齐新增类别并刷新内置关键字, 保留自定义规则与启用状态。 */
+function syncHighlightDefaults() {
+  if (!draft.value) return
+  draft.value.terminalHighlights = syncDefaultRules(draft.value.terminalHighlights || [])
 }
 
 /** 新增自定义命令提示(与内置命令库合并使用)。 */
@@ -323,7 +329,19 @@ function endDrag() {
               <div class="text-[11px] font-semibold text-text-sub">输出高亮</div>
               <n-switch v-model:value="draft.terminalHighlightEnabled" size="small"/>
               <span class="text-[10px] text-text-dim">关键字/正则着色, 仅作用于 SSH 终端最近输出</span>
-              <n-button class="ml-auto" size="tiny" quaternary @click="restoreHighlightDefaults">恢复内置</n-button>
+              <n-button
+                class="ml-auto"
+                size="tiny"
+                quaternary
+                title="补齐/更新内置规则, 保留自定义规则与启用状态"
+                @click="syncHighlightDefaults"
+              >同步内置</n-button>
+              <n-button
+                size="tiny"
+                quaternary
+                title="把规则列表重置为内置默认(自定义规则会被移除)"
+                @click="restoreHighlightDefaults"
+              >恢复内置</n-button>
             </div>
             <div v-if="draft.terminalHighlightEnabled" class="space-y-1">
               <div

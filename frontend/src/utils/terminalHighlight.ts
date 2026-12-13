@@ -7,16 +7,45 @@ export type HighlightRule = model.TerminalHighlightRule
 export const DEFAULT_HIGHLIGHT_RULES: HighlightRule[] = [
   new model.TerminalHighlightRule({
     id: 'builtin-error',
-    pattern: '(?i)\\b(error|exception|fatal|panic|traceback|failed|failure)\\b',
+    pattern: '(?i)(exception|error|fatal|panic|traceback|fail(ed|ure)?|denied|refused|timed?[ _-]?out|abort(ed)?|deadlock|leak(ed|ing)?|out of memory|no space|disk full|permission denied|disconnect(ed)?|异常|错误|失败|超时|拒绝|锁定|崩溃|无法|不能)',
     regex: true,
     color: '#F87171',
     enabled: true
   }),
   new model.TerminalHighlightRule({
-    id: 'builtin-warn', pattern: '(?i)\\bwarn(ing)?\\b', regex: true, color: '#FBBF24', enabled: true
+    id: 'builtin-warn',
+    pattern: '(?i)(warn(ing)?|deprecated|retry(ing)?|slow|degraded|警告|重试|降级|缓慢)',
+    regex: true,
+    color: '#FBBF24',
+    enabled: true
   }),
   new model.TerminalHighlightRule({
-    id: 'builtin-info', pattern: '(?i)\\binfo\\b', regex: true, color: '#38BDF8', enabled: true
+    id: 'builtin-info',
+    pattern: '(?i)(info|notice|debug|trace|verbose)',
+    regex: true,
+    color: '#38BDF8',
+    enabled: true
+  }),
+  new model.TerminalHighlightRule({
+    id: 'builtin-success',
+    pattern: '(?i)(success(ful(ly)?)?|succeed(ed)?|\\bok\\b|done\\b|成功|完成|正常)',
+    regex: true,
+    color: '#34D399',
+    enabled: true
+  }),
+  new model.TerminalHighlightRule({
+    id: 'builtin-credential',
+    pattern: '(?i)(username|user(name)?|passwd|password|passphrase|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth\\b|用户名|用户|密码|口令|密钥|凭据|账号|权限|授权)',
+    regex: true,
+    color: '#FB923C',
+    enabled: true
+  }),
+  new model.TerminalHighlightRule({
+    id: 'builtin-url',
+    pattern: '(?i)(jdbc:[a-z0-9]+://|mongodb://|redis://|mysql://|postgres(ql)?://|https?://|ftp://|ssh://)',
+    regex: true,
+    color: '#22D3EE',
+    enabled: true
   }),
   new model.TerminalHighlightRule({
     id: 'builtin-ip',
@@ -29,7 +58,7 @@ export const DEFAULT_HIGHLIGHT_RULES: HighlightRule[] = [
 
 /** 设置页可选高亮色(xterm decoration 仅支持 #RRGGBB)。 */
 export const HIGHLIGHT_COLORS = [
-  '#F87171', '#FB923C', '#FBBF24', '#34D399', '#38BDF8', '#60A5FA', '#C084FC', '#F472B6', '#E5E7EB'
+  '#F87171', '#FB923C', '#FBBF24', '#34D399', '#38BDF8', '#22D3EE', '#60A5FA', '#C084FC', '#F472B6', '#E5E7EB'
 ]
 
 /** 深拷贝内置规则, 避免设置页编辑污染常量。 */
@@ -37,12 +66,31 @@ export function cloneDefaultRules(): HighlightRule[] {
   return DEFAULT_HIGHLIGHT_RULES.map((r) => new model.TerminalHighlightRule({...r}))
 }
 
+/**
+ * 同步内置规则: 追加缺失的内置 ID, 并用最新内置内容刷新同名内置规则(保留用户的启用/禁用状态),
+ * 自定义规则原样保留。用于老配置升级后拿到更新过的关键字, 不必「恢复内置」丢掉自定义规则。
+ */
+export function syncDefaultRules(existing: HighlightRule[]): HighlightRule[] {
+  const list = [...(existing || [])]
+  const indexById = new Map<string, number>()
+  list.forEach((r, i) => indexById.set(r.id, i))
+  for (const d of DEFAULT_HIGHLIGHT_RULES) {
+    const i = indexById.get(d.id)
+    if (i === undefined) {
+      list.push(new model.TerminalHighlightRule({...d}))
+      continue
+    }
+    list[i] = new model.TerminalHighlightRule({...d, enabled: list[i].enabled !== false})
+  }
+  return list
+}
+
 /* ---------------- 输出高亮实现 ---------------- */
 
 /** 单次回扫行数上限(仅最近内容着色, 切换规则时也只回扫这些行)。 */
 const MAX_SCAN_LINES = 200
-/** 单行最多着色处数(跨规则共享), 防止刷屏行占用过多 decoration。 */
-const MAX_HITS_PER_LINE = 4
+/** 单行最多着色处数(跨规则共享): 配置行可能同时有账号/密码/URL/IP, 放宽到 8。 */
+const MAX_HITS_PER_LINE = 8
 
 interface CompiledRule {
   re: RegExp | null

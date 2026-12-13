@@ -47,8 +47,23 @@ func TestOpenDefaults(t *testing.T) {
 	if st.TerminalTheme != "termlink" {
 		t.Fatalf("默认终端主题错误: %q", st.TerminalTheme)
 	}
-	if !st.TerminalHighlightEnabled || len(st.TerminalHighlights) != 4 {
+	if !st.TerminalHighlightEnabled || len(st.TerminalHighlights) != 7 {
 		t.Fatalf("默认高亮规则错误: enabled=%v rules=%d", st.TerminalHighlightEnabled, len(st.TerminalHighlights))
+	}
+	// 内置规则 ID 必须齐全(前端「补充内置」按 ID 合并, 缺项会导致升级后不补齐)。
+	wantIDs := map[string]bool{
+		"builtin-error": false, "builtin-warn": false, "builtin-info": false, "builtin-success": false,
+		"builtin-credential": false, "builtin-url": false, "builtin-ip": false,
+	}
+	for _, r := range st.TerminalHighlights {
+		if _, ok := wantIDs[r.ID]; ok {
+			wantIDs[r.ID] = true
+		}
+	}
+	for id, hit := range wantIDs {
+		if !hit {
+			t.Fatalf("默认高亮规则缺少 %s", id)
+		}
 	}
 	if !st.TerminalCompletionEnabled {
 		t.Fatal("默认应启用命令/路径提示")
@@ -62,6 +77,45 @@ func TestOpenDefaults(t *testing.T) {
 	// 二次打开幂等(不重复注入)
 	if _, err := Open(Options{ConfigDir: s.ConfigDir()}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestMigrateTerminalHighlights 老配置升级: 旧默认模式应被替换为新版, 新增类别补齐, 自定义规则保留。
+func TestMigrateTerminalHighlights(t *testing.T) {
+	s, _ := openTemp(t)
+	st := s.Settings()
+	st.TerminalHighlights = []model.TerminalHighlightRule{
+		{ID: "builtin-error", Pattern: `(?i)\b(error|exception|fatal|panic|traceback|failed|failure)\b`, Regex: true, Color: "#F87171", Enabled: true},
+		{ID: "builtin-warn", Pattern: `(?i)\bwarn(ing)?\b`, Regex: true, Color: "#FBBF24", Enabled: true},
+		{ID: "builtin-info", Pattern: `(?i)\binfo\b`, Regex: true, Color: "#38BDF8", Enabled: true},
+		{ID: "builtin-ip", Pattern: `\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`, Regex: true, Color: "#C084FC", Enabled: true},
+		{ID: "custom-1", Pattern: "my-key", Regex: false, Color: "#F472B6", Enabled: true},
+	}
+	if err := s.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+
+	s2, err := Open(Options{ConfigDir: s.ConfigDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s2.Settings().TerminalHighlights
+	if len(got) != 8 {
+		t.Fatalf("升级后应为 8 条(7 内置 + 1 自定义), 得到 %d", len(got))
+	}
+	byID := make(map[string]model.TerminalHighlightRule, len(got))
+	for _, r := range got {
+		byID[r.ID] = r
+	}
+	// 旧默认被替换: 新模式不再带前后词边界, 可命中 RuntimeException
+	if !strings.Contains(byID["builtin-error"].Pattern, "exception") || strings.Contains(byID["builtin-error"].Pattern, `\b(exception`) {
+		t.Fatalf("builtin-error 未升级: %s", byID["builtin-error"].Pattern)
+	}
+	if _, ok := byID["builtin-credential"]; !ok {
+		t.Fatal("应补齐 builtin-credential")
+	}
+	if byID["custom-1"].Pattern != "my-key" {
+		t.Fatalf("自定义规则被改动: %+v", byID["custom-1"])
 	}
 }
 

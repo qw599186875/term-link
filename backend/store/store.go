@@ -169,6 +169,10 @@ func (s *Store) loadAll() {
 	if _, err := s.loadNamed(SettingsFile, &s.settings); err != nil {
 		s.settings = model.DefaultAppSettings()
 	}
+	// 终端高亮内置规则平滑升级: 补齐新增类别, 未被改动过的旧默认模式换成新版。
+	if migrateTerminalHighlights(&s.settings) {
+		_ = s.saveNamed(SettingsFile, s.settings)
+	}
 	// commands(命令库)
 	cmds := s.loadCommands()
 	if cmds == nil {
@@ -197,6 +201,41 @@ func (s *Store) loadAll() {
 	s.servers = srv
 
 	s.loadTransferHistory()
+}
+
+// legacyHighlightPatterns 旧版内置高亮模式: 命中说明该条从未被用户改过, 可安全升级为新版。
+var legacyHighlightPatterns = map[string]string{
+	"builtin-error": `(?i)\b(error|exception|fatal|panic|traceback|failed|failure)\b`,
+	"builtin-warn":  `(?i)\bwarn(ing)?\b`,
+	"builtin-info":  `(?i)\binfo\b`,
+}
+
+// migrateTerminalHighlights 升级终端高亮内置规则:
+//   - 缺失的内置类别(如 success/credential/url)追加到列表末尾;
+//   - 内容仍是旧默认模式的内置规则替换为新默认, 用户改过的规则与自定义规则保持原样。
+//
+// 返回是否有改动(由调用方决定是否落盘)。
+func migrateTerminalHighlights(st *model.AppSettings) bool {
+	defs := model.DefaultTerminalHighlights()
+	index := make(map[string]int, len(st.TerminalHighlights))
+	for i, r := range st.TerminalHighlights {
+		index[r.ID] = i
+	}
+	changed := false
+	for _, d := range defs {
+		if i, ok := index[d.ID]; ok {
+			old, isLegacy := legacyHighlightPatterns[d.ID]
+			if isLegacy && st.TerminalHighlights[i].Pattern == old {
+				st.TerminalHighlights[i] = d
+				changed = true
+			}
+			continue
+		}
+		st.TerminalHighlights = append(st.TerminalHighlights, d)
+		index[d.ID] = len(st.TerminalHighlights) - 1
+		changed = true
+	}
+	return changed
 }
 
 // persist 供测试确认内存同步落盘。
