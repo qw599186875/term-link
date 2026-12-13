@@ -2,7 +2,7 @@
 import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {
   ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, FolderDown, Link2, Pencil, Plus,
-  RefreshCw, Shield, ShieldAlert, Star, Trash2, Upload, UserCog, X, Zap
+  RefreshCw, Shield, ShieldAlert, ShieldCheck, Star, Trash2, Upload, UserCog, X, Zap
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
@@ -420,8 +420,8 @@ async function downloadFolder(e: FileEntry) {
 /* ---- 权限/归属对话框(标题栏可拖动, 支持递归与目录组继承) ---- */
 const attrShow = ref(false)
 const attrEntry = ref<FileEntry | null>(null)
-const attrTab = ref<'perm' | 'owner'>('perm')
-function openAttr(e: FileEntry, t: 'perm' | 'owner') {
+const attrTab = ref<'perm' | 'special' | 'owner'>('perm')
+function openAttr(e: FileEntry, t: 'perm' | 'special' | 'owner') {
   if (!connId.value) return message.warning('连接尚未建立')
   attrEntry.value = e
   attrTab.value = t
@@ -522,6 +522,12 @@ function ctxMenu(e: MouseEvent, entry: FileEntry) {
     icon: Shield,
     disabled: entry.isSymlink,
     onClick: () => openAttr(entry, 'perm')
+  })
+  items.push({
+    label: '设置特殊位',
+    icon: ShieldCheck,
+    disabled: entry.isSymlink,
+    onClick: () => openAttr(entry, 'special')
   })
   items.push({
     label: '修改归属',
@@ -952,6 +958,7 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
     <SftpAttrDialog
       v-model:show="attrShow"
       :conn-id="connId"
+      :session-id="props.sessionId"
       :entry="attrEntry"
       :initial-tab="attrTab"
       @applied="refresh"

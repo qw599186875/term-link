@@ -7,16 +7,21 @@
  */
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NInput, NModal, useMessage} from 'naive-ui'
-import {Folder, Shield, UserCog} from 'lucide-vue-next'
+import {Folder, Shield, ShieldCheck, UserCog} from 'lucide-vue-next'
 import {model} from '../../../wailsjs/go/models'
-import {SftpChmodEx, SftpChownEx} from '@/bridge'
+import {ClipboardSetText, SftpChmodEx, SftpChownEx} from '@/bridge'
+import {useTabStore} from '@/stores/tab'
+import type {TabPane} from '@/stores/tab'
+import {execRawOnPane, paneEngine} from '@/utils/exec'
 
 type FileEntry = model.FileEntry
-type AttrTab = 'perm' | 'owner'
+type AttrTab = 'perm' | 'special' | 'owner'
 
 const props = defineProps<{
   show: boolean
   connId: string
+  /** 所属会话 id: 找不到同 connId 的终端时, 用它在同会话里定位可发送的终端窗格。 */
+  sessionId?: string
   entry: FileEntry | null
   /** 打开时默认停留的页签。 */
   initialTab?: AttrTab
@@ -53,6 +58,8 @@ function endDrag() {
 
 /* ---- 权限模型: special(4 位八进制首位) + u/g/o 各 3 位 ---- */
 const perm = reactive({special: 0, u: 7, g: 5, o: 5})
+/** 打开时的特殊位原始值: 用于生成「+s / -s」形式的预设命令。 */
+const baseSpecial = ref(0)
 const octalText = ref('755')
 
 function fmtOctal(): string {
@@ -139,6 +146,83 @@ const isDir = computed(() => {
 /** 目录显示组继承, 文件不适用(setgid 只对目录有意义)。 */
 const showInherit = computed(() => isDir.value)
 
+/* ---- 特殊位: 预设命令(只改特殊位, rwx 原样保留) ---- */
+/** 单引号包裹远端路径, 避免空格/特殊字符被 shell 拆开。 */
+function shellQuote(s: string): string {
+  return `'${(s || '').replace(/'/g, "'\\''")}'`
+}
+
+/** 只描述本次特殊位变化(+s/-s); 无变化返回空串。 */
+function specialSymbolic(): string {
+  const parts: string[] = []
+  const bit = (mask: number, who: string, ch: string) => {
+    const on = hasSpecial(mask)
+    const was = (baseSpecial.value & mask) !== 0
+    if (on && !was) parts.push(`${who}+${ch}`)
+    else if (!on && was) parts.push(`${who}-${ch}`)
+  }
+  bit(4, 'u', 's')
+  bit(2, 'g', 's')
+  bit(1, 'o', 't')
+  return parts.join(',')
+}
+
+const presetCommands = computed(() => {
+  const p = shellQuote(props.entry?.path || '')
+  const list: {label: string; text: string}[] = []
+  const sym = specialSymbolic()
+  // 只改特殊位: 符号模式不触碰 rwx, 最贴合“SFTP 没权限时手动执行”
+  if (sym) {
+    list.push({
+      label: recursive.value ? '递归 chmod(只改特殊位)' : 'chmod(只改特殊位)',
+      text: `chmod ${recursive.value ? '-R ' : ''}${sym} ${p}`
+    })
+  }
+  // 数值模式: 含当前 rwx, 便于直接复制到 root 终端执行
+  list.push({
+    label: recursive.value ? '递归 chmod(含当前 rwx)' : 'chmod(含当前 rwx)',
+    text: `chmod ${recursive.value ? '-R ' : ''}${fmtOctal()} ${p}`
+  })
+  // 目录 setgid 继承: 只作用于目录, 避免文件被误加 setgid
+  if (isDir.value && hasSpecial(2)) {
+    list.push({label: '仅目录 setgid 继承', text: `find ${p} -type d -exec chmod g+s {} +`})
+  }
+  return list
+})
+
+/** 发送目标: 优先当前连接对应终端, 其次同会话已连接的 SSH 终端(独立 SFTP 标签没有终端)。 */
+const targetPane = computed<TabPane | null>(() => {
+  const panes = useTabStore().tabs.flatMap((t) => t.panes)
+  return panes.find((p) => p.id === props.connId && paneEngine(p) === 'ssh')
+    || panes.find((p) => props.sessionId && p.sessionId === props.sessionId
+      && paneEngine(p) === 'ssh' && p.status === 'connected')
+    || null
+})
+
+async function copyCommand(text: string) {
+  try {
+    await ClipboardSetText(text)
+    message.success('命令已复制')
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
+/** 只发送到终端命令行, 不回车执行(用户在终端确认后自行回车)。 */
+async function sendCommand(text: string) {
+  const p = targetPane.value
+  if (!p) {
+    message.warning('当前没有可写入的 SSH 终端窗口')
+    return
+  }
+  try {
+    await execRawOnPane(p, text)
+    message.success('命令已发送到终端(未执行)')
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
 /** 重置状态: 打开时按条目权限与所属初始化。 */
 watch(
   () => props.show,
@@ -157,6 +241,7 @@ watch(
       perm.g = 5
       perm.o = 5
     }
+    baseSpecial.value = perm.special
     octalText.value = fmtOctal()
   }
 )
@@ -171,14 +256,18 @@ async function apply() {
   if (applying.value) return
   applying.value = true
   try {
-    if (tab.value === 'perm') {
+    if (tab.value === 'perm' || tab.value === 'special') {
       const mode = fmtOctal()
       if (!/^[0-7]{3,4}$/.test(mode)) {
         message.warning('权限必须是 3-4 位八进制数字')
         return
       }
       await SftpChmodEx(props.connId, e.path, mode, recursive.value, inherit.value && showInherit.value)
-      message.success(inherit.value && showInherit.value ? `权限已更新为 ${mode}, 目录组继承已设置` : `权限已更新为 ${mode}`)
+      if (tab.value === 'special') {
+        message.success(`特殊位已更新(${mode}), rwx 保持不变`)
+      } else {
+        message.success(inherit.value && showInherit.value ? `权限已更新为 ${mode}, 目录组继承已设置` : `权限已更新为 ${mode}`)
+      }
     } else {
       const user = owner.user.trim()
       const group = owner.group.trim()
@@ -223,7 +312,7 @@ const whoRows = [
       >
         <Shield :size="14" class="text-primary"/>
         <span class="text-[13px] font-semibold text-text-main">
-          {{ tab === 'perm' ? '修改权限' : '修改归属' }}
+          {{ tab === 'perm' ? '修改权限' : tab === 'special' ? '修改特殊位' : '修改归属' }}
         </span>
         <span class="min-w-0 truncate text-[11px] text-text-dim" :title="props.entry?.path">
           {{ props.entry?.name || '' }}
@@ -237,7 +326,11 @@ const whoRows = [
       <!-- 页签 -->
       <div class="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1">
         <button
-          v-for="t in ([{key: 'perm', label: '权限', icon: Shield}, {key: 'owner', label: '归属', icon: UserCog}] as const)"
+          v-for="t in ([
+            {key: 'perm', label: '权限', icon: Shield},
+            {key: 'special', label: '特殊位', icon: ShieldCheck},
+            {key: 'owner', label: '归属', icon: UserCog}
+          ] as const)"
           :key="t.key"
           class="flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors"
           :class="tab === t.key ? 'bg-primary/15 text-primary' : 'text-text-sub hover:bg-white/5 hover:text-text-main'"
@@ -304,6 +397,61 @@ const whoRows = [
           </div>
         </template>
 
+        <!-- 特殊位: 只改 setuid/setgid/sticky, rwx 保持原样; 附预设命令便于手动执行 -->
+        <template v-else-if="tab === 'special'">
+          <div class="text-[11px] leading-5 text-text-dim">
+            只修改特殊位, 当前 rwx
+            <span class="font-mono text-text-main">{{ perm.u }}{{ perm.g }}{{ perm.o }}</span>
+            保持不变。
+          </div>
+          <div class="flex flex-col gap-1.5 rounded border border-line/60 bg-canvas/40 px-2 py-1.5">
+            <label class="flex cursor-pointer items-center gap-2 text-[11px] text-text-main">
+              <input type="checkbox" class="accent-primary" :checked="hasSpecial(4)" @change="toggleSpecial(4)"/>
+              <span class="w-[52px] shrink-0">setuid</span>
+              <span class="text-[10px] text-text-dim">执行时以文件所有者身份运行(4xxx)</span>
+            </label>
+            <label class="flex cursor-pointer items-center gap-2 text-[11px] text-text-main">
+              <input type="checkbox" class="accent-primary" :checked="hasSpecial(2)" @change="toggleSpecial(2)"/>
+              <span class="w-[52px] shrink-0">setgid</span>
+              <span class="text-[10px] text-text-dim">目录内新建内容继承该组(2xxx), 常用于共享目录</span>
+            </label>
+            <label class="flex cursor-pointer items-center gap-2 text-[11px] text-text-main">
+              <input type="checkbox" class="accent-primary" :checked="hasSpecial(1)" @change="toggleSpecial(1)"/>
+              <span class="w-[52px] shrink-0">sticky</span>
+              <span class="text-[10px] text-text-dim">仅允许删除自己的文件(1xxx), 如 /tmp</span>
+            </label>
+          </div>
+
+          <div class="space-y-1 border-t border-line/40 pt-1.5">
+            <div class="flex items-center gap-2 text-[11px] text-text-sub">
+              <span>预设命令</span>
+              <span class="text-[10px] text-text-dim">SFTP 无权限时可在终端手动执行</span>
+            </div>
+            <div
+              v-for="c in presetCommands"
+              :key="c.text"
+              class="rounded border border-line/50 bg-raised/30 px-2 py-1"
+            >
+              <div class="flex items-center gap-1 text-[10px] text-text-dim">
+                <span class="min-w-0 flex-1 truncate">{{ c.label }}</span>
+                <button
+                  type="button"
+                  class="shrink-0 rounded px-1 text-primary hover:bg-primary/10"
+                  @click="copyCommand(c.text)"
+                >复制</button>
+                <button
+                  type="button"
+                  class="shrink-0 rounded px-1 text-primary hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="!targetPane"
+                  :title="targetPane ? '发送到 SSH 终端(只发送, 不回车)' : '当前没有可写入的 SSH 终端窗口'"
+                  @click="sendCommand(c.text)"
+                >发送终端</button>
+              </div>
+              <div class="mt-0.5 select-text break-all font-mono text-[11px] leading-4 text-text-main">{{ c.text }}</div>
+            </div>
+          </div>
+        </template>
+
         <!-- 归属 -->
         <template v-else>
           <div class="flex gap-2">
@@ -347,7 +495,7 @@ const whoRows = [
       <div class="flex justify-end gap-2 border-t border-line px-3 py-2">
         <n-button size="small" :disabled="applying" @click="close">取消</n-button>
         <n-button size="small" type="primary" :loading="applying" @click="apply">
-          {{ tab === 'perm' ? '应用权限' : '应用归属' }}
+          {{ tab === 'perm' ? '应用权限' : tab === 'special' ? '应用特殊位' : '应用归属' }}
         </n-button>
       </div>
     </div>
