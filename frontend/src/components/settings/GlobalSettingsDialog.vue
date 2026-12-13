@@ -107,6 +107,14 @@ async function save() {
     }
   }
   s.terminalHighlights = rules
+  // 自定义命令: 去掉空命令名, 语法/说明去空白。
+  s.terminalCustomCommands = (s.terminalCustomCommands || [])
+    .map((c) => new model.TerminalCommandTip({
+      name: (c.name || '').trim(),
+      usage: (c.usage || '').trim(),
+      desc: (c.desc || '').trim()
+    }))
+    .filter((c) => c.name)
   try {
     await SaveSettings(s)
     ui.settings = s
@@ -139,6 +147,20 @@ function removeHighlightRule(index: number) {
 function restoreHighlightDefaults() {
   if (!draft.value) return
   draft.value.terminalHighlights = cloneDefaultRules()
+}
+
+/** 新增自定义命令提示(与内置命令库合并使用)。 */
+function addCustomCommand() {
+  if (!draft.value) return
+  if (!draft.value.terminalCustomCommands) draft.value.terminalCustomCommands = []
+  draft.value.terminalCustomCommands.push(new model.TerminalCommandTip({
+    name: '',
+    usage: '',
+    desc: ''
+  }))
+}
+function removeCustomCommand(index: number) {
+  draft.value?.terminalCustomCommands?.splice(index, 1)
 }
 
 function startDrag(e: MouseEvent) {
@@ -333,6 +355,25 @@ function endDrag() {
               <div class="flex items-center gap-2">
                 <n-button size="tiny" secondary @click="addHighlightRule">新增规则</n-button>
                 <span class="text-[10px] text-text-dim">正则只填表达式本身(无需 /.../); 同位置以靠前规则为准; 非法正则保存时拦截。</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <div class="text-[11px] font-semibold text-text-sub">输入提示</div>
+              <n-switch v-model:value="draft.terminalCompletionEnabled" size="small"/>
+              <span class="text-[10px] text-text-dim">命令名首词≥2字符提示语法; 输入 / 或 ~/ 提示远端目录</span>
+              <n-button class="ml-auto" size="tiny" quaternary @click="addCustomCommand">新增命令</n-button>
+            </div>
+            <div v-if="draft.terminalCompletionEnabled" class="space-y-1">
+              <div v-for="(c, i) in draft.terminalCustomCommands" :key="i" class="flex items-center gap-1.5">
+                <n-input v-model:value="c.name" size="small" placeholder="命令名" style="width: 120px"/>
+                <n-input v-model:value="c.usage" size="small" placeholder="语法, 如 mycmd -f [文件]" class="min-w-0 flex-1"/>
+                <n-input v-model:value="c.desc" size="small" placeholder="说明" class="min-w-0 flex-1"/>
+                <n-button size="tiny" quaternary type="error" @click="removeCustomCommand(i)">删除</n-button>
+              </div>
+              <div class="text-[10px] text-text-dim">
+                自定义命令与内置常用命令合并提示(同名以内置为准); 命令名为空的行保存时忽略。
+                仅对 SSH 会话生效, 全屏程序(vi/less)与提权输入期间不提示。
               </div>
             </div>
           </template>

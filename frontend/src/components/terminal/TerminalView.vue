@@ -48,6 +48,8 @@ import HostKeyTrustDialog from '@/components/common/HostKeyTrustDialog.vue'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
+import CompletionLayer from '@/components/terminal/CompletionLayer.vue'
+import {useTerminalCompletions} from '@/composables/useTerminalCompletions'
 import {bufferToText} from '@/utils/terminalBuffer'
 
 const props = defineProps<{pane: TabPane; active: boolean}>()
@@ -107,6 +109,7 @@ const {
 
 let term: Terminal | null = null
 let highlighter: TerminalHighlighter | null = null
+let offCompScroll: { dispose(): void } | null = null
 let fit: FitAddon
 let disposed = false
 let shellOpened = false
@@ -163,11 +166,59 @@ function base64ToU8(b64: string): Uint8Array {
 
 function sendInput(d: string) {
   macroRec.capture(d)
+  noteInput(d)
+  sendRaw(d)
+}
+
+/** 原始写入(不经过宏录制): 输入提示接受候选时使用。 */
+function sendRaw(d: string) {
   const data: number[] = Array.from(encoder.encode(d))
   if (engine() === 'local') void LocalTermWrite(connId, data)
   else if (engine() === 'telnet') void TelnetWrite(connId, data)
   else if (engine() === 'serial') void SerialWrite(connId, data)
   else void SshWrite(connId, data)
+}
+
+/* ---- 输入提示(命令补全 + 远端路径补全) ---- */
+/** 提权自动输入密码期间禁用补全, 避免打断密码序列。 */
+let elevateBusy = false
+const {
+  open: compOpen,
+  items: compItems,
+  active: compActive,
+  anchor: compAnchor,
+  noteInput,
+  handleKey: handleCompKey,
+  setActive: setCompActive,
+  accept: acceptCompletion,
+  close: closeCompletion,
+  dispose: disposeCompletion
+} = useTerminalCompletions({
+  connId: () => connId,
+  canShow: () => {
+    if (!ui.settings?.terminalCompletionEnabled) return false
+    if (engine() !== 'ssh' || state.value !== 'connected') return false
+    // 后台标签不弹; 焦点不在本终端(已点到别处)也不弹
+    if (!props.active) return false
+    if (document.activeElement !== term?.textarea) return false
+    if (elevateBusy) return false
+    if (hasOpenModal() || findOpen.value || authOpen.value || pwdPromptOpen.value || hostKeyOpen.value) return false
+    // 全屏程序(vi/less)不提示
+    return Boolean(term && term.buffer.active.type === 'normal')
+  },
+  emitRaw: sendRaw,
+  customCommands: () => ui.settings?.terminalCustomCommands || [],
+  anchor: () => {
+    const el = term?.textarea
+    if (!el) return {x: 40, y: 120}
+    const r = el.getBoundingClientRect()
+    return {x: r.left, y: r.top + r.height}
+  }
+})
+
+/** 终端失焦或窗口变化时收起候选层。 */
+function onCompBlur() {
+  closeCompletion()
 }
 
 function doResize(cols: number, rows: number) {
@@ -357,6 +408,8 @@ async function shutdown() {
  * 提权会向终端写入密码序列, 因此必须在登录脚本之前完成, 避免脚本输出干扰密码输入。
  */
 async function afterShellReady() {
+  // 提权会向终端写入密码: 期间关闭输入提示, 避免候选层抢输入
+  elevateBusy = true
   try {
     const r = await SshElevate(connId)
     const msg = String(r?.message || '').trim()
@@ -367,6 +420,8 @@ async function afterShellReady() {
   } catch (e) {
     console.error('提权执行失败', e)
     message.error('提权执行失败, 请查看日志')
+  } finally {
+    elevateBusy = false
   }
   void runLoginScripts(props.pane, groupId)
 }
@@ -552,6 +607,8 @@ function openTermMenu(ev: MouseEvent) {
 
 /** Ctrl+Shift+C/V/F: 复制选区 / 粘贴 / 查找; 其余组合键保持终端原生语义。 */
 function onTermKey(ev: KeyboardEvent): boolean {
+  // 候选层打开时: ↑↓ 选择, Tab/→ 接受, Esc 关闭(Enter 不拦截, 照常执行命令)
+  if (ev.type === 'keydown' && handleCompKey(ev)) return false
   if (ev.type !== 'keydown' || !ev.ctrlKey || !ev.shiftKey || ev.altKey) return true
   if (ev.code === 'KeyC') {
     ev.preventDefault()
@@ -691,6 +748,20 @@ watch(
   () => highlighter?.refresh()
 )
 
+// 输入提示: 切后台、弹窗/查找打开、连接断开、关闭总开关时立即收起候选
+watch(
+  () => [
+    props.active, findOpen.value, authOpen.value, pwdPromptOpen.value, hostKeyOpen.value,
+    state.value, ui.settings?.terminalCompletionEnabled
+  ],
+  () => {
+    if (!props.active || findOpen.value || authOpen.value || pwdPromptOpen.value || hostKeyOpen.value
+      || state.value !== 'connected' || !ui.settings?.terminalCompletionEnabled) {
+      closeCompletion()
+    }
+  }
+)
+
 onMounted(async () => {
   term = new Terminal({
     cursorBlink: true,
@@ -725,6 +796,11 @@ onMounted(async () => {
   term.onData(sendInput)
   // 右键菜单快捷键: 仅接管 Ctrl+Shift+C/V/F, 其余交还 xterm 默认处理
   term.attachCustomKeyEventHandler(onTermKey)
+  // 滚动会移动提示锚点, 直接收起候选
+  offCompScroll = term.onScroll(() => closeCompletion())
+  // 失焦/窗口尺寸变化时收起候选层(候选层用 mousedown.prevent 不会抢走焦点)
+  term.textarea?.addEventListener('blur', onCompBlur)
+  window.addEventListener('resize', onCompBlur)
   // 全局键盘: R 重连 / Enter 关卡 (仅在错误/断开遮罩生效时)
   window.addEventListener('keydown', onKeyDown)
   // 子组件(SSHPanel/SftpPanel)检测到连接已断开时派发, 本组件统一重连
@@ -739,6 +815,11 @@ onBeforeUnmount(() => {
   pwdResolve?.(null)
   pwdResolve = null
   void shutdown()
+  offCompScroll?.dispose()
+  offCompScroll = null
+  term?.textarea?.removeEventListener('blur', onCompBlur)
+  window.removeEventListener('resize', onCompBlur)
+  disposeCompletion()
   highlighter?.dispose()
   highlighter = null
   term?.dispose()
@@ -994,6 +1075,17 @@ if (typeof ResizeObserver !== 'undefined') {
       :changed="!!hostKeyState?.changed"
       :busy="hostKeyBusy"
       @trust="trustHostKey"
+    />
+
+    <!-- 命令/路径输入提示(Teleport 到 body, 跟随终端光标定位) -->
+    <CompletionLayer
+      :show="compOpen"
+      :x="compAnchor.x"
+      :y="compAnchor.y"
+      :items="compItems"
+      :active="compActive"
+      @pick="acceptCompletion"
+      @hover="setCompActive"
     />
 
     <!-- 终端右键菜单(与其他右键菜单统一样式) -->
