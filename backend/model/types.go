@@ -158,12 +158,18 @@ func DefaultTerminalHighlights() []TerminalHighlightRule {
 
 // AppSettings 全局设置(settings.json, 单对象)。
 type AppSettings struct {
-	Theme                  string `json:"theme"`
-	Skin                   string `json:"skin,omitempty"`
-	SkinColor              string `json:"skinColor,omitempty"`
-	FontSize               uint16 `json:"fontSize"`
-	Language               string `json:"language"`
-	EditorPath             string `json:"editorPath,omitempty"`
+	Theme      string `json:"theme"`
+	Skin       string `json:"skin,omitempty"`
+	SkinColor  string `json:"skinColor,omitempty"`
+	FontSize   uint16 `json:"fontSize"`
+	Language   string `json:"language"`
+	EditorPath string `json:"editorPath,omitempty"`
+	// SftpEditorAutoSave 内置远程编辑器是否在停止输入后自动保存。
+	SftpEditorAutoSave bool `json:"sftpEditorAutoSave"`
+	// SftpEditorAutoSaveMs 自动保存延迟(毫秒, 500-5000)。
+	SftpEditorAutoSaveMs uint32 `json:"sftpEditorAutoSaveMs"`
+	// SftpEditorMaxBytes 可在线编辑的文件大小上限(字节, 1MB-20MB)。
+	SftpEditorMaxBytes     uint32 `json:"sftpEditorMaxBytes"`
 	MonitorInterval        uint32 `json:"monitorInterval"`
 	CPUAlertThreshold      uint8  `json:"cpuAlertThreshold"`
 	MemoryAlertThreshold   uint8  `json:"memoryAlertThreshold"`
@@ -215,6 +221,9 @@ func DefaultAppSettings() AppSettings {
 		FontSize:                  14,
 		Language:                  "zh-CN",
 		MonitorInterval:           5,
+		SftpEditorAutoSave:        true,
+		SftpEditorAutoSaveMs:      1200,
+		SftpEditorMaxBytes:        5 << 20,
 		CPUAlertThreshold:         80,
 		MemoryAlertThreshold:      85,
 		PasswordSavePolicy:        "ask",

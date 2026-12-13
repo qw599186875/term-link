@@ -173,6 +173,7 @@ async function openSftp(s: Session, forceNew: boolean, connID = ''): Promise<voi
     tabStore.openTab({
       kind: 'sftp',
       sessionId: s.id,
+      connectionId: cid,
       title: `${titleFor(s, forceNew)} · SFTP`,
       protocol: 'sftp',
       color: protocolMeta('sftp').color

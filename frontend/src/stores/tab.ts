@@ -8,6 +8,7 @@ export type PanelKind =
   | 'note'
   | 'monitor'
   | 'net-tools'
+  | 'editor'
 
 export interface TabPane {
   id: string
@@ -23,6 +24,14 @@ export interface TabPane {
   shell?: string
   /** WSL 发行版 */
   distro?: string
+  /** 远程编辑器: 远端文件绝对路径。 */
+  filePath?: string
+  /** 远程编辑器形态: 内置编辑器 | 本机外部编辑器。 */
+  editorMode?: 'inline' | 'external'
+  /** 外部编辑会话 id(本机编辑器模式)。 */
+  editId?: string
+  /** 编辑器是否有未保存/冲突内容(关闭标签前检查)。 */
+  dirty?: boolean
 }
 
 export interface TabItem {
@@ -55,15 +64,25 @@ export const useTabStore = defineStore('tab', () => {
     color?: string
     shell?: string
     distro?: string
+    connectionId?: string
+    filePath?: string
+    editorMode?: 'inline' | 'external'
+    editId?: string
     focusKey?: string
   }, forceNew = false): string {
-    const {sessionId, protocol} = opt
-    // 去重同时匹配 kind: 同一会话的终端标签与独立 SFTP 标签不能互相抢占
-    const exists = forceNew ? undefined : tabs.value.find(
-      (t) => t.sessionId === sessionId
-        && sessionId !== undefined
-        && (t.panes[0]?.kind || 'session') === opt.kind
-    )
+    const {sessionId, protocol, connectionId} = opt
+    const editorMode = opt.editorMode || 'inline'
+    // 去重同时匹配 kind: 同一会话的终端标签与独立 SFTP 标签不能互相抢占;
+    // 编辑器按 连接 + 文件路径 + 形态 去重, 同文件不重复开标签。
+    const exists = forceNew ? undefined : tabs.value.find((t) => {
+      if (t.sessionId !== sessionId || sessionId === undefined) return false
+      const pane = t.panes[0]
+      if ((pane?.kind || 'session') !== opt.kind) return false
+      if (opt.kind !== 'editor') return true
+      return pane?.filePath === opt.filePath
+        && (pane?.editorMode || 'inline') === editorMode
+        && (pane?.connectionId || '') === (connectionId || '')
+    })
     if (exists) {
       activate(exists.key)
       return exists.key
@@ -78,6 +97,11 @@ export const useTabStore = defineStore('tab', () => {
       color: opt.color,
       shell: opt.shell,
       distro: opt.distro,
+      connectionId,
+      filePath: opt.filePath,
+      editorMode: opt.kind === 'editor' ? editorMode : undefined,
+      editId: opt.editId,
+      dirty: false,
       status: 'connecting'
     }
     tabs.value.push({key, title: opt.title, panes: [pane], splitDir: 'none', sessionId})

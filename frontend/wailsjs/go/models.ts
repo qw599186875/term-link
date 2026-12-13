@@ -217,6 +217,9 @@ export namespace model {
 	    fontSize: number;
 	    language: string;
 	    editorPath?: string;
+	    sftpEditorAutoSave: boolean;
+	    sftpEditorAutoSaveMs: number;
+	    sftpEditorMaxBytes: number;
 	    monitorInterval: number;
 	    cpuAlertThreshold: number;
 	    memoryAlertThreshold: number;
@@ -255,6 +258,9 @@ export namespace model {
 	        this.fontSize = source["fontSize"];
 	        this.language = source["language"];
 	        this.editorPath = source["editorPath"];
+	        this.sftpEditorAutoSave = source["sftpEditorAutoSave"];
+	        this.sftpEditorAutoSaveMs = source["sftpEditorAutoSaveMs"];
+	        this.sftpEditorMaxBytes = source["sftpEditorMaxBytes"];
 	        this.monitorInterval = source["monitorInterval"];
 	        this.cpuAlertThreshold = source["cpuAlertThreshold"];
 	        this.memoryAlertThreshold = source["memoryAlertThreshold"];

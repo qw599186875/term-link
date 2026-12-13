@@ -17,6 +17,7 @@ import {getSessionConn} from '@/utils/sessionConn'
 import {useTabStore} from '@/stores/tab'
 import {useSessionStore} from '@/stores/session'
 import {joinRemotePath} from '@/utils/remotePath'
+import {isSessionClosedError, requestSshReconnect} from '@/utils/sshErrors'
 import type {SshStatusPayload} from '@/types/events'
 import {loadBookmarks, saveBookmarks, type PathBookmark} from '@/utils/bookmarks'
 import {promptForInput} from '@/utils/prompt'
@@ -39,11 +40,6 @@ const entries = ref<FileEntry[]>([])
 const path = ref('/')
 
 /* ---- 错误归类: SSH 会话已断开类错误 → 触发自动重连 ---- */
-function isSessionClosedError(e: unknown): boolean {
-  const msg = String(e).toLowerCase()
-  return /sshx:.*(连接不存在|连接不可用|尚未建立连接|连接未启用)|channel\s*closed|ssh.*(closed|disconnected|terminated|reset|not connected)|broken\s*pipe|connection\s*reset|remote\s*closed|EOF/.test(msg)
-}
-
 /** 包装 SFTP 操作: 失败时若是连接已断开则派发 tl-ssh-reconnect, 否则直接报错。
  *  silent 用于试探性调用(链接跳转、连接建立前的首次加载): 不弹提示也不触发重连。 */
 async function safeCall<T>(fn: () => Promise<T>, actionLabel: string, silent = false): Promise<T | undefined> {
@@ -53,9 +49,7 @@ async function safeCall<T>(fn: () => Promise<T>, actionLabel: string, silent = f
     if (isSessionClosedError(e)) {
       if (!silent) {
         message.warning(`SSH 连接已断开, 正在尝试自动重连(${actionLabel})…`)
-        window.dispatchEvent(
-          new CustomEvent('tl-ssh-reconnect', {detail: {sessionId: props.sessionId, connId: connId.value, action: actionLabel}})
-        )
+        requestSshReconnect({sessionId: props.sessionId, connId: connId.value, action: actionLabel})
       }
     } else if (!silent) {
       message.error(String(e))
@@ -610,9 +604,7 @@ async function doFastDelete(e: FileEntry, confirm: string) {
   } catch (err) {
     if (isSessionClosedError(err)) {
       message.warning('SSH 连接已断开, 正在尝试自动重连(快速删除)…')
-      window.dispatchEvent(
-        new CustomEvent('tl-ssh-reconnect', {detail: {sessionId: props.sessionId, connId: connId.value, action: '快速删除'}})
-      )
+      requestSshReconnect({sessionId: props.sessionId, connId: connId.value, action: '快速删除'})
     } else {
       message.error(String(err))
     }
