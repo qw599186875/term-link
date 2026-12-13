@@ -42,6 +42,17 @@ func TestOpenDefaults(t *testing.T) {
 	if s.Settings().Theme != "dark" {
 		t.Fatal("默认主题应为 dark")
 	}
+	// 终端增强默认值: 配色、高亮规则、输入提示均应有内置默认。
+	st := s.Settings()
+	if st.TerminalTheme != "termlink" {
+		t.Fatalf("默认终端主题错误: %q", st.TerminalTheme)
+	}
+	if !st.TerminalHighlightEnabled || len(st.TerminalHighlights) != 4 {
+		t.Fatalf("默认高亮规则错误: enabled=%v rules=%d", st.TerminalHighlightEnabled, len(st.TerminalHighlights))
+	}
+	if !st.TerminalCompletionEnabled {
+		t.Fatal("默认应启用命令/路径提示")
+	}
 	if _, err := os.Stat(filepath.Join(dir, ServersFile)); err != nil {
 		t.Fatal("servers.json 应已落盘")
 	}

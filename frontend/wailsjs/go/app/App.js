@@ -542,6 +542,10 @@ export function SftpElevationError(arg1) {
   return window['go']['app']['App']['SftpElevationError'](arg1);
 }
 
+export function SftpHomeDir(arg1) {
+  return window['go']['app']['App']['SftpHomeDir'](arg1);
+}
+
 export function SftpListDir(arg1, arg2) {
   return window['go']['app']['App']['SftpListDir'](arg1, arg2);
 }

@@ -89,6 +89,14 @@ func (a *App) SftpListDir(connectionID, remotePath string) ([]model.FileEntry, e
 	return a.ssh.SftpListDir(connectionID, remotePath)
 }
 
+// SftpHomeDir 返回 SFTP 登录目录(通常为用户家目录), 供 SFTP 起始目录与 ~/ 路径提示使用。
+func (a *App) SftpHomeDir(connectionID string) (string, error) {
+	if a.ssh == nil {
+		return "", errNoService
+	}
+	return a.ssh.SftpHomeDir(connectionID)
+}
+
 // SshPendingHostKey 返回连接待确认的未知主机密钥(用于指纹确认弹窗)。
 func (a *App) SshPendingHostKey(connectionID string) (sshx.HostKeyInfo, error) {
 	if a.ssh == nil {

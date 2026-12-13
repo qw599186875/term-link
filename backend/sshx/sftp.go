@@ -394,6 +394,21 @@ func (h *ConnHandle) fillOwnerNames(list []model.FileEntry) {
 	}
 }
 
+// SftpHomeDir 返回 SFTP 登录后的默认目录(通常为用户家目录)。
+// 用于 SFTP 默认起始目录留空时定位家目录, 以及前端 ~/ 路径候选展开。
+func (m *ConnManager) SftpHomeDir(connID string) (string, error) {
+	sc, err := m.GetSFTP(connID)
+	if err != nil {
+		return "", err
+	}
+	wd, err := sc.Getwd()
+	if err != nil || strings.TrimSpace(wd) == "" {
+		// Getwd 依赖 RealPath, 部分受限服务端不支持: 回落到根目录而不是报错。
+		return "/", nil
+	}
+	return wd, nil
+}
+
 // SftpListDir 远程目录列表(含软链接解析: 指向目录的链接可继续进入)。
 func (m *ConnManager) SftpListDir(connID, remotePath string) ([]model.FileEntry, error) {
 	sc, err := m.GetSFTP(connID)

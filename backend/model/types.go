@@ -108,6 +108,9 @@ type SessionConfig struct {
 	// 随会话持久化, 下次打开监控时置顶内容保持最上方。
 	MonitorPinnedProcesses []string `json:"monitorPinnedProcesses,omitempty"`
 	MonitorPinnedServices  []string `json:"monitorPinnedServices,omitempty"`
+
+	// SftpInitialDir SFTP 面板默认起始目录: 空=用户家目录; 支持 /abs、~/sub、相对家目录的 sub。
+	SftpInitialDir string `json:"sftpInitialDir,omitempty"`
 }
 
 // SessionFolder 会话文件夹(folders.json)。
@@ -117,6 +120,35 @@ type SessionFolder struct {
 	ParentFolderID string `json:"parentFolderId,omitempty"`
 	FolderPath     string `json:"folderPath"`
 	SortOrder      uint32 `json:"sortOrder"`
+}
+
+// TerminalHighlightRule 终端输出高亮规则: 关键字或正则命中后按指定颜色显示文字。
+type TerminalHighlightRule struct {
+	ID      string `json:"id"`
+	Pattern string `json:"pattern"`
+	// Regex 为 true 时按 Go 正则编译; 否则按纯文本匹配。
+	Regex bool `json:"regex"`
+	// Color 前景色, 仅支持 #RRGGBB(xterm decoration 限制)。
+	Color   string `json:"color"`
+	Enabled bool   `json:"enabled"`
+}
+
+// TerminalCommandTip 命令语法提示(内置字典与用户自定义共用结构)。
+type TerminalCommandTip struct {
+	Name string `json:"name"`
+	// Usage 语法示例, 如 "tar -czf <目标.tar.gz> <源目录...>"。
+	Usage string `json:"usage"`
+	Desc  string `json:"desc"`
+}
+
+// DefaultTerminalHighlights 内置高亮规则(日志级别与 IP), 可在设置中增删改。
+func DefaultTerminalHighlights() []TerminalHighlightRule {
+	return []TerminalHighlightRule{
+		{ID: "builtin-error", Pattern: `(?i)\b(error|exception|fatal|panic|traceback|failed|failure)\b`, Regex: true, Color: "#F87171", Enabled: true},
+		{ID: "builtin-warn", Pattern: `(?i)\bwarn(ing)?\b`, Regex: true, Color: "#FBBF24", Enabled: true},
+		{ID: "builtin-info", Pattern: `(?i)\binfo\b`, Regex: true, Color: "#38BDF8", Enabled: true},
+		{ID: "builtin-ip", Pattern: `\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`, Regex: true, Color: "#C084FC", Enabled: true},
+	}
 }
 
 // AppSettings 全局设置(settings.json, 单对象)。
@@ -156,25 +188,40 @@ type AppSettings struct {
 	// VerifySSHHostKey 是否校验 SSH 服务器主机密钥(known_hosts, 首次连接需确认指纹)。
 	// 默认关闭: 本机/内网直达场景不弹确认、不写 known_hosts; 开启后启用 TOFU 校验。
 	VerifySSHHostKey bool `json:"verifySshHostKey"`
+
+	// TerminalTheme 终端配色方案 id(terminalThemes 预设), 默认 termlink。
+	TerminalTheme string `json:"terminalTheme,omitempty"`
+	// TerminalHighlightEnabled 终端输出关键字/正则高亮总开关。
+	TerminalHighlightEnabled bool `json:"terminalHighlightEnabled"`
+	// TerminalHighlights 高亮规则(内置 4 条, 可增删改)。
+	TerminalHighlights []TerminalHighlightRule `json:"terminalHighlights,omitempty"`
+	// TerminalCompletionEnabled 命令/路径候选提示总开关。
+	TerminalCompletionEnabled bool `json:"terminalCompletionEnabled"`
+	// TerminalCustomCommands 用户追加的命令语法提示(优先于内置字典展示)。
+	TerminalCustomCommands []TerminalCommandTip `json:"terminalCustomCommands,omitempty"`
 }
 
 // DefaultAppSettings 返回默认设置。
 func DefaultAppSettings() AppSettings {
 	return AppSettings{
-		Theme:                 "dark",
-		FontSize:              14,
-		Language:              "zh-CN",
-		MonitorInterval:       5,
-		CPUAlertThreshold:     80,
-		MemoryAlertThreshold:  85,
-		PasswordSavePolicy:    "ask",
-		ProxyTimeout:          60,
-		ClientFingerprint:     "xshell",
-		MasterPasswordEnabled: false,
-		KeepAliveEnabled:      true,
-		KeepAliveSecs:         30,
-		KeepAliveMethod:       KeepAliveTransport,
-		SSHDefaultAuthMethod:  AuthPassword,
+		Theme:                     "dark",
+		FontSize:                  14,
+		Language:                  "zh-CN",
+		MonitorInterval:           5,
+		CPUAlertThreshold:         80,
+		MemoryAlertThreshold:      85,
+		PasswordSavePolicy:        "ask",
+		ProxyTimeout:              60,
+		ClientFingerprint:         "xshell",
+		MasterPasswordEnabled:     false,
+		KeepAliveEnabled:          true,
+		KeepAliveSecs:             30,
+		KeepAliveMethod:           KeepAliveTransport,
+		SSHDefaultAuthMethod:      AuthPassword,
+		TerminalTheme:             "termlink",
+		TerminalHighlightEnabled:  true,
+		TerminalHighlights:        DefaultTerminalHighlights(),
+		TerminalCompletionEnabled: true,
 	}
 }
 

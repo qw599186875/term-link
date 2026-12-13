@@ -283,6 +283,8 @@ export function SftpDeleteFast(arg1:string,arg2:string,arg3:string):Promise<void
 
 export function SftpElevationError(arg1:string):Promise<string>;
 
+export function SftpHomeDir(arg1:string):Promise<string>;
+
 export function SftpListDir(arg1:string,arg2:string):Promise<Array<model.FileEntry>>;
 
 export function SftpMkdir(arg1:string,arg2:string):Promise<void>;
