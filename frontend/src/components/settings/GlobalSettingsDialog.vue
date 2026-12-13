@@ -5,13 +5,13 @@
  * 保存后写回 settings.json 并同步 ui store, 新建会话会继承 SSH 默认项。
  */
 import {computed, reactive, ref, watch} from 'vue'
-import {NButton, NInputNumber, NModal, NSelect, NSwitch, useMessage} from 'naive-ui'
+import {NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSwitch, useMessage} from 'naive-ui'
 import {Activity, KeyRound, Settings, Terminal} from 'lucide-vue-next'
 import {GetSettings, SaveSettings} from '@/bridge'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
 import {TERMINAL_THEMES, resolveTerminalTheme} from '@/theme/terminalThemes'
-import {cloneDefaultRules} from '@/utils/terminalHighlight'
+import {HIGHLIGHT_COLORS, cloneDefaultRules} from '@/utils/terminalHighlight'
 import {model} from '../../../wailsjs/go/models'
 
 const props = defineProps<{
@@ -93,6 +93,20 @@ async function save() {
   s.memoryAlertThreshold = Math.max(1, Math.min(100, Number(s.memoryAlertThreshold || 85)))
   // 主题 id 非法时回落默认, 避免保存出无法解析的配色。
   if (!TERMINAL_THEMES.some((t) => t.id === s.terminalTheme)) s.terminalTheme = 'termlink'
+  // 高亮规则: 去掉空模式; 正则规则先试编译, 非法时阻断保存(避免运行时静默失效)。
+  const rules = (s.terminalHighlights || [])
+    .map((r) => new model.TerminalHighlightRule({...r, pattern: (r.pattern || '').trim()}))
+    .filter((r) => r.pattern)
+  for (const r of rules) {
+    if (!r.regex) continue
+    try {
+      new RegExp(r.pattern)
+    } catch {
+      message.error(`高亮规则「${r.pattern}」不是合法正则, 请修正后再保存`)
+      return
+    }
+  }
+  s.terminalHighlights = rules
   try {
     await SaveSettings(s)
     ui.settings = s
@@ -102,6 +116,29 @@ async function save() {
   } catch (e) {
     message.error(String(e))
   }
+}
+
+/** 新增高亮规则的临时序号, 保证 id 在同一进程内唯一。 */
+let ruleSeq = 0
+function addHighlightRule() {
+  if (!draft.value) return
+  if (!draft.value.terminalHighlights) draft.value.terminalHighlights = []
+  ruleSeq += 1
+  draft.value.terminalHighlights.push(new model.TerminalHighlightRule({
+    id: `custom-${Date.now().toString(36)}-${ruleSeq}`,
+    pattern: '',
+    regex: true,
+    color: HIGHLIGHT_COLORS[0],
+    enabled: true
+  }))
+}
+function removeHighlightRule(index: number) {
+  draft.value?.terminalHighlights?.splice(index, 1)
+}
+/** 一键还原内置规则(仅改草稿, 点保存才落盘)。 */
+function restoreHighlightDefaults() {
+  if (!draft.value) return
+  draft.value.terminalHighlights = cloneDefaultRules()
 }
 
 function startDrag(e: MouseEvent) {
@@ -260,6 +297,44 @@ function endDrag() {
               <span class="text-[11px] text-text-dim">px(10 - 24), 保存后立即应用</span>
             </div>
             <div class="text-[10px] text-text-dim">当前界面字号 {{ ui.fontSize }}px; 修改后所有终端与界面按新字号渲染。</div>
+
+            <div class="flex items-center gap-2">
+              <div class="text-[11px] font-semibold text-text-sub">输出高亮</div>
+              <n-switch v-model:value="draft.terminalHighlightEnabled" size="small"/>
+              <span class="text-[10px] text-text-dim">关键字/正则着色, 仅作用于 SSH 终端最近输出</span>
+              <n-button class="ml-auto" size="tiny" quaternary @click="restoreHighlightDefaults">恢复内置</n-button>
+            </div>
+            <div v-if="draft.terminalHighlightEnabled" class="space-y-1">
+              <div
+                v-for="(r, i) in draft.terminalHighlights"
+                :key="r.id"
+                class="flex items-center gap-1.5"
+              >
+                <n-switch v-model:value="r.enabled" size="small"/>
+                <n-input v-model:value="r.pattern" size="small" placeholder="关键字或正则表达式" class="min-w-0 flex-1"/>
+                <div class="flex w-[44px] shrink-0 items-center gap-1">
+                  <n-checkbox v-model:checked="r.regex" size="small"/>
+                  <span class="text-[10px] text-text-dim">正则</span>
+                </div>
+                <div class="flex shrink-0 items-center gap-0.5">
+                  <button
+                    v-for="c in HIGHLIGHT_COLORS"
+                    :key="c"
+                    type="button"
+                    class="h-3.5 w-3.5 rounded-sm border"
+                    :class="r.color === c ? 'border-text-main ring-1 ring-primary' : 'border-line/60'"
+                    :style="{backgroundColor: c}"
+                    :title="c"
+                    @click="r.color = c"
+                  />
+                </div>
+                <n-button size="tiny" quaternary type="error" @click="removeHighlightRule(i)">删除</n-button>
+              </div>
+              <div class="flex items-center gap-2">
+                <n-button size="tiny" secondary @click="addHighlightRule">新增规则</n-button>
+                <span class="text-[10px] text-text-dim">正则只填表达式本身(无需 /.../); 同位置以靠前规则为准; 非法正则保存时拦截。</span>
+              </div>
+            </div>
           </template>
 
           <!-- 监控 -->

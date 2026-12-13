@@ -21,6 +21,10 @@ import {getTarget} from '@/utils/transient'
 import {formatLocalShort} from '@/utils/time'
 import {hasOpenModal, isActiveTermPane, isTypingFocus, setActiveTermPane} from '@/utils/focusGuard'
 import {findDecorations, resolveTerminalTheme, terminalThemeCssVars} from '@/theme/terminalThemes'
+import {
+  createTerminalHighlighter, highlightSignature
+} from '@/utils/terminalHighlight'
+import type {HighlightRule, TerminalHighlighter} from '@/utils/terminalHighlight'
 import {dropSessionConn, setSessionConn} from '@/utils/sessionConn'
 import {
   ClipboardGetText, ClipboardSetText,
@@ -102,6 +106,7 @@ const {
 } = useHostKeyTrust()
 
 let term: Terminal | null = null
+let highlighter: TerminalHighlighter | null = null
 let fit: FitAddon
 let disposed = false
 let shellOpened = false
@@ -674,6 +679,18 @@ watch(termTheme, (t) => {
   if (findOpen.value && findQuery.value) runFind(false)
 }, {immediate: true})
 
+/** 当前生效的高亮规则: 总开关关闭时返回空数组(等同不着色)。 */
+function currentHighlightRules(): HighlightRule[] {
+  if (!ui.settings?.terminalHighlightEnabled) return []
+  return ui.settings?.terminalHighlights || []
+}
+
+// 高亮规则/开关变化: 按新规则回扫最近内容重新着色
+watch(
+  () => highlightSignature(!!ui.settings?.terminalHighlightEnabled, ui.settings?.terminalHighlights || []),
+  () => highlighter?.refresh()
+)
+
 onMounted(async () => {
   term = new Terminal({
     cursorBlink: true,
@@ -701,6 +718,8 @@ onMounted(async () => {
     /* WebGL 不可用则自动回退 canvas */
   }
   term.open(host.value!)
+  // 输出高亮(MobaXterm 式关键字/正则着色): 只扫最近内容, 不影响全屏程序
+  highlighter = createTerminalHighlighter(term, currentHighlightRules)
   fitNow()
   subscribe()
   term.onData(sendInput)
@@ -720,6 +739,8 @@ onBeforeUnmount(() => {
   pwdResolve?.(null)
   pwdResolve = null
   void shutdown()
+  highlighter?.dispose()
+  highlighter = null
   term?.dispose()
   term = null
   searchAddon = null
