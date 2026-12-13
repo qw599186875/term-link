@@ -11,7 +11,7 @@ import {GetSettings, SaveSettings} from '@/bridge'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
 import {TERMINAL_THEMES, resolveTerminalTheme} from '@/theme/terminalThemes'
-import {HIGHLIGHT_COLORS, cloneDefaultRules} from '@/utils/terminalHighlight'
+import {HIGHLIGHT_COLORS, cloneDefaultRules, validateRegexRule} from '@/utils/terminalHighlight'
 import {model} from '../../../wailsjs/go/models'
 
 const props = defineProps<{
@@ -99,10 +99,9 @@ async function save() {
     .filter((r) => r.pattern)
   for (const r of rules) {
     if (!r.regex) continue
-    try {
-      new RegExp(r.pattern)
-    } catch {
-      message.error(`高亮规则「${r.pattern}」不是合法正则, 请修正后再保存`)
+    const err = validateRegexRule(r.pattern)
+    if (err) {
+      message.error(`高亮规则「${r.pattern}」不是合法正则: ${err}`)
       return
     }
   }
@@ -354,7 +353,7 @@ function endDrag() {
               </div>
               <div class="flex items-center gap-2">
                 <n-button size="tiny" secondary @click="addHighlightRule">新增规则</n-button>
-                <span class="text-[10px] text-text-dim">正则只填表达式本身(无需 /.../); 同位置以靠前规则为准; 非法正则保存时拦截。</span>
+                <span class="text-[10px] text-text-dim">正则只填表达式本身(无需 /.../), 支持开头 (?i) 忽略大小写; 同位置以靠前规则为准; 非法正则保存时拦截。</span>
               </div>
             </div>
 

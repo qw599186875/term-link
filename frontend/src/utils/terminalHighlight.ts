@@ -70,6 +70,39 @@ export function highlightSignature(enabled: boolean, rules: HighlightRule[]): st
     .join('|')
 }
 
+/**
+ * 把 Go 风格正则转换为 JS 可用形式。
+ * 内置规则沿用了 Go 的行内忽略大小写写法 `(?i)...`, 而 JS 的 RegExp 不支持行内标志
+ * (会抛 Invalid group), 这里把开头的 (?i)/(?m)/(?s) 拆成等价的 flags。
+ */
+export function toJsRegex(pattern: string): { source: string; flags: string } {
+  let source = (pattern || '').trim()
+  const flags = new Set<string>(['g'])
+  let m: RegExpExecArray | null
+  while ((m = /^\(\?([ims]+)\)/.exec(source)) !== null) {
+    for (const f of m[1]) flags.add(f)
+    source = source.slice(m[0].length)
+  }
+  return {source, flags: [...flags].join('')}
+}
+
+/**
+ * 校验正则规则: 返回错误说明(空串表示通过)。
+ * 行内标志只允许出现在开头(转换后仍残留说明写法不合法)。
+ */
+export function validateRegexRule(pattern: string): string {
+  const p = (pattern || '').trim()
+  if (!p) return ''
+  const {source, flags} = toJsRegex(p)
+  if (/\(\?[ims-]+[:)]/.test(source)) return '行内标志(?i)/(?m)/(?s)只能写在表达式开头'
+  try {
+    new RegExp(source, flags)
+    return ''
+  } catch (e) {
+    return (e as Error)?.message || String(e)
+  }
+}
+
 function compileRules(rules: HighlightRule[]): CompiledRule[] {
   const out: CompiledRule[] = []
   for (const r of rules) {
@@ -80,7 +113,8 @@ function compileRules(rules: HighlightRule[]): CompiledRule[] {
     if (!pattern || !/^#[0-9a-fA-F]{6}$/.test(color)) continue
     if (r.regex) {
       try {
-        out.push({re: new RegExp(pattern, 'g'), literal: '', color})
+        const {source, flags} = toJsRegex(pattern)
+        out.push({re: new RegExp(source, flags), literal: '', color})
       } catch {
         /* 非法正则跳过: 保存时已拦截, 这里兜底防止旧配置导致崩溃 */
       }
