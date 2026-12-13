@@ -202,6 +202,8 @@ type AppSettings struct {
 	TerminalHighlights []TerminalHighlightRule `json:"terminalHighlights,omitempty"`
 	// TerminalCompletionEnabled 命令/路径候选提示总开关。
 	TerminalCompletionEnabled bool `json:"terminalCompletionEnabled"`
+	// TerminalInlineSuggestion 行尾内联幽灵建议(灰色补全后缀, → 接受)。
+	TerminalInlineSuggestion bool `json:"terminalInlineSuggestion"`
 	// TerminalCustomCommands 用户追加的命令语法提示(优先于内置字典展示)。
 	TerminalCustomCommands []TerminalCommandTip `json:"terminalCustomCommands,omitempty"`
 }
@@ -227,6 +229,7 @@ func DefaultAppSettings() AppSettings {
 		TerminalHighlightEnabled:  true,
 		TerminalHighlights:        DefaultTerminalHighlights(),
 		TerminalCompletionEnabled: true,
+		TerminalInlineSuggestion:  true,
 	}
 }
 

@@ -240,6 +240,7 @@ export namespace model {
 	    terminalHighlightEnabled: boolean;
 	    terminalHighlights?: TerminalHighlightRule[];
 	    terminalCompletionEnabled: boolean;
+	    terminalInlineSuggestion: boolean;
 	    terminalCustomCommands?: TerminalCommandTip[];
 	
 	    static createFrom(source: any = {}) {
@@ -277,6 +278,7 @@ export namespace model {
 	        this.terminalHighlightEnabled = source["terminalHighlightEnabled"];
 	        this.terminalHighlights = this.convertValues(source["terminalHighlights"], TerminalHighlightRule);
 	        this.terminalCompletionEnabled = source["terminalCompletionEnabled"];
+	        this.terminalInlineSuggestion = source["terminalInlineSuggestion"];
 	        this.terminalCustomCommands = this.convertValues(source["terminalCustomCommands"], TerminalCommandTip);
 	    }
 	

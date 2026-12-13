@@ -51,7 +51,7 @@ const activeItem = computed(() => props.items[props.active] || null)
           @mouseenter="emit('hover', i)"
           @click="emit('pick', i)"
         >
-          <span class="w-3 shrink-0 text-center text-[10px] text-term-accent">{{ it.kind === 'command' ? '›' : '▸' }}</span>
+          <span class="w-3 shrink-0 text-center text-[10px] text-term-accent">{{ it.kind === 'command' ? '›' : it.kind === 'arg' ? '·' : '▸' }}</span>
           <span class="shrink-0 font-mono text-[12px]">{{ it.label }}</span>
           <span class="min-w-0 flex-1 truncate text-[10px] text-term-dim">{{ it.desc }}</span>
         </button>

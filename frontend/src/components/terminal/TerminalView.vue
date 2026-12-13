@@ -49,6 +49,7 @@ import ModalFrame from '@/components/common/ModalFrame.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import CompletionLayer from '@/components/terminal/CompletionLayer.vue'
+import GhostSuggestion from '@/components/terminal/GhostSuggestion.vue'
 import {useTerminalCompletions} from '@/composables/useTerminalCompletions'
 import {bufferToText} from '@/utils/terminalBuffer'
 
@@ -168,6 +169,8 @@ function sendInput(d: string) {
   macroRec.capture(d)
   noteInput(d)
   sendRaw(d)
+  // 输入后光标右移, 触发内联建议重新定位
+  ghostTick.value++
 }
 
 /** 原始写入(不经过宏录制): 输入提示接受候选时使用。 */
@@ -187,10 +190,14 @@ const {
   items: compItems,
   active: compActive,
   anchor: compAnchor,
+  ghost: compGhost,
   noteInput,
   handleKey: handleCompKey,
   setActive: setCompActive,
   accept: acceptCompletion,
+  acceptGhost,
+  runManual: runCompletionManual,
+  refreshGhost,
   close: closeCompletion,
   dispose: disposeCompletion
 } = useTerminalCompletions({
@@ -208,6 +215,7 @@ const {
   },
   emitRaw: sendRaw,
   customCommands: () => ui.settings?.terminalCustomCommands || [],
+  inlineEnabled: () => ui.settings?.terminalInlineSuggestion !== false,
   anchor: () => {
     const el = term?.textarea
     if (!el) return {x: 40, y: 120}
@@ -216,9 +224,27 @@ const {
   }
 })
 
-/** 终端失焦或窗口变化时收起候选层。 */
+/** 行尾内联建议的光标像素位置(xterm 没有公开坐标 API, 用单元格尺寸换算)。 */
+const ghostTick = ref(0)
+const ghostPos = computed(() => {
+  void ghostTick.value
+  if (!compGhost.value || !term || !host.value) return null
+  const screen = host.value.querySelector('.xterm-screen') as HTMLElement | null
+  if (!screen) return null
+  const rect = screen.getBoundingClientRect()
+  if (!rect.width || !rect.height) return null
+  const cellW = rect.width / Math.max(1, term.cols)
+  const cellH = rect.height / Math.max(1, term.rows)
+  const b = term.buffer.active
+  const row = b.cursorY - b.viewportY
+  if (row < 0 || row >= term.rows) return null
+  return {x: rect.left + b.cursorX * cellW, y: rect.top + row * cellH, height: cellH}
+})
+
+/** 终端失焦或窗口变化时收起候选层与内联建议。 */
 function onCompBlur() {
   closeCompletion()
+  refreshGhost()
 }
 
 function doResize(cols: number, rows: number) {
@@ -609,10 +635,24 @@ function openTermMenu(ev: MouseEvent) {
   void menuRef.value?.show(ev, items)
 }
 
-/** Ctrl+Shift+C/V/F: 复制选区 / 粘贴 / 查找; 其余组合键保持终端原生语义。 */
+/** Ctrl+Shift+C/V/F: 复制选区 / 粘贴 / 查找; Ctrl+Space 手动触发候选; → 接受内联建议。 */
 function onTermKey(ev: KeyboardEvent): boolean {
   // 候选层打开时: ↑↓ 选择, Tab/→ 接受, Esc 关闭(Enter 不拦截, 照常执行命令)
   if (ev.type === 'keydown' && handleCompKey(ev)) return false
+  // Ctrl+Space: 空行也能列出历史/命令或子命令
+  if (ev.type === 'keydown' && ev.ctrlKey && !ev.shiftKey && !ev.altKey
+    && (ev.code === 'Space' || ev.key === ' ')) {
+    ev.preventDefault()
+    runCompletionManual()
+    return false
+  }
+  // → 接受行尾内联建议; 无建议时保持 shell 光标右移
+  if (ev.type === 'keydown' && ev.key === 'ArrowRight' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey) {
+    if (acceptGhost()) {
+      ev.preventDefault()
+      return false
+    }
+  }
   if (ev.type !== 'keydown' || !ev.ctrlKey || !ev.shiftKey || ev.altKey) return true
   if (ev.code === 'KeyC') {
     ev.preventDefault()
@@ -752,17 +792,19 @@ watch(
   () => highlighter?.refresh()
 )
 
-// 输入提示: 切后台、弹窗/查找打开、连接断开、关闭总开关时立即收起候选
+// 输入提示: 切后台、弹窗/查找打开、连接断开、关闭总开关时立即收起候选;
+// 内联建议开关变化时同步刷新。
 watch(
   () => [
     props.active, findOpen.value, authOpen.value, pwdPromptOpen.value, hostKeyOpen.value,
-    state.value, ui.settings?.terminalCompletionEnabled
+    state.value, ui.settings?.terminalCompletionEnabled, ui.settings?.terminalInlineSuggestion
   ],
   () => {
     if (!props.active || findOpen.value || authOpen.value || pwdPromptOpen.value || hostKeyOpen.value
       || state.value !== 'connected' || !ui.settings?.terminalCompletionEnabled) {
       closeCompletion()
     }
+    refreshGhost()
   }
 )
 
@@ -796,6 +838,11 @@ onMounted(async () => {
     /* WebGL 不可用则自动回退 canvas */
   }
   term.open(host.value!)
+  // 光标移动(输入/回显/换行)后重新定位行尾内联建议
+  const cursorSub = term.onCursorMove(() => {
+    ghostTick.value++
+  })
+  offs.push(() => cursorSub.dispose())
   // 输出高亮(MobaXterm 式关键字/正则着色): 只扫最近内容, 不影响全屏程序
   highlighter = createTerminalHighlighter(term, currentHighlightRules)
   fitNow()
@@ -1082,6 +1129,15 @@ if (typeof ResizeObserver !== 'undefined') {
       :changed="!!hostKeyState?.changed"
       :busy="hostKeyBusy"
       @trust="trustHostKey"
+    />
+
+    <!-- 行尾内联建议(灰色补全后缀, → 接受) -->
+    <GhostSuggestion
+      v-if="ghostPos"
+      :text="compGhost"
+      :x="ghostPos.x"
+      :y="ghostPos.y"
+      :height="ghostPos.height"
     />
 
     <!-- 命令/路径输入提示(Teleport 到 body, 跟随终端光标定位) -->

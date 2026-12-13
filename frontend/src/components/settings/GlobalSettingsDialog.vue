@@ -74,6 +74,7 @@ watch(
       if (typeof draft.value.terminalHighlightEnabled !== 'boolean') draft.value.terminalHighlightEnabled = true
       if (!draft.value.terminalHighlights) draft.value.terminalHighlights = cloneDefaultRules()
       if (typeof draft.value.terminalCompletionEnabled !== 'boolean') draft.value.terminalCompletionEnabled = true
+      if (typeof draft.value.terminalInlineSuggestion !== 'boolean') draft.value.terminalInlineSuggestion = true
       if (!draft.value.terminalCustomCommands) draft.value.terminalCustomCommands = []
     } catch (e) {
       message.error(String(e))
@@ -380,6 +381,11 @@ function endDrag() {
               <n-switch v-model:value="draft.terminalCompletionEnabled" size="small"/>
               <span class="text-[10px] text-text-dim">命令名首词≥2字符提示语法; 输入 / 或 ~/ 提示远端目录</span>
               <n-button class="ml-auto" size="tiny" quaternary @click="addCustomCommand">新增命令</n-button>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="text-[11px] font-semibold text-text-sub">内联建议</div>
+              <n-switch v-model:value="draft.terminalInlineSuggestion" size="small"/>
+              <span class="text-[10px] text-text-dim">行尾灰色显示命令补全, 按 → 接受; Ctrl+Space 手动弹出候选(含历史命令)</span>
             </div>
             <div v-if="draft.terminalCompletionEnabled" class="space-y-1">
               <div v-for="(c, i) in draft.terminalCustomCommands" :key="i" class="flex items-center gap-1.5">
