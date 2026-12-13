@@ -8,11 +8,13 @@ import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
 import {
   ClipboardSetText, PickLocalDir, PickLocalFile, PickSaveFile, RevealInFolder,
-  SftpDelete, SftpDeleteFast, SftpElevationError, SftpListDir, SftpMkdir, SftpRename,
+  SftpDelete, SftpDeleteFast, SftpElevationError, SftpHomeDir, SftpListDir, SftpMkdir, SftpRename,
   TransferStart, TransferStartDir, onSshStatus
 } from '@/bridge'
 import {getSessionConn} from '@/utils/sessionConn'
 import {useTabStore} from '@/stores/tab'
+import {useSessionStore} from '@/stores/session'
+import {joinRemotePath} from '@/utils/remotePath'
 import type {SshStatusPayload} from '@/types/events'
 import {loadBookmarks, saveBookmarks, type PathBookmark} from '@/utils/bookmarks'
 import {promptForInput} from '@/utils/prompt'
@@ -602,6 +604,8 @@ async function revealDownload(t: {localPath?: string}) {
 let lastConn = ''
 /** 首次加载是否失败: 失败后等待 ssh-status connected 事件补载(避免过早请求后端无此连接)。 */
 let loadFailed = false
+/** 首次加载时家目录未知(连接未就绪), 待 connected 后需要按默认目录重新定位。 */
+let initialPending = false
 
 /** 本标签是否仍处于连接中(用于首次加载静默, 避免闪“已断开/重连”提示)。 */
 function paneIsConnecting(): boolean {
@@ -613,7 +617,22 @@ function paneIsConnecting(): boolean {
 /** 切换连接时的首次加载: 连接未就绪时静默, 成功后读取提权回退信息。 */
 async function loadInitial(cid: string) {
   const silent = paneIsConnecting()
-  const ok = await load('/', silent)
+  const wanted = (useSessionStore().sessionById(props.sessionId)?.sftpInitialDir || '').trim()
+  // 连接未就绪时取不到远端家目录(返回空串): 先静默列根目录, 待 connected 事件再按默认目录重载
+  const home = await SftpHomeDir(cid).catch(() => '')
+  initialPending = !home
+  let ok = false
+  if (!home) {
+    await load('/', silent)
+  } else {
+    const target = wanted ? joinRemotePath(home, wanted) : home
+    ok = await load(target, silent)
+    // 会话配置的目录不可用(不存在/无权限): 回退家目录, 并提示一次
+    if (!ok && wanted && target !== home) {
+      ok = await load(home, silent)
+      if (ok && !silent) message.warning(`SFTP 默认路径「${wanted}」不可用, 已回退到家目录`)
+    }
+  }
   if (connId.value !== cid) return
   loadFailed = !ok
   if (ok) void loadElevationInfo(cid)
@@ -640,6 +659,11 @@ watch(
 async function onConnStatus(p: SshStatusPayload) {
   if (!connId.value || p.connectionId !== connId.value) return
   if (p.status === 'connected') {
+    if (initialPending) {
+      // 首次加载家目录未知: 连接就绪后按会话默认目录重新定位
+      await loadInitial(p.connectionId)
+      return
+    }
     if (loadFailed || !entries.value.length) {
       const ok = await load(path.value)
       loadFailed = !ok

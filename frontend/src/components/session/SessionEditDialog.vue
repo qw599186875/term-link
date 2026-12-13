@@ -110,6 +110,8 @@ interface FormState {
   credentialSource: 'manual' | 'global'
   loginScripts: model.LoginScriptRef[]
   proxySessionId: string
+  /** SFTP 面板起始目录(会话级, 留空表示登录用户家目录)。 */
+  sftpInitialDir: string
   // 自动提权(SSH): 登录后用 sudo/su 切换到目标用户(通常 root)
   elevateEnabled: boolean
   elevateMode: string
@@ -148,6 +150,7 @@ const form = reactive<FormState>({
   credentialSource: 'manual',
   loginScripts: [],
   proxySessionId: '',
+  sftpInitialDir: '',
   elevateEnabled: false,
   elevateMode: 'sudo',
   elevateUser: 'root',
@@ -199,6 +202,7 @@ watch(
         (x) => new model.LoginScriptRef({id: x.id, type: x.type, refId: x.refId, content: x.content || ''})
       )
       form.proxySessionId = s.proxySessionId || ''
+      form.sftpInitialDir = s.sftpInitialDir || ''
       // 提权配置: 旧会话无这些字段时按「未启用」处理, 作用范围默认全部勾选。
       form.elevateEnabled = !!s.elevateEnabled
       form.elevateMode = s.elevateMode === 'su' ? 'su' : 'sudo'
@@ -235,6 +239,7 @@ watch(
       form.credentialSource = 'manual'
       form.loginScripts = []
       form.proxySessionId = ''
+      form.sftpInitialDir = ''
       form.elevateEnabled = false
       form.elevateMode = 'sudo'
       form.elevateUser = 'root'
@@ -314,6 +319,8 @@ function buildSession(): Session {
           }))
       : undefined,
     proxySessionId: needProxy.value ? form.proxySessionId : '',
+    // SFTP 起始目录仅 SSH 会话有效; 留空表示登录用户家目录。
+    sftpInitialDir: needProxy.value ? (form.sftpInitialDir.trim() || undefined) : undefined,
     // 提权仅对 SSH 生效; su 只作用于终端, 其余作用范围一律写 false。
     elevateEnabled: needProxy.value && form.elevateEnabled,
     elevateMode: needProxy.value && form.elevateEnabled ? form.elevateMode : undefined,
@@ -657,6 +664,19 @@ async function copyTestReport() {
                 <span>X11 转发</span>
                 <n-switch v-model:value="form.enableX11" size="small"/>
               </label>
+            </div>
+
+            <!-- SFTP 起始目录: 会话级生效, 留空跟随登录用户家目录 -->
+            <div class="flex items-center gap-2">
+              <span class="w-[92px] shrink-0 text-text-dim">SFTP 默认路径</span>
+              <n-input
+                v-model:value="form.sftpInitialDir"
+                size="small"
+                placeholder="留空=用户家目录, 可填 /var/log 或 ~/logs"
+              />
+            </div>
+            <div class="text-[10px] text-text-dim">
+              仅影响本会话的 SFTP 面板起始目录; 支持绝对路径、~/ 或相对家目录的路径, 无效时自动回退家目录。
             </div>
 
             <TreePickerDialog
