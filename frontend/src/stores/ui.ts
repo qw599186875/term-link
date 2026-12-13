@@ -3,7 +3,7 @@ import {computed, ref} from 'vue'
 import {GetSettings, SaveSettings} from '@/bridge'
 import {model} from '../../wailsjs/go/models'
 import {
-  applySkinCssVars, buildCustomPalette, buildPalette, SKIN_PRESETS, CUSTOM_SKIN_ID,
+  ALL_SKIN_PRESETS, applySkinCssVars, buildCustomPalette, buildPalette, namedSkinPalette, CUSTOM_SKIN_ID,
   type SkinMode, type SkinPalette, type ToneId
 } from '@/theme'
 
@@ -11,7 +11,7 @@ type AppSettings = model.AppSettings
 
 export type LeftTab = 'session' | 'command' | 'macro' | 'note' | 'trash'
 
-const PRESET_BY_ID = new Map(SKIN_PRESETS.map((s) => [s.id, s]))
+const PRESET_BY_ID = new Map(ALL_SKIN_PRESETS.map((s) => [s.id, s]))
 
 export const useUiStore = defineStore('ui', () => {
   const settings = ref<AppSettings | null>(null)
@@ -62,14 +62,16 @@ export const useUiStore = defineStore('ui', () => {
     PRESET_BY_ID.get(skinId.value)?.toneName ?? '自定义'
   )
 
-  const activePalette = computed<SkinPalette>(() =>
-    skinId.value === CUSTOM_SKIN_ID
-      ? buildCustomPalette(customColor.value, customMode.value)
-      : buildPalette(
-          (PRESET_BY_ID.get(skinId.value)?.tone ?? 'blue') as ToneId,
-          activeMode.value
-        )
-  )
+  const activePalette = computed<SkinPalette>(() => {
+    if (skinId.value === CUSTOM_SKIN_ID) return buildCustomPalette(customColor.value, customMode.value)
+    // 命名皮肤(如 One Dark)自带整包结构色, 不能再由 tone × mode 推导
+    const named = namedSkinPalette(skinId.value)
+    if (named) return named
+    return buildPalette(
+      (PRESET_BY_ID.get(skinId.value)?.tone ?? 'blue') as ToneId,
+      activeMode.value
+    )
+  })
 
   const isDark = computed(() => activeMode.value === 'dark')
 
@@ -118,6 +120,8 @@ export const useUiStore = defineStore('ui', () => {
     }
     const meta = PRESET_BY_ID.get(skinId.value)
     if (!meta) return
+    // 命名皮肤没有深浅变体(如 One Dark 只有一套), 保持原皮肤不做切换
+    if (meta.tone === 'named') return
     selectSkin(`${meta.tone}-${meta.mode === 'dark' ? 'light' : 'dark'}`)
   }
 

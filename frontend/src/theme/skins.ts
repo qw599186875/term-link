@@ -42,7 +42,8 @@ export interface SkinPalette {
 export interface SkinMeta {
   id: string
   name: string
-  tone: ToneId | 'custom'
+  /** 色系: 预设 5 色系 / 自定义 / 命名皮肤(经典主题, 整包结构色) */
+  tone: ToneId | 'custom' | 'named'
   toneName: string
   mode: SkinMode
 }
@@ -219,6 +220,49 @@ export const SKIN_PRESETS: SkinMeta[] = TONE_ORDER.flatMap((tone) =>
 )
 
 export const CUSTOM_SKIN_ID = 'custom'
+
+/* ---------- 命名皮肤: 整包结构色, 不受 tone × mode 约束 ---------- */
+/**
+ * 有些经典配色(如 One Dark)的结构色本身带色相, 无法由「深/浅模式」推导,
+ * 因此单列一套完整调色板; 命名皮肤只追加, 不影响 tone × mode 预设与老配置。
+ */
+const NAMED_SKIN_PALETTES: Record<string, SkinPalette> = {
+  'one-dark': {
+    primary: '#61AFEF',
+    primaryHover: shade('#61AFEF', 12),
+    primaryPressed: shade('#61AFEF', -12),
+    accent: '#56B6C2',
+    violet: '#C678DD',
+    bg: '#282C34',
+    panel: '#21252B',
+    raised: '#2C313A',
+    line: '#3E4451',
+    text: '#ABB2BF',
+    text2: '#C8CCD4',
+    textSub: '#9DA5B4',
+    textDim: '#5C6370',
+    success: '#98C379',
+    warn: '#E5C07B',
+    danger: '#E06C75',
+    info: '#61AFEF',
+    hover: '#323842',
+    inputDisabled: '#24282F',
+    overlay: '#000000',
+    iconFg: pickIconFg('#61AFEF', '#C678DD', 'dark')
+  }
+}
+
+export const NAMED_SKINS: SkinMeta[] = [
+  {id: 'one-dark', name: 'One Dark', tone: 'named', toneName: '经典主题', mode: 'dark'}
+]
+
+/** 全部可选皮肤(预设 + 命名), 菜单与持久化解析统一用它。 */
+export const ALL_SKIN_PRESETS: SkinMeta[] = [...SKIN_PRESETS, ...NAMED_SKINS]
+
+/** 命名皮肤的完整调色板; 非命名皮肤返回 undefined。 */
+export function namedSkinPalette(id: string): SkinPalette | undefined {
+  return NAMED_SKIN_PALETTES[id]
+}
 
 export function isCustomSkin(id: string): boolean {
   return id === CUSTOM_SKIN_ID

@@ -7,7 +7,10 @@ import {
 } from 'lucide-vue-next'
 import {useUiStore} from '@/stores/ui'
 import {shortcutHint} from '@/utils/shortcuts'
-import {buildCustomPalette, buildPalette, CUSTOM_SKIN_ID, SKIN_PRESETS, type SkinMode, type ToneId} from '@/theme/skins'
+import {
+  ALL_SKIN_PRESETS, buildCustomPalette, buildPalette, CUSTOM_SKIN_ID, namedSkinPalette,
+  type SkinMode, type ToneId
+} from '@/theme/skins'
 
 const message = useMessage()
 const emit = defineEmits<{action: [action: string]}>()
@@ -157,19 +160,27 @@ const draftColor = ref('#3D8BFF')
 const draftMode = ref<SkinMode>('dark')
 let snap: {id: string; color: string; mode: SkinMode} = {id: 'blue-dark', color: '#3D8BFF', mode: 'dark'}
 
-/** 皮肤主色圆点: 预设取 tone 主色, custom 取自定义主色 */
+/** 皮肤主色圆点: 命名皮肤取整包主色, 预设取 tone 主色, custom 取自定义主色 */
 function toneColor(id: string): string {
   if (id === CUSTOM_SKIN_ID) return ui.customColor
-  const m = SKIN_PRESETS.find((s) => s.id === id)
-  return m ? buildPalette(m.tone as ToneId, m.mode).primary : '#3D8BFF'
+  const named = namedSkinPalette(id)
+  if (named) return named.primary
+  const m = ALL_SKIN_PRESETS.find((s) => s.id === id)
+  if (!m || m.tone === 'custom' || m.tone === 'named') return '#3D8BFF'
+  return buildPalette(m.tone as ToneId, m.mode).primary
 }
 
-/** 按色系分组: [{toneName, presets:[{id,name,mode}]}] */
+/** 按色系分组: [{toneName, presets:[{id,name,mode}]}]; 命名皮肤单列“经典主题” */
 const skinGroups = computed(() => {
   const groups: {toneName: string; items: {id: string; name: string; mode: SkinMode}[]}[] = []
-  for (const s of SKIN_PRESETS) {
+  for (const s of ALL_SKIN_PRESETS) {
     const g = groups.find((x) => x.toneName === s.toneName)
-    const it = {id: s.id, name: s.mode === 'dark' ? '深色' : '浅色', mode: s.mode}
+    const it = {
+      id: s.id,
+      // 命名皮肤本身就是完整主题名(如 One Dark), 不再显示“深色/浅色”
+      name: s.tone === 'named' ? s.name : (s.mode === 'dark' ? '深色' : '浅色'),
+      mode: s.mode
+    }
     if (g) g.items.push(it)
     else groups.push({toneName: s.toneName, items: [it]})
   }
