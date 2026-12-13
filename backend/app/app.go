@@ -40,6 +40,8 @@ type App struct {
 	tunnels  *tunnelx.Manager
 	ftp      *ftpx.Manager
 	servers  *serversx.Manager
+	// sftpEdits 本机编辑器编辑会话(远端文件 ↔ 本地临时副本)。
+	sftpEdits *sftpEditManager
 }
 
 // New 创建应用实例(组装全部服务)。
@@ -66,6 +68,14 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	})
 	a.ftp = ftpx.NewManager()
 	a.servers = serversx.NewManager()
+	// 本机编辑器编辑会话: 复用同一套 SFTP 文本读写与全局设置(大小上限/编辑器路径)。
+	a.sftpEdits = newSftpEditManager(
+		emit,
+		filepath.Join(st.DataDir(), "edit"),
+		st.Settings,
+		a.readSftpText,
+		a.saveSftpText,
+	)
 	if km, err := keysx.NewManager(st.ConfigDir(), filepath.Join(st.DataDir(), sshx.KnownHostsFile)); err == nil {
 		a.keys = km
 	}
@@ -76,6 +86,10 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 // Startup Wails 启动回调, 保存上下文用于事件推送。
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
+	// 清理超过保留期的外部编辑临时副本(仍被编辑器占用的文件不会被删, 仅清 7 天前目录)。
+	if a.sftpEdits != nil {
+		a.sftpEdits.CleanupOld()
+	}
 }
 
 // Store 暴露存储(供其他服务使用)。

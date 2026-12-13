@@ -281,6 +281,18 @@ export function SftpDelete(arg1:string,arg2:string):Promise<void>;
 
 export function SftpDeleteFast(arg1:string,arg2:string,arg3:string):Promise<void>;
 
+export function SftpEditBegin(arg1:string,arg2:string,arg3:string):Promise<model.SftpEditSession>;
+
+export function SftpEditClose(arg1:string):Promise<void>;
+
+export function SftpEditList():Promise<Array<model.SftpEditSession>>;
+
+export function SftpEditReload(arg1:string):Promise<model.SftpEditSession>;
+
+export function SftpEditReopen(arg1:string):Promise<void>;
+
+export function SftpEditSync(arg1:string,arg2:boolean):Promise<model.SftpEditSession>;
+
 export function SftpElevationError(arg1:string):Promise<string>;
 
 export function SftpHomeDir(arg1:string):Promise<string>;
@@ -302,6 +314,8 @@ export function SftpSessionConnect(arg1:string,arg2:string,arg3:sshx.ConnectRequ
 export function SftpStat(arg1:string,arg2:string):Promise<model.FileEntry>;
 
 export function SftpWriteAt(arg1:string,arg2:string,arg3:number,arg4:Array<number>):Promise<void>;
+
+export function ShutdownExternalEdits():Promise<void>;
 
 export function SshAuthRespond(arg1:string,arg2:Array<string>):Promise<void>;
 

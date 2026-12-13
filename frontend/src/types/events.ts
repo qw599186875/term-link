@@ -12,7 +12,8 @@ export const EVT = {
   serialData: 'serial-data',
   serialStatus: 'serial-status',
   monitorData: 'monitor-data',
-  serverLog: 'server-log'
+  serverLog: 'server-log',
+  sftpEditStatus: 'sftp-edit-status'
 } as const
 
 export interface AuthPromptItem {
@@ -101,6 +102,23 @@ export interface TelnetStatusPayload {
 
 export type SerialDataPayload = TelnetDataPayload
 export type SerialStatusPayload = TelnetStatusPayload
+
+/** 本机编辑器编辑会话状态(与后端 model.SftpEditSession 对应)。 */
+export interface SftpEditSessionPayload {
+  id: string
+  connId: string
+  sessionId?: string
+  remotePath: string
+  localPath: string
+  status: 'editing' | 'syncing' | 'synced' | 'conflict' | 'failed'
+  error?: string
+  remoteModified?: string
+  size: number
+  localModified?: string
+  lastSync?: string
+  bom?: boolean
+  crlf?: boolean
+}
 
 /** base64 -> Uint8Array(用于 xterm.write)。 */
 export function decodeBase64ToBytes(b64: string): Uint8Array {

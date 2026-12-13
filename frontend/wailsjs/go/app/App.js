@@ -538,6 +538,30 @@ export function SftpDeleteFast(arg1, arg2, arg3) {
   return window['go']['app']['App']['SftpDeleteFast'](arg1, arg2, arg3);
 }
 
+export function SftpEditBegin(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SftpEditBegin'](arg1, arg2, arg3);
+}
+
+export function SftpEditClose(arg1) {
+  return window['go']['app']['App']['SftpEditClose'](arg1);
+}
+
+export function SftpEditList() {
+  return window['go']['app']['App']['SftpEditList']();
+}
+
+export function SftpEditReload(arg1) {
+  return window['go']['app']['App']['SftpEditReload'](arg1);
+}
+
+export function SftpEditReopen(arg1) {
+  return window['go']['app']['App']['SftpEditReopen'](arg1);
+}
+
+export function SftpEditSync(arg1, arg2) {
+  return window['go']['app']['App']['SftpEditSync'](arg1, arg2);
+}
+
 export function SftpElevationError(arg1) {
   return window['go']['app']['App']['SftpElevationError'](arg1);
 }
@@ -580,6 +604,10 @@ export function SftpStat(arg1, arg2) {
 
 export function SftpWriteAt(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['SftpWriteAt'](arg1, arg2, arg3, arg4);
+}
+
+export function ShutdownExternalEdits() {
+  return window['go']['app']['App']['ShutdownExternalEdits']();
 }
 
 export function SshAuthRespond(arg1, arg2) {

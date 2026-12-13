@@ -7,11 +7,13 @@ import {
 import AppShell from '@/components/layout/AppShell.vue'
 import PromptDialog from '@/components/common/PromptDialog.vue'
 import {useUiStore} from '@/stores/ui'
+import {useEditorStore} from '@/stores/editor'
 import {buildNaiveOverrides} from '@/theme'
 import {registerPromptDialog, type PromptDialogInstance} from '@/utils/prompt'
 import {useNativeFileDrop} from '@/composables/useNativeFileDrop'
 
 const ui = useUiStore()
+const editorStore = useEditorStore()
 const isDark = computed(() => ui.isDark)
 const overrides = computed(() => buildNaiveOverrides(ui.activeMode, ui.activePalette))
 const bodyBg = computed(() => ui.activePalette.bg)
@@ -23,6 +25,8 @@ onMounted(() => {
   if (promptRef.value) {
     registerPromptDialog(promptRef.value as unknown as PromptDialogInstance)
   }
+  // 本机编辑器会话: 订阅状态事件并拉取已有会话(用于恢复标签展示)。
+  void editorStore.init()
 })
 
 // 系统文件拖放只注册一次, 由各面板监听 tl-files-dropped 事件

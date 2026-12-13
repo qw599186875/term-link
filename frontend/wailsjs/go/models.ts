@@ -1104,6 +1104,42 @@ export namespace model {
 	        this.alreadyHasData = source["alreadyHasData"];
 	    }
 	}
+	export class SftpEditSession {
+	    id: string;
+	    connId: string;
+	    sessionId?: string;
+	    remotePath: string;
+	    localPath: string;
+	    status: string;
+	    error?: string;
+	    remoteModified?: string;
+	    size: number;
+	    localModified?: string;
+	    lastSync?: string;
+	    bom?: boolean;
+	    crlf?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SftpEditSession(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.connId = source["connId"];
+	        this.sessionId = source["sessionId"];
+	        this.remotePath = source["remotePath"];
+	        this.localPath = source["localPath"];
+	        this.status = source["status"];
+	        this.error = source["error"];
+	        this.remoteModified = source["remoteModified"];
+	        this.size = source["size"];
+	        this.localModified = source["localModified"];
+	        this.lastSync = source["lastSync"];
+	        this.bom = source["bom"];
+	        this.crlf = source["crlf"];
+	    }
+	}
 	export class SftpSaveRequest {
 	    connId: string;
 	    remotePath: string;

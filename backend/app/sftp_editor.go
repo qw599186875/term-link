@@ -28,6 +28,11 @@ var (
 // SftpReadTextFile 读取远端文本文件供内置编辑器使用。
 // maxBytes<=0 时使用默认 5MB; 超限、二进制、非 UTF-8 均返回明确错误。
 func (a *App) SftpReadTextFile(connectionID, remotePath string, maxBytes int64) (model.SftpTextFile, error) {
+	return a.readSftpText(connectionID, remotePath, maxBytes)
+}
+
+// readSftpText 是读取实现: 同时供绑定方法与外部编辑会话(本机编辑器)复用。
+func (a *App) readSftpText(connectionID, remotePath string, maxBytes int64) (model.SftpTextFile, error) {
 	if a.ssh == nil {
 		return model.SftpTextFile{}, errNoService
 	}
@@ -70,6 +75,11 @@ func (a *App) SftpReadTextFile(connectionID, remotePath string, maxBytes int64) 
 // 非 Force 时先比对打开时的 mtime/size 基线, 不一致返回 Conflict 且不写入;
 // 写入使用整文件截断覆盖, 保留远端原权限。
 func (a *App) SftpSaveTextFile(req model.SftpSaveRequest) (model.SftpSaveResult, error) {
+	return a.saveSftpText(req)
+}
+
+// saveSftpText 是保存实现: 同时供绑定方法与外部编辑会话(本机编辑器)复用。
+func (a *App) saveSftpText(req model.SftpSaveRequest) (model.SftpSaveResult, error) {
 	if a.ssh == nil {
 		return model.SftpSaveResult{}, errNoService
 	}

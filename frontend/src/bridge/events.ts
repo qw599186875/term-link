@@ -5,6 +5,7 @@ import type {
   LocalTermDataPayload,
   LocalTermStatusPayload,
   SerialStatusPayload,
+  SftpEditSessionPayload,
   SshShellReadyPayload,
   SshStatusPayload,
   TerminalDataPayload,
@@ -39,3 +40,5 @@ export const onTelnetStatus = (cb: (p: TelnetStatusPayload) => void) =>
 export const onSerialData = (cb: (p: TerminalDataPayload) => void) => on(EVT.serialData, cb)
 export const onSerialStatus = (cb: (p: SerialStatusPayload) => void) =>
   on(EVT.serialStatus, cb)
+export const onSftpEditStatus = (cb: (p: SftpEditSessionPayload) => void) =>
+  on(EVT.sftpEditStatus, cb)

@@ -11,6 +11,9 @@ const (
 
 	TransferProgress = "transfer-progress"
 
+	// SftpEditStatus 本机编辑器编辑会话状态变化(负载 model.SftpEditSession)。
+	SftpEditStatus = "sftp-edit-status"
+
 	LocalTermData   = "local-term-data"
 	LocalTermStatus = "local-term-status"
 

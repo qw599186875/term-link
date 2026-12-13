@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log"
 	"log/slog"
@@ -59,6 +60,7 @@ func main() {
 		// 系统文件拖放: 默认关闭, 开启后才能拿到拖入文件的真实本地路径(SFTP 上传用)。
 		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
 		OnStartup:   application.Startup,
+		OnShutdown:  func(_ context.Context) { application.ShutdownExternalEdits() },
 		Bind: []interface{}{
 			application,
 		},
