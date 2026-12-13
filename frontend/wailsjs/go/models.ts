@@ -1098,6 +1098,76 @@ export namespace model {
 	        this.alreadyHasData = source["alreadyHasData"];
 	    }
 	}
+	export class SftpSaveRequest {
+	    connId: string;
+	    remotePath: string;
+	    content: string;
+	    expectedModified?: string;
+	    expectedSize?: number;
+	    bom?: boolean;
+	    crlf?: boolean;
+	    force?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SftpSaveRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.connId = source["connId"];
+	        this.remotePath = source["remotePath"];
+	        this.content = source["content"];
+	        this.expectedModified = source["expectedModified"];
+	        this.expectedSize = source["expectedSize"];
+	        this.bom = source["bom"];
+	        this.crlf = source["crlf"];
+	        this.force = source["force"];
+	    }
+	}
+	export class SftpSaveResult {
+	    ok: boolean;
+	    conflict?: boolean;
+	    modified?: string;
+	    size: number;
+	    message?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SftpSaveResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.conflict = source["conflict"];
+	        this.modified = source["modified"];
+	        this.size = source["size"];
+	        this.message = source["message"];
+	    }
+	}
+	export class SftpTextFile {
+	    content: string;
+	    size: number;
+	    modified: string;
+	    permissions: string;
+	    bom: boolean;
+	    crlf: boolean;
+	    maxBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SftpTextFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.content = source["content"];
+	        this.size = source["size"];
+	        this.modified = source["modified"];
+	        this.permissions = source["permissions"];
+	        this.bom = source["bom"];
+	        this.crlf = source["crlf"];
+	        this.maxBytes = source["maxBytes"];
+	    }
+	}
 	
 	
 	export class TestConnStep {

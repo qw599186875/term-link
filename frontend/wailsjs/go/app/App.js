@@ -558,8 +558,16 @@ export function SftpReadAt(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['SftpReadAt'](arg1, arg2, arg3, arg4);
 }
 
+export function SftpReadTextFile(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SftpReadTextFile'](arg1, arg2, arg3);
+}
+
 export function SftpRename(arg1, arg2, arg3) {
   return window['go']['app']['App']['SftpRename'](arg1, arg2, arg3);
+}
+
+export function SftpSaveTextFile(arg1) {
+  return window['go']['app']['App']['SftpSaveTextFile'](arg1);
 }
 
 export function SftpSessionConnect(arg1, arg2, arg3) {

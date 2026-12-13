@@ -501,6 +501,29 @@ func (m *ConnManager) SftpWriteAt(connID, remotePath string, offset int64, data 
 	return f.Close()
 }
 
+// SftpWriteAll 整文件覆盖写入(远程文本编辑保存用)。
+// 使用 O_WRONLY|O_CREATE|O_TRUNC 从头写, 保持文件原有权限(不做 chmod)。
+func (m *ConnManager) SftpWriteAll(connID, remotePath string, data []byte) error {
+	sc, err := m.GetSFTP(connID)
+	if err != nil {
+		return err
+	}
+	f, err := sc.OpenFile(remotePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	if err != nil {
+		return err
+	}
+	n, werr := f.Write(data)
+	if werr != nil {
+		_ = f.Close()
+		return werr
+	}
+	if n != len(data) {
+		_ = f.Close()
+		return fmt.Errorf("sshx: 写入不完整(%d/%d 字节)", n, len(data))
+	}
+	return f.Close()
+}
+
 // SftpMkdir 新建目录。
 func (m *ConnManager) SftpMkdir(connID, remotePath string) error {
 	sc, err := m.GetSFTP(connID)

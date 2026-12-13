@@ -291,7 +291,11 @@ export function SftpMkdir(arg1:string,arg2:string):Promise<void>;
 
 export function SftpReadAt(arg1:string,arg2:string,arg3:number,arg4:number):Promise<Array<number>>;
 
+export function SftpReadTextFile(arg1:string,arg2:string,arg3:number):Promise<model.SftpTextFile>;
+
 export function SftpRename(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SftpSaveTextFile(arg1:model.SftpSaveRequest):Promise<model.SftpSaveResult>;
 
 export function SftpSessionConnect(arg1:string,arg2:string,arg3:sshx.ConnectRequest):Promise<string>;
 
