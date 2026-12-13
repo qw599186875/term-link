@@ -20,6 +20,7 @@ import type {TabPane} from '@/stores/tab'
 import {getTarget} from '@/utils/transient'
 import {formatLocalShort} from '@/utils/time'
 import {hasOpenModal, isActiveTermPane, isTypingFocus, setActiveTermPane} from '@/utils/focusGuard'
+import {findDecorations, resolveTerminalTheme, terminalThemeCssVars} from '@/theme/terminalThemes'
 import {dropSessionConn, setSessionConn} from '@/utils/sessionConn'
 import {
   ClipboardGetText, ClipboardSetText,
@@ -121,14 +122,15 @@ const findCaseSensitive = ref(false)
 const findIndex = ref(0)
 const findTotal = ref(0)
 const findInputRef = ref<HTMLInputElement | null>(null)
-/** 匹配高亮配色: 与终端固定深色主题同源。 */
-const FIND_DECORATIONS = {
-  matchBackground: '#123B38',
-  matchBorder: '#2DD4BF66',
-  matchOverviewRuler: '#2DD4BF',
-  activeMatchBackground: '#1F6F66',
-  activeMatchBorder: '#2DD4BF',
-  activeMatchColorOverviewRuler: '#2DD4BF'
+/** 终端配色方案(全局设置, 独立于应用皮肤)。 */
+const termTheme = computed(() => resolveTerminalTheme(ui.settings?.terminalTheme))
+
+/** 把主题六色写为全局 CSS 变量: 终端内元素与窗格占位(TabArea)同步换色。 */
+function applyTermThemeVars(t: ReturnType<typeof resolveTerminalTheme>) {
+  const vars = terminalThemeCssVars(t)
+  for (const [k, v] of Object.entries(vars)) {
+    document.documentElement.style.setProperty(k, v)
+  }
 }
 
 function engine(): 'ssh' | 'telnet' | 'serial' | 'local' {
@@ -433,7 +435,11 @@ async function pasteClipboard() {
 
 /* ---- 查找条 ---- */
 function searchOptions(incremental: boolean) {
-  return {caseSensitive: findCaseSensitive.value, incremental, decorations: FIND_DECORATIONS}
+  return {
+    caseSensitive: findCaseSensitive.value,
+    incremental,
+    decorations: findDecorations(termTheme.value)
+  }
 }
 
 /** 输入变化时增量查找(向前), 空查询清掉高亮。 */
@@ -661,6 +667,13 @@ watch(
   }
 )
 
+// 终端配色热切换: 已打开的终端立即换色, 窗格占位与查找高亮同步
+watch(termTheme, (t) => {
+  if (term) term.options.theme = t.ansi
+  applyTermThemeVars(t)
+  if (findOpen.value && findQuery.value) runFind(false)
+}, {immediate: true})
+
 onMounted(async () => {
   term = new Terminal({
     cursorBlink: true,
@@ -669,12 +682,7 @@ onMounted(async () => {
     lineHeight: 1.1,
     scrollback: 8000,
     convertEol: false,
-    theme: {
-      background: '#070A0E',
-      foreground: '#DCE3EF',
-      cursor: '#2DD4BF',
-      selectionBackground: '#3D8BFF55'
-    }
+    theme: termTheme.value.ansi
   })
   fit = new FitAddon()
   term.loadAddon(fit)
@@ -752,7 +760,7 @@ if (typeof ResizeObserver !== 'undefined') {
 <template>
   <!-- 纵向: 上(终端+右侧栏) + 下(可选的简版监控条), 监控条挤压终端高度由 ResizeObserver 自动 fit -->
   <div
-    class="relative flex h-full w-full flex-col overflow-hidden bg-[#070A0E]"
+    class="relative flex h-full w-full flex-col overflow-hidden bg-term-bg"
     @pointerdown.capture="setActiveTermPane(connId)"
   >
     <div class="relative flex min-h-0 flex-1 flex-row overflow-hidden">

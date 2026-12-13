@@ -10,6 +10,8 @@ import {Activity, KeyRound, Settings, Terminal} from 'lucide-vue-next'
 import {GetSettings, SaveSettings} from '@/bridge'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
+import {TERMINAL_THEMES, resolveTerminalTheme} from '@/theme/terminalThemes'
+import {cloneDefaultRules} from '@/utils/terminalHighlight'
 import {model} from '../../../wailsjs/go/models'
 
 const props = defineProps<{
@@ -47,6 +49,9 @@ const keepAliveMethodOptions = [
 ]
 const passwordOptions = computed(() => credentialStore.options('password'))
 const privateKeyOptions = computed(() => credentialStore.options('privateKey'))
+/** 终端配色方案下拉与色板预览(独立于应用皮肤)。 */
+const themeOptions = TERMINAL_THEMES.map((t) => ({label: t.name, value: t.id}))
+const themePreview = computed(() => resolveTerminalTheme(draft.value?.terminalTheme))
 
 watch(
   () => props.show,
@@ -64,6 +69,12 @@ watch(
       if (!draft.value.sshDefaultAuthMethod) draft.value.sshDefaultAuthMethod = 'password'
       // 旧配置缺少主机密钥校验开关: 按默认关闭(不校验)处理。
       if (typeof draft.value.verifySshHostKey !== 'boolean') draft.value.verifySshHostKey = false
+      // 终端增强字段旧配置缺失时补默认, 避免下拉/开关显示为空。
+      if (!draft.value.terminalTheme) draft.value.terminalTheme = 'termlink'
+      if (typeof draft.value.terminalHighlightEnabled !== 'boolean') draft.value.terminalHighlightEnabled = true
+      if (!draft.value.terminalHighlights) draft.value.terminalHighlights = cloneDefaultRules()
+      if (typeof draft.value.terminalCompletionEnabled !== 'boolean') draft.value.terminalCompletionEnabled = true
+      if (!draft.value.terminalCustomCommands) draft.value.terminalCustomCommands = []
     } catch (e) {
       message.error(String(e))
     } finally {
@@ -80,6 +91,8 @@ async function save() {
   s.monitorInterval = Math.max(1, Math.min(60, Number(s.monitorInterval || 5)))
   s.cpuAlertThreshold = Math.max(1, Math.min(100, Number(s.cpuAlertThreshold || 80)))
   s.memoryAlertThreshold = Math.max(1, Math.min(100, Number(s.memoryAlertThreshold || 85)))
+  // 主题 id 非法时回落默认, 避免保存出无法解析的配色。
+  if (!TERMINAL_THEMES.some((t) => t.id === s.terminalTheme)) s.terminalTheme = 'termlink'
   try {
     await SaveSettings(s)
     ui.settings = s
@@ -226,6 +239,21 @@ function endDrag() {
 
           <!-- 终端 -->
           <template v-else-if="tab === 'terminal'">
+            <div class="text-[11px] font-semibold text-text-sub">配色方案</div>
+            <div class="flex items-center gap-2">
+              <n-select v-model:value="draft.terminalTheme" :options="themeOptions" size="small" style="width: 220px"/>
+              <span class="flex items-center gap-1">
+                <span
+                  v-for="(c, i) in [themePreview.ui.bg, themePreview.ui.panel, themePreview.ui.border, themePreview.ui.accent, themePreview.ui.text]"
+                  :key="i"
+                  class="h-3.5 w-3.5 rounded-sm border border-line/60"
+                  :style="{backgroundColor: c}"
+                  :title="c"
+                />
+              </span>
+              <span class="text-[10px] text-text-dim">SSH 终端独立配色, 不跟随应用皮肤</span>
+            </div>
+
             <div class="text-[11px] font-semibold text-text-sub">终端字体</div>
             <div class="flex items-center gap-2">
               <n-input-number v-model:value="draft.fontSize" size="small" :min="10" :max="24" style="width: 120px"/>

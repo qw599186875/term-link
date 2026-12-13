@@ -39,3 +39,6 @@ Thumbs.db
 
 # Agent local data
 .codebuddy/
+
+# AI temp docs
+ai-temp/

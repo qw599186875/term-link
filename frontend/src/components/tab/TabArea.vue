@@ -170,7 +170,7 @@ function tabContext(e: MouseEvent, t: TabItem) {
     </div>
 
     <!-- 窗格区: 所有标签常驻挂载, 仅激活标签可见, 保活远程会话 -->
-    <div class="relative min-h-0 flex-1 overflow-hidden bg-[#070A0E]">
+    <div class="relative min-h-0 flex-1 overflow-hidden bg-term-bg">
       <template v-for="t in tabStore.tabs" :key="t.key">
         <div
           v-if="t.splitDir === 'h' && t.panes.length > 1"
