@@ -2,6 +2,7 @@
 package sshx
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -586,6 +587,47 @@ func (m *ConnManager) ExecOutput(connID, command string) (string, error) {
 // 用于 docker/systemctl 等需要区分「命令失败」与「正常输出」的场景。
 func (m *ConnManager) ExecOutputChecked(connID, command string) (string, error) {
 	return m.execOutput(connID, command, true)
+}
+
+// ExecContext 在已连接客户端上执行一次命令, ctx 取消时关闭会话中断命令。
+// 用于目录压缩/解包等可能耗时较长的远端操作(暂停/取消时可及时止损)。
+func (m *ConnManager) ExecContext(ctx context.Context, connID, command string) (string, error) {
+	h := m.get(connID)
+	if h == nil {
+		return "", errors.New("sshx: 连接不存在")
+	}
+	h.mu.Lock()
+	client := h.client
+	h.mu.Unlock()
+	if client == nil {
+		return "", errors.New("sshx: 尚未建立连接")
+	}
+	sess, err := client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer sess.Close()
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = sess.Signal(ssh.SIGKILL)
+			_ = sess.Close()
+		case <-done:
+		}
+	}()
+	out, err := sess.CombinedOutput(command)
+	close(done)
+	if err != nil {
+		if ctx.Err() != nil {
+			return string(out), ctx.Err()
+		}
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return string(out), errors.New(msg)
+		}
+		return "", fmt.Errorf("sshx exec: %w", err)
+	}
+	return string(out), nil
 }
 
 // execOutput strict=true 时对非零退出码返回错误。

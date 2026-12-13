@@ -1,15 +1,16 @@
 <script lang="ts" setup>
 import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {
-  ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, FolderDown, FolderUp, Link2, Pause, Pencil, Play,
-  Plus, RefreshCw, Shield, ShieldAlert, ShieldCheck, Star, Trash2, Upload, UserCog, X, Zap
+  ArrowUp, ChevronDown, ChevronUp, Download, File, FileArchive, Folder, FolderDown, FolderUp, Link2,
+  Pause, Pencil, Play, Plus, RefreshCw, Shield, ShieldAlert, ShieldCheck, Star, Trash2, Upload, UserCog, X, Zap
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
 import {
   ClipboardSetText, PickLocalDir, PickLocalFile, PickSaveFile, RevealInFolder,
   SftpDelete, SftpDeleteFast, SftpElevationError, SftpHomeDir, SftpListDir, SftpMkdir, SftpRename,
-  TransferStart, TransferStartDir, TransferUploadPaths, onSshStatus
+  TransferStart, TransferStartDir, TransferStartTarDownload, TransferStartTarUpload, TransferUploadPaths,
+  onSshStatus
 } from '@/bridge'
 import {FILES_DROPPED_EVENT, type FilesDroppedDetail} from '@/composables/useNativeFileDrop'
 import {getSessionConn} from '@/utils/sessionConn'
@@ -357,6 +358,36 @@ async function uploadFolder() {
   await uploadLocalPaths([dir])
 }
 
+/** 压缩上传: 本地打包 tar.gz 一次上传, 由远端解包(大量小文件时明显更快)。 */
+async function uploadFolderTar() {
+  if (!connId.value) return message.warning('连接尚未建立')
+  const dir = await PickLocalDir('选择要压缩上传的文件夹')
+  if (!dir) return
+  const name = dir.split(/[\\/]/).filter(Boolean).pop() || 'folder'
+  const ok = await safeCall(
+    () =>
+      TransferStartTarUpload({
+        connId: connId.value,
+        sessionId: props.sessionId,
+        serverIp: '',
+        name,
+        localPath: dir,
+        remotePath: joinRemote(path.value, name)
+      }),
+    '压缩上传'
+  )
+  if (ok) message.info(`已加入压缩上传队列: ${name}`)
+}
+
+/** 工具栏上传入口: 普通文件夹上传 / 压缩上传 二选一。 */
+function openUploadMenu(ev: MouseEvent) {
+  if (!connId.value) return message.warning('连接尚未建立')
+  void menuRef.value?.show(ev, [
+    {label: '上传文件夹(保持结构)', icon: FolderUp, onClick: () => void uploadFolder()},
+    {label: '压缩上传 (tar.gz)', icon: FileArchive, onClick: () => void uploadFolderTar()}
+  ])
+}
+
 /* ---- 系统文件拖入上传: 落点必须在本面板内(同会话可多开多个 SFTP 面板) ---- */
 const rootEl = ref<HTMLElement | null>(null)
 
@@ -471,6 +502,18 @@ async function renameEntry(e: FileEntry) {
   if (ok !== undefined) await refresh()
 }
 
+/** 在所选本地目录下重建同名文件夹; 名称中的 Windows 非法字符替换为下划线。 */
+function localTargetDir(dir: string, name: string): string {
+  const safeName = name.replace(/[\\/:*?"<>|]/g, '_') || 'folder'
+  const sep = dir.includes('\\') ? '\\' : '/'
+  return /[\\/]$/.test(dir) ? dir + safeName : dir + sep + safeName
+}
+
+/** 目录链接: 优先按解析后的真实目标遍历, 部分服务端不允许对链接路径 opendir。 */
+function remoteRootOf(e: FileEntry): string {
+  return e.isSymlink && e.linkIsDir && e.linkTarget ? e.linkTarget : e.path
+}
+
 /** 整目录下载: 选本地根目录后交给传输队列递归枚举并聚合进度。 */
 async function downloadFolder(e: FileEntry) {
   if (!connId.value) return message.warning('连接尚未建立')
@@ -480,12 +523,6 @@ async function downloadFolder(e: FileEntry) {
   }
   const dir = await PickLocalDir(`选择「${e.name}」的保存目录`)
   if (!dir) return
-  // 在所选目录下重建同名文件夹; 名称中的 Windows 非法字符替换, 避免本地建目录失败
-  const safeName = e.name.replace(/[\\/:*?"<>|]/g, '_') || 'folder'
-  const sep = dir.includes('\\') ? '\\' : '/'
-  const target = /[\\/]$/.test(dir) ? dir + safeName : dir + sep + safeName
-  // 目录链接: 优先按解析后的真实目标遍历, 部分服务端不允许对链接路径 opendir
-  const remoteRoot = e.isSymlink && e.linkIsDir && e.linkTarget ? e.linkTarget : e.path
   const ok = await safeCall(
     () =>
       TransferStartDir({
@@ -493,12 +530,36 @@ async function downloadFolder(e: FileEntry) {
         sessionId: props.sessionId,
         serverIp: '',
         name: e.name,
-        localPath: target,
-        remotePath: remoteRoot
+        localPath: localTargetDir(dir, e.name),
+        remotePath: remoteRootOf(e)
       }),
     '下载整个文件夹'
   )
   if (ok) message.info(`已加入传输队列: ${e.name}`)
+}
+
+/** 压缩下载: 远端打包 tar.gz 后一次性下载再本地解包(大量小文件时明显更快)。 */
+async function downloadFolderTar(e: FileEntry) {
+  if (!connId.value) return message.warning('连接尚未建立')
+  if (e.isSymlink && e.linkBroken) {
+    message.warning(`链接「${e.name}」的目标不存在, 无法下载`)
+    return
+  }
+  const dir = await PickLocalDir(`选择「${e.name}」的保存目录(压缩下载)`)
+  if (!dir) return
+  const ok = await safeCall(
+    () =>
+      TransferStartTarDownload({
+        connId: connId.value,
+        sessionId: props.sessionId,
+        serverIp: '',
+        name: e.name,
+        localPath: localTargetDir(dir, e.name),
+        remotePath: remoteRootOf(e)
+      }),
+    '压缩下载'
+  )
+  if (ok) message.info(`已加入压缩下载队列: ${e.name}`)
 }
 
 /* ---- 权限/归属对话框(标题栏可拖动, 支持递归与目录组继承) ---- */
@@ -593,6 +654,7 @@ function ctxMenu(e: MouseEvent, entry: FileEntry) {
     })
   } else {
     items.push({label: '下载整个文件夹', icon: FolderDown, onClick: () => downloadFolder(entry)})
+    items.push({label: '压缩下载 (tar.gz)', icon: FileArchive, onClick: () => downloadFolderTar(entry)})
   }
   items.push({
     label: isBookmarked(entry.path) ? '取消收藏' : '收藏',
@@ -646,9 +708,9 @@ function statusText(s: string) {
   return map[s] || s
 }
 
-/** 整目录任务(上传/下载)都会带条目进度与当前文件。 */
+/** 整目录/压缩任务都会带条目进度或阶段提示。 */
 function isDirTask(kind?: string): boolean {
-  return kind === 'dirDownload' || kind === 'dirUpload'
+  return kind === 'dirDownload' || kind === 'dirUpload' || kind === 'tarDownload' || kind === 'tarUpload'
 }
 
 /* ---- 传输队列高度(拖拽标题调整) ---- */
@@ -822,7 +884,7 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
       </div>
       <button class="icon-btn" title="新建文件夹" :disabled="!connId" @click="mkdir"><Plus :size="12"/></button>
       <button class="icon-btn" title="上传文件" :disabled="!connId" @click="upload"><Upload :size="12"/></button>
-      <button class="icon-btn" title="上传文件夹" :disabled="!connId" @click="uploadFolder"><FolderUp :size="12"/></button>
+      <button class="icon-btn" title="上传文件夹(普通/压缩)" :disabled="!connId" @click="openUploadMenu"><FolderUp :size="12"/></button>
       <button
         class="icon-btn"
         title="下载选中"

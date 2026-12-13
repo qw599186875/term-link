@@ -347,6 +347,10 @@ export function TransferStart(arg1:app.TransferRequest):Promise<string>;
 
 export function TransferStartDir(arg1:app.TransferDirRequest):Promise<string>;
 
+export function TransferStartTarDownload(arg1:app.TransferDirRequest):Promise<string>;
+
+export function TransferStartTarUpload(arg1:app.TransferDirRequest):Promise<string>;
+
 export function TransferUploadPaths(arg1:string,arg2:string,arg3:Array<string>,arg4:string):Promise<Array<string>>;
 
 export function TrashEmpty():Promise<void>;

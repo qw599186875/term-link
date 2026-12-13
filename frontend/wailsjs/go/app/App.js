@@ -670,6 +670,14 @@ export function TransferStartDir(arg1) {
   return window['go']['app']['App']['TransferStartDir'](arg1);
 }
 
+export function TransferStartTarDownload(arg1) {
+  return window['go']['app']['App']['TransferStartTarDownload'](arg1);
+}
+
+export function TransferStartTarUpload(arg1) {
+  return window['go']['app']['App']['TransferStartTarUpload'](arg1);
+}
+
 export function TransferUploadPaths(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['TransferUploadPaths'](arg1, arg2, arg3, arg4);
 }

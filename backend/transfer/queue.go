@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,6 +44,10 @@ type FileIO interface {
 	Walk(connID, remoteRoot string) ([]model.RemoteFile, error)
 	// Mkdir 递归创建远端目录(已存在不报错), 供整目录上传重建层级。
 	Mkdir(connID, remotePath string) error
+	// Exec 在远端执行一次命令(目录压缩/解包), ctx 取消时中断。
+	Exec(ctx context.Context, connID, command string) (string, error)
+	// RemoveQuiet 清理远端临时文件(不存在或失败都忽略)。
+	RemoveQuiet(connID, remotePath string)
 }
 
 // Task 传输任务。
@@ -189,6 +194,46 @@ func (q *Queue) StartUploadDir(connID, sessionID, serverIP, localPath, remotePat
 	return id, nil
 }
 
+// StartTarDownload 添加并启动“目录压缩下载”任务: 远端打包 tar.gz → 下载 → 本地解包。
+func (q *Queue) StartTarDownload(connID, sessionID, serverIP, remotePath, localPath, name string) (string, error) {
+	if q.io == nil {
+		return "", errors.New("transfer: 传输引擎未就绪")
+	}
+	id := q.nextID()
+	ctx, cancel := context.WithCancel(context.Background())
+	task := &Task{
+		ID: id, ConnID: connID, SessionID: sessionID, ServerIP: serverIP,
+		Direction: DirDownload, Name: name, LocalPath: localPath, RemotePath: remotePath,
+		Kind: model.TransferKindTarDownload, Status: StatusQueued, cancel: cancel,
+	}
+	q.mu.Lock()
+	q.tasks = append(q.tasks, task)
+	q.mu.Unlock()
+
+	go q.run(ctx, task, 0)
+	return id, nil
+}
+
+// StartTarUpload 添加并启动“目录压缩上传”任务: 本地打包 tar.gz → 上传 → 远端解包。
+func (q *Queue) StartTarUpload(connID, sessionID, serverIP, localPath, remotePath, name string) (string, error) {
+	if q.io == nil {
+		return "", errors.New("transfer: 传输引擎未就绪")
+	}
+	id := q.nextID()
+	ctx, cancel := context.WithCancel(context.Background())
+	task := &Task{
+		ID: id, ConnID: connID, SessionID: sessionID, ServerIP: serverIP,
+		Direction: DirUpload, Name: name, LocalPath: localPath, RemotePath: remotePath,
+		Kind: model.TransferKindTarUpload, Status: StatusQueued, cancel: cancel,
+	}
+	q.mu.Lock()
+	q.tasks = append(q.tasks, task)
+	q.mu.Unlock()
+
+	go q.run(ctx, task, 0)
+	return id, nil
+}
+
 func (q *Queue) run(ctx context.Context, t *Task, offset int64) {
 	t.mu.Lock()
 	t.attempt++
@@ -218,6 +263,10 @@ func (q *Queue) runAttempt(ctx context.Context, t *Task, offset int64, attempt u
 		err = q.downloadDir(ctx, t, offset)
 	} else if t.Kind == model.TransferKindDirUpload {
 		err = q.uploadDir(ctx, t, offset)
+	} else if t.Kind == model.TransferKindTarDownload {
+		err = q.tarDownload(ctx, t)
+	} else if t.Kind == model.TransferKindTarUpload {
+		err = q.tarUpload(ctx, t)
 	} else if t.Direction == DirUpload {
 		err = q.upload(ctx, t, offset)
 	} else {
@@ -480,8 +529,119 @@ func (q *Queue) uploadDir(ctx context.Context, t *Task, start int64) error {
 	return nil
 }
 
-// walkLocal 递归枚举本地目录内容(相对路径用 /, 目录条目 Size 恒为 0)。
-// 目录软链接跳过; 文件软链接跟随目标大小(上传后落为普通文件)。
+// tarDownload 目录压缩下载: 远端 tar 打包 → SFTP 下载 → 本地解包 → 清理临时文件。
+// 压缩任务不走断点续传(每次运行重新打包), 暂停后继续相当于重来。
+func (q *Queue) tarDownload(ctx context.Context, t *Task) error {
+	remoteTar := t.remoteTempTar()
+	defer q.io.RemoveQuiet(t.ConnID, remoteTar)
+	localTar := localTempTar(t)
+	defer func() { _ = os.Remove(localTar) }()
+
+	q.setStage(t, "远端打包中")
+	cmd := fmt.Sprintf("tar -czf %s -C %s .", shellQuote(remoteTar), shellQuote(t.RemotePath))
+	if _, err := q.io.Exec(ctx, t.ConnID, cmd); err != nil {
+		return fmt.Errorf("远端打包失败: %w", err)
+	}
+	size, err := q.io.Stat(t.ConnID, remoteTar)
+	if err != nil {
+		return fmt.Errorf("读取压缩包大小失败: %w", err)
+	}
+	t.mu.Lock()
+	t.TotalBytes = size
+	t.Transferred = 0
+	t.mu.Unlock()
+
+	q.setStage(t, "下载压缩包")
+	if _, err := q.io.Stream(ctx, t.ConnID, DirDownload, localTar, remoteTar, 0, q.progressFn(ctx, t)); err != nil {
+		return err
+	}
+
+	q.setStage(t, "本地解包中")
+	if _, err := untarGzTo(localTar, t.LocalPath, nil); err != nil {
+		return fmt.Errorf("本地解包失败: %w", err)
+	}
+	q.setStage(t, "")
+	return nil
+}
+
+// tarUpload 目录压缩上传: 本地打包 tar.gz → SFTP 上传 → 远端解包 → 清理临时文件。
+func (q *Queue) tarUpload(ctx context.Context, t *Task) error {
+	localTar := localTempTar(t)
+	defer func() { _ = os.Remove(localTar) }()
+	remoteTar := t.remoteTempTar()
+	defer q.io.RemoveQuiet(t.ConnID, remoteTar)
+
+	q.setStage(t, "本地打包中")
+	if _, err := tarGzDir(t.LocalPath, localTar, nil); err != nil {
+		return fmt.Errorf("本地打包失败: %w", err)
+	}
+	fi, err := os.Stat(localTar)
+	if err != nil {
+		return fmt.Errorf("读取压缩包大小失败: %w", err)
+	}
+	t.mu.Lock()
+	t.TotalBytes = fi.Size()
+	t.Transferred = 0
+	t.mu.Unlock()
+
+	q.setStage(t, "上传压缩包")
+	if _, err := q.io.Stream(ctx, t.ConnID, DirUpload, localTar, remoteTar, 0, q.progressFn(ctx, t)); err != nil {
+		return err
+	}
+
+	q.setStage(t, "远端解包中")
+	if err := q.io.Mkdir(t.ConnID, t.RemotePath); err != nil {
+		return err
+	}
+	cmd := fmt.Sprintf("tar -xzf %s -C %s", shellQuote(remoteTar), shellQuote(t.RemotePath))
+	if _, err := q.io.Exec(ctx, t.ConnID, cmd); err != nil {
+		return fmt.Errorf("远端解包失败: %w", err)
+	}
+	q.setStage(t, "")
+	return nil
+}
+
+// progressFn 生成压缩任务的 Stream 进度回调(写进度、发事件、响应取消)。
+func (q *Queue) progressFn(ctx context.Context, t *Task) func(done int64) error {
+	return func(done int64) error {
+		t.mu.Lock()
+		t.Transferred = done
+		t.mu.Unlock()
+		q.report(t)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+			return nil
+		}
+	}
+}
+
+// setStage 更新压缩任务的阶段提示(打包/下载/解包), 占用 CurrentFile 字段。
+// 阶段切换必须立即推送, 不能走 report 的每 8 块节流。
+func (q *Queue) setStage(t *Task, stage string) {
+	t.mu.Lock()
+	t.CurrentFile = stage
+	t.mu.Unlock()
+	q.emit(t, StatusTransferring)
+}
+
+// remoteTempTar 远端临时压缩包路径(任务 id + 纳秒保证唯一)。
+func (t *Task) remoteTempTar() string {
+	return fmt.Sprintf("/tmp/termlink-%s-%d.tar.gz", t.ID, time.Now().UnixNano())
+}
+
+// localTempTar 本地临时压缩包路径。
+func localTempTar(t *Task) string {
+	return filepath.Join(os.TempDir(), fmt.Sprintf("termlink-%s-%d.tar.gz", t.ID, time.Now().UnixNano()))
+}
+
+// shellQuote 用单引号包裹 shell 参数, 内部单引号按 '\” 转义。
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// walkLocal 递归枚举本地目录内容(相对路径用 /, 目录条目 Size 恒为 0)。// 目录软链接跳过; 文件软链接跟随目标大小(上传后落为普通文件)。
 func walkLocal(root string) ([]model.RemoteFile, error) {
 	out := make([]model.RemoteFile, 0, 64)
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {

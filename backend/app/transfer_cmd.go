@@ -41,6 +41,14 @@ func (s *sshIO) Mkdir(connID, remotePath string) error {
 	return s.m.SftpMkdirAll(connID, remotePath)
 }
 
+func (s *sshIO) Exec(ctx context.Context, connID, command string) (string, error) {
+	return s.m.ExecContext(ctx, connID, command)
+}
+
+func (s *sshIO) RemoveQuiet(connID, remotePath string) {
+	s.m.SftpRemoveQuiet(connID, remotePath)
+}
+
 // TransferRequest 启动任务入参。
 type TransferRequest struct {
 	ConnID     string `json:"connId"`
@@ -87,6 +95,24 @@ func (a *App) TransferStartDir(req TransferDirRequest) (string, error) {
 		return "", err
 	}
 	return q.StartDir(req.ConnID, req.SessionID, req.ServerIP, req.RemotePath, req.LocalPath, req.Name)
+}
+
+// TransferStartTarDownload 启动目录压缩下载(远端打包 tar.gz → 下载 → 本地解包)。
+func (a *App) TransferStartTarDownload(req TransferDirRequest) (string, error) {
+	q, err := a.getQueue()
+	if err != nil {
+		return "", err
+	}
+	return q.StartTarDownload(req.ConnID, req.SessionID, req.ServerIP, req.RemotePath, req.LocalPath, req.Name)
+}
+
+// TransferStartTarUpload 启动目录压缩上传(本地打包 tar.gz → 上传 → 远端解包)。
+func (a *App) TransferStartTarUpload(req TransferDirRequest) (string, error) {
+	q, err := a.getQueue()
+	if err != nil {
+		return "", err
+	}
+	return q.StartTarUpload(req.ConnID, req.SessionID, req.ServerIP, req.LocalPath, req.RemotePath, req.Name)
 }
 
 // TransferUploadPaths 按本地路径批量上传: 目录走整目录任务, 文件走单文件任务。

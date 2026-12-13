@@ -563,6 +563,15 @@ func (m *ConnManager) SftpDelete(connID, remotePath string) error {
 	return sc.RemoveDirectory(remotePath)
 }
 
+// SftpRemoveQuiet 删除远端文件, 不存在或删除失败都不影响主流程, 用于清理临时压缩包。
+func (m *ConnManager) SftpRemoveQuiet(connID, remotePath string) {
+	sc, err := m.GetSFTP(connID)
+	if err != nil {
+		return
+	}
+	_ = sc.Remove(remotePath)
+}
+
 // SftpStat 获取单个文件信息(软链接返回链接信息并附带目标信息)。
 func (m *ConnManager) SftpStat(connID, remotePath string) (*model.FileEntry, error) {
 	sc, err := m.GetSFTP(connID)

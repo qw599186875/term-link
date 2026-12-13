@@ -19,6 +19,8 @@ const (
 	TransferKindFile        = "file"        // 单文件
 	TransferKindDirDownload = "dirDownload" // 目录递归下载(聚合进度)
 	TransferKindDirUpload   = "dirUpload"   // 目录递归上传(聚合进度)
+	TransferKindTarDownload = "tarDownload" // 目录压缩下载(远端打包 tar.gz → 下载 → 本地解包)
+	TransferKindTarUpload   = "tarUpload"   // 目录压缩上传(本地打包 tar.gz → 上传 → 远端解包)
 )
 
 // RemoteFile 远端文件枚举结果(目录下载用, RelPath 相对下载根目录)。
@@ -56,9 +58,9 @@ type TransferProgressPayload struct {
 	Progress   float64 `json:"progress"`
 	SentBytes  uint64  `json:"sentBytes"`
 	TotalBytes uint64  `json:"totalBytes"`
-	// Kind 任务类型: file | dirDownload | dirUpload。
+	// Kind 任务类型: file | dirDownload | dirUpload | tarDownload | tarUpload。
 	Kind string `json:"kind,omitempty"`
-	// 目录任务聚合进度: 已传文件数 / 总文件数 / 当前文件相对路径。
+	// 目录任务聚合进度: 已传文件数 / 总文件数 / 当前文件相对路径(压缩任务用于阶段提示)。
 	ItemsDone   int    `json:"itemsDone,omitempty"`
 	ItemsTotal  int    `json:"itemsTotal,omitempty"`
 	CurrentFile string `json:"currentFile,omitempty"`

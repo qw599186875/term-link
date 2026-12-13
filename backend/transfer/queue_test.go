@@ -22,6 +22,7 @@ type fakeIO struct {
 
 	mu      sync.Mutex
 	offsets []int64
+	cmds    []string
 }
 
 func (f *fakeIO) Stat(connID, remotePath string) (int64, error) { return f.size, nil }
@@ -31,6 +32,16 @@ func (f *fakeIO) Walk(connID, remoteRoot string) ([]model.RemoteFile, error) {
 }
 
 func (f *fakeIO) Mkdir(connID, remotePath string) error { return f.err }
+
+// Exec 记录远端命令(压缩任务的打包/解包命令断言用)。
+func (f *fakeIO) Exec(ctx context.Context, connID, command string) (string, error) {
+	f.mu.Lock()
+	f.cmds = append(f.cmds, command)
+	f.mu.Unlock()
+	return "", f.err
+}
+
+func (f *fakeIO) RemoveQuiet(connID, remotePath string) {}
 
 // offsetsSeen 返回每次 Stream 调用收到的续传偏移(副本)。
 func (f *fakeIO) offsetsSeen() []int64 {
