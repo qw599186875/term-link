@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -40,6 +41,8 @@ type FileIO interface {
 	Stream(ctx context.Context, connID, direction, localPath, remotePath string, offset int64, onProgress func(done int64) error) (int64, error)
 	// Walk 递归枚举远端目录下的普通文件(不跟随目录软链接), 供整目录下载使用。
 	Walk(connID, remoteRoot string) ([]model.RemoteFile, error)
+	// Mkdir 递归创建远端目录(已存在不报错), 供整目录上传重建层级。
+	Mkdir(connID, remotePath string) error
 }
 
 // Task 传输任务。
@@ -55,7 +58,7 @@ type Task struct {
 	TotalBytes  int64
 	Transferred int64
 
-	// Kind 任务类型: file | dirDownload。
+	// Kind 任务类型: file | dirDownload | dirUpload。
 	Kind string
 	// 目录下载聚合进度。
 	ItemsTotal  int
@@ -161,6 +164,27 @@ func (q *Queue) StartDir(connID, sessionID, serverIP, remotePath, localPath, nam
 	return id, nil
 }
 
+// StartUploadDir 添加并启动“整目录上传”任务(本地目录 → 远端目录, 保持相对结构)。
+// 本地层级与文件大小在任务 goroutine 内枚举, 避免阻塞界面调用。
+func (q *Queue) StartUploadDir(connID, sessionID, serverIP, localPath, remotePath, name string) (string, error) {
+	if q.io == nil {
+		return "", errors.New("transfer: 传输引擎未就绪")
+	}
+	id := q.nextID()
+	ctx, cancel := context.WithCancel(context.Background())
+	task := &Task{
+		ID: id, ConnID: connID, SessionID: sessionID, ServerIP: serverIP,
+		Direction: DirUpload, Name: name, LocalPath: localPath, RemotePath: remotePath,
+		Kind: model.TransferKindDirUpload, Status: StatusQueued, cancel: cancel,
+	}
+	q.mu.Lock()
+	q.tasks = append(q.tasks, task)
+	q.mu.Unlock()
+
+	go q.run(ctx, task, 0)
+	return id, nil
+}
+
 func (q *Queue) run(ctx context.Context, t *Task, offset int64) {
 	q.updateStatus(t, StatusQueued)
 	select {
@@ -175,6 +199,8 @@ func (q *Queue) run(ctx context.Context, t *Task, offset int64) {
 	var err error
 	if t.Kind == model.TransferKindDirDownload {
 		err = q.downloadDir(ctx, t)
+	} else if t.Kind == model.TransferKindDirUpload {
+		err = q.uploadDir(ctx, t)
 	} else if t.Direction == DirUpload {
 		err = q.upload(ctx, t, offset)
 	} else {
@@ -318,6 +344,118 @@ func (q *Queue) downloadDir(ctx context.Context, t *Task) error {
 	t.CurrentFile = ""
 	t.mu.Unlock()
 	return nil
+}
+
+// uploadDir 整目录上传: 先枚举本地层级得到总文件数/总大小, 再在远端重建目录并逐文件上传。
+// 不跟随目录软链接(避免环与越界); 指向文件的链接按目标大小上传(落为普通文件)。
+func (q *Queue) uploadDir(ctx context.Context, t *Task) error {
+	files, err := walkLocal(t.LocalPath)
+	if err != nil {
+		return err
+	}
+	var total int64
+	for _, f := range files {
+		total += f.Size
+	}
+	t.mu.Lock()
+	t.TotalBytes = total
+	t.ItemsTotal = len(files)
+	t.mu.Unlock()
+	q.report(t)
+
+	if err := q.io.Mkdir(t.ConnID, t.RemotePath); err != nil {
+		return err
+	}
+
+	var doneBytes int64
+	for _, f := range files {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+		t.mu.Lock()
+		t.CurrentFile = f.RelPath
+		t.mu.Unlock()
+		q.report(t)
+
+		remote := path.Join(t.RemotePath, f.RelPath)
+		if f.IsDir {
+			if err := q.io.Mkdir(t.ConnID, remote); err != nil {
+				return err
+			}
+			t.mu.Lock()
+			t.ItemsDone++
+			t.mu.Unlock()
+			q.report(t)
+			continue
+		}
+		src := filepath.Join(t.LocalPath, filepath.FromSlash(f.RelPath))
+		base := doneBytes
+		onProgress := func(done int64) error {
+			t.mu.Lock()
+			t.Transferred = base + done
+			t.mu.Unlock()
+			q.report(t)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+				return nil
+			}
+		}
+		if _, err := q.io.Stream(ctx, t.ConnID, DirUpload, src, remote, 0, onProgress); err != nil {
+			return err
+		}
+		doneBytes += f.Size
+		t.mu.Lock()
+		t.Transferred = doneBytes
+		t.ItemsDone++
+		t.mu.Unlock()
+		q.report(t)
+	}
+	t.mu.Lock()
+	t.CurrentFile = ""
+	t.mu.Unlock()
+	return nil
+}
+
+// walkLocal 递归枚举本地目录内容(相对路径用 /, 目录条目 Size 恒为 0)。
+// 目录软链接跳过; 文件软链接跟随目标大小(上传后落为普通文件)。
+func walkLocal(root string) ([]model.RemoteFile, error) {
+	out := make([]model.RemoteFile, 0, 64)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.Type()&os.ModeSymlink != 0 {
+			ti, serr := os.Stat(p)
+			if serr != nil || ti.IsDir() {
+				return nil // 断链或目录链接: 跳过, 不跟随
+			}
+			out = append(out, model.RemoteFile{RelPath: rel, Size: ti.Size()})
+			return nil
+		}
+		if d.IsDir() {
+			out = append(out, model.RemoteFile{RelPath: rel, IsDir: true})
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		out = append(out, model.RemoteFile{RelPath: rel, Size: fi.Size()})
+		return nil
+	})
+	return out, err
 }
 
 func (q *Queue) report(t *Task) {

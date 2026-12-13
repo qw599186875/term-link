@@ -500,6 +500,15 @@ func (m *ConnManager) SftpMkdir(connID, remotePath string) error {
 	return sc.Mkdir(remotePath)
 }
 
+// SftpMkdirAll 递归创建远端目录(已存在不报错), 供目录上传重建层级使用。
+func (m *ConnManager) SftpMkdirAll(connID, remotePath string) error {
+	sc, err := m.GetSFTP(connID)
+	if err != nil {
+		return err
+	}
+	return sc.MkdirAll(remotePath)
+}
+
 // SftpRename 重命名/移动。
 func (m *ConnManager) SftpRename(connID, oldPath, newPath string) error {
 	sc, err := m.GetSFTP(connID)

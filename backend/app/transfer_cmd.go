@@ -3,7 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -31,6 +35,10 @@ func (s *sshIO) Stream(ctx context.Context, connID, direction, localPath, remote
 
 func (s *sshIO) Walk(connID, remoteRoot string) ([]model.RemoteFile, error) {
 	return s.m.SftpWalkFiles(connID, remoteRoot)
+}
+
+func (s *sshIO) Mkdir(connID, remotePath string) error {
+	return s.m.SftpMkdirAll(connID, remotePath)
 }
 
 // TransferRequest 启动任务入参。
@@ -79,6 +87,45 @@ func (a *App) TransferStartDir(req TransferDirRequest) (string, error) {
 		return "", err
 	}
 	return q.StartDir(req.ConnID, req.SessionID, req.ServerIP, req.RemotePath, req.LocalPath, req.Name)
+}
+
+// TransferUploadPaths 按本地路径批量上传: 目录走整目录任务, 文件走单文件任务。
+// localPaths 来自系统文件拖放(可含文件夹)或「上传文件夹」对话框; remoteDir 为远端目标目录。
+// 返回已入队的任务 id 列表, 便于调用方统计与提示。
+func (a *App) TransferUploadPaths(connID, sessionID string, localPaths []string, remoteDir string) ([]string, error) {
+	q, err := a.getQueue()
+	if err != nil {
+		return nil, err
+	}
+	if connID == "" {
+		return nil, errors.New("连接尚未建立")
+	}
+	ids := make([]string, 0, len(localPaths))
+	for _, lp := range localPaths {
+		if lp == "" {
+			continue
+		}
+		fi, serr := os.Stat(lp)
+		if serr != nil {
+			return ids, fmt.Errorf("读取本地路径失败(%s): %w", lp, serr)
+		}
+		name := filepath.Base(lp)
+		remote := path.Join(remoteDir, name)
+		if fi.IsDir() {
+			id, herr := q.StartUploadDir(connID, sessionID, "", lp, remote, name)
+			if herr != nil {
+				return ids, herr
+			}
+			ids = append(ids, id)
+			continue
+		}
+		id, herr := q.Start(connID, sessionID, "", transfer.DirUpload, name, lp, remote, 0)
+		if herr != nil {
+			return ids, herr
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // TransferList 任务快照。

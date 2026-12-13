@@ -21,6 +21,8 @@ func (f *fakeIO) Walk(connID, remoteRoot string) ([]model.RemoteFile, error) {
 	return nil, nil
 }
 
+func (f *fakeIO) Mkdir(connID, remotePath string) error { return f.err }
+
 func (f *fakeIO) Stream(
 	ctx context.Context, connID, direction, localPath, remotePath string, offset int64,
 	onProgress func(done int64) error,

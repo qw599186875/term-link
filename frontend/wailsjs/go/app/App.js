@@ -666,6 +666,10 @@ export function TransferStartDir(arg1) {
   return window['go']['app']['App']['TransferStartDir'](arg1);
 }
 
+export function TransferUploadPaths(arg1, arg2, arg3, arg4) {
+  return window['go']['app']['App']['TransferUploadPaths'](arg1, arg2, arg3, arg4);
+}
+
 export function TrashEmpty() {
   return window['go']['app']['App']['TrashEmpty']();
 }

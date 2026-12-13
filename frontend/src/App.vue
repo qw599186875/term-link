@@ -9,6 +9,7 @@ import PromptDialog from '@/components/common/PromptDialog.vue'
 import {useUiStore} from '@/stores/ui'
 import {buildNaiveOverrides} from '@/theme'
 import {registerPromptDialog, type PromptDialogInstance} from '@/utils/prompt'
+import {useNativeFileDrop} from '@/composables/useNativeFileDrop'
 
 const ui = useUiStore()
 const isDark = computed(() => ui.isDark)
@@ -23,6 +24,9 @@ onMounted(() => {
     registerPromptDialog(promptRef.value as unknown as PromptDialogInstance)
   }
 })
+
+// 系统文件拖放只注册一次, 由各面板监听 tl-files-dropped 事件
+useNativeFileDrop()
 </script>
 
 <template>

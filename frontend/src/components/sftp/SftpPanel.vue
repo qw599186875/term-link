@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {
-  ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, FolderDown, Link2, Pencil, Plus,
+  ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, FolderDown, FolderUp, Link2, Pencil, Plus,
   RefreshCw, Shield, ShieldAlert, ShieldCheck, Star, Trash2, Upload, UserCog, X, Zap
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
@@ -9,8 +9,9 @@ import {model} from '../../../wailsjs/go/models'
 import {
   ClipboardSetText, PickLocalDir, PickLocalFile, PickSaveFile, RevealInFolder,
   SftpDelete, SftpDeleteFast, SftpElevationError, SftpHomeDir, SftpListDir, SftpMkdir, SftpRename,
-  TransferStart, TransferStartDir, onSshStatus
+  TransferStart, TransferStartDir, TransferUploadPaths, onSshStatus
 } from '@/bridge'
+import {FILES_DROPPED_EVENT, type FilesDroppedDetail} from '@/composables/useNativeFileDrop'
 import {getSessionConn} from '@/utils/sessionConn'
 import {useTabStore} from '@/stores/tab'
 import {useSessionStore} from '@/stores/session'
@@ -334,6 +335,89 @@ async function upload() {
   if (ok !== undefined) await refresh()
 }
 
+/** 批量上传本地路径: 文件走单文件任务, 目录由后端递归枚举为整目录任务。 */
+async function uploadLocalPaths(localPaths: string[]) {
+  if (!connId.value) return message.warning('连接尚未建立')
+  const paths = localPaths.filter(Boolean)
+  if (!paths.length) return
+  const dir = path.value
+  const ids = await safeCall(
+    () => TransferUploadPaths(connId.value, props.sessionId, paths, dir),
+    '上传'
+  )
+  if (!ids?.length) return
+  message.success(`已加入上传队列 ${ids.length} 项(目标 ${dir})`)
+}
+
+/** 工具栏「上传文件夹」: 选本地目录后整目录上传, 远端保持相对结构。 */
+async function uploadFolder() {
+  if (!connId.value) return message.warning('连接尚未建立')
+  const dir = await PickLocalDir('选择要上传的文件夹')
+  if (!dir) return
+  await uploadLocalPaths([dir])
+}
+
+/* ---- 系统文件拖入上传: 落点必须在本面板内(同会话可多开多个 SFTP 面板) ---- */
+const rootEl = ref<HTMLElement | null>(null)
+
+function onFilesDropped(ev: Event) {
+  const detail = (ev as CustomEvent<FilesDroppedDetail>).detail
+  if (!detail?.target || !rootEl.value) return
+  if (!rootEl.value.contains(detail.target)) return
+  void uploadLocalPaths(detail.paths)
+}
+
+/* ---- 下载热区: 在面板内拖动远端条目, 松手后选择本地保存位置 ---- */
+/** 自定义 MIME 只用来标记来源; 不写 text/plain, 避免误拖进终端被粘贴成路径。 */
+const SFTP_DRAG_MIME = 'application/x-termlink-sftp'
+/** 列表中是否有条目正在被拖动(用于点亮热区)。 */
+const dragActive = ref(false)
+/** 指针是否压在热区上。 */
+const zoneHover = ref(false)
+/** 拖动中的条目: 个别 WebView 读不到自定义类型时以此兜底。 */
+const dragEntry = ref<FileEntry | null>(null)
+
+function onRowDragStart(ev: DragEvent, e: FileEntry) {
+  if (!ev.dataTransfer) return
+  dragEntry.value = e
+  dragActive.value = true
+  ev.dataTransfer.effectAllowed = 'copy'
+  ev.dataTransfer.setData(SFTP_DRAG_MIME, e.path)
+}
+
+function onRowDragEnd() {
+  dragActive.value = false
+  zoneHover.value = false
+  dragEntry.value = null
+}
+
+function onZoneDragEnter() {
+  if (dragActive.value) zoneHover.value = true
+}
+
+function onZoneDragLeave(ev: DragEvent) {
+  // 在热区子元素之间移动也会触发 dragleave, 判断 relatedTarget 是否仍在热区内
+  const next = ev.relatedTarget as Node | null
+  const el = ev.currentTarget as HTMLElement | null
+  if (next && el?.contains(next)) return
+  zoneHover.value = false
+}
+
+async function onZoneDrop(ev: DragEvent) {
+  const dropped = ev.dataTransfer?.getData(SFTP_DRAG_MIME) || ''
+  const entry = sortedEntries.value.find((x) => x.path === dropped) || dragEntry.value
+  zoneHover.value = false
+  dragActive.value = false
+  dragEntry.value = null
+  if (!entry) return
+  if (entry.isSymlink && entry.linkBroken) {
+    message.warning(`链接「${entry.name}」的目标不存在, 无法下载`)
+    return
+  }
+  if (entryIsDir(entry)) await downloadFolder(entry)
+  else await downloadEntry(entry)
+}
+
 async function downloadEntry(e: FileEntry) {
   if (!connId.value || entryIsDir(e)) return
   // 断链没有可读取的目标, 直接下载只会报服务端错误, 先给出明确提示
@@ -562,6 +646,11 @@ function statusText(s: string) {
   return map[s] || s
 }
 
+/** 整目录任务(上传/下载)都会带条目进度与当前文件。 */
+function isDirTask(kind?: string): boolean {
+  return kind === 'dirDownload' || kind === 'dirUpload'
+}
+
 /* ---- 传输队列高度(拖拽标题调整) ---- */
 const queueHeight = ref<number>(loadQueueHeight())
 function loadQueueHeight(): number {
@@ -687,17 +776,19 @@ onMounted(() => {
   offSshStatus = onSshStatus((p) => {
     void onConnStatus(p)
   })
+  window.addEventListener(FILES_DROPPED_EVENT, onFilesDropped)
 })
 
 onBeforeUnmount(() => {
   offSshStatus?.()
   offSshStatus = null
+  window.removeEventListener(FILES_DROPPED_EVENT, onFilesDropped)
 })
 watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
 </script>
 
 <template>
-  <div class="flex h-full w-full flex-col bg-panel text-text-main">
+  <div ref="rootEl" class="sftp-root flex h-full w-full flex-col bg-panel text-text-main" data-drop-zone>
     <!-- 工具栏: 上一级 + 面包屑 + 动作按钮 -->
     <div class="flex shrink-0 items-center gap-1 border-b border-line px-1.5 py-1">
       <button
@@ -721,7 +812,8 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
         >{{ c.name }}</button>
       </div>
       <button class="icon-btn" title="新建文件夹" :disabled="!connId" @click="mkdir"><Plus :size="12"/></button>
-      <button class="icon-btn" title="上传" :disabled="!connId" @click="upload"><Upload :size="12"/></button>
+      <button class="icon-btn" title="上传文件" :disabled="!connId" @click="upload"><Upload :size="12"/></button>
+      <button class="icon-btn" title="上传文件夹" :disabled="!connId" @click="uploadFolder"><FolderUp :size="12"/></button>
       <button
         class="icon-btn"
         title="下载选中"
@@ -819,9 +911,12 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
             :key="e.path"
             class="group flex items-center border-b border-line/40 py-[3px] text-[11px] hover:bg-white/5"
             :class="selected === e.path ? 'bg-primary/10' : ''"
+            draggable="true"
             @click="selected = e.path"
             @dblclick="openEntry(e)"
             @contextmenu.stop.prevent="ctxMenu($event, e)"
+            @dragstart="onRowDragStart($event, e)"
+            @dragend="onRowDragEnd"
           >
             <div
               class="flex shrink-0 items-center gap-1 px-2"
@@ -862,6 +957,19 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
         <div v-else-if="!connId" class="py-10 text-center text-xs text-text-dim">连接建立后可用</div>
         <div v-else class="py-10 text-center text-xs text-text-dim">空目录</div>
       </div>
+    </div>
+
+    <!-- 下载热区: 把上方条目拖到这里, 松手后选择本地保存位置(文件/整目录) -->
+    <div
+      class="download-zone flex h-[19px] shrink-0 items-center justify-center gap-1 border-t border-line/60 text-[10px] transition-colors"
+      :class="zoneHover ? 'bg-primary/20 text-primary' : dragActive ? 'bg-primary/10 text-primary' : 'text-text-dim'"
+      @dragenter.prevent="onZoneDragEnter"
+      @dragover.prevent="onZoneDragEnter"
+      @dragleave="onZoneDragLeave"
+      @drop.prevent="onZoneDrop"
+    >
+      <Download :size="10"/>
+      <span>{{ zoneHover ? '松开鼠标开始下载' : '拖动文件/文件夹到此处下载' }}</span>
     </div>
 
     <!-- 传输队列(SFTP 文件列表下方, 标题可拖拽调高) -->
@@ -940,13 +1048,13 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
               />
             </div>
             <span
-              v-if="t.kind === 'dirDownload' && t.itemsTotal"
+              v-if="isDirTask(t.kind) && t.itemsTotal"
               class="shrink-0 text-[10px] text-text-dim"
             >{{ t.itemsDone ?? 0 }}/{{ t.itemsTotal }}</span>
             <span class="shrink-0 text-[10px] text-text-dim">{{ fmtSize(t.transferredBytes) }} / {{ fmtSize(t.totalBytes) }}</span>
           </div>
           <div
-            v-if="t.kind === 'dirDownload' && t.currentFile"
+            v-if="isDirTask(t.kind) && t.currentFile"
             class="mt-0.5 truncate text-[10px] text-text-dim"
             :title="t.currentFile"
           >{{ t.currentFile }}</div>
@@ -967,6 +1075,28 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
 </template>
 
 <style scoped>
+/* 系统文件拖入落区: Wails 依据该自定义属性判定可放置, 落下时自动给元素加 active 类 */
+.sftp-root {
+  --wails-drop-target: drop;
+  position: relative;
+}
+.sftp-root.wails-drop-target-active::after {
+  content: '松开鼠标上传到当前目录';
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--tl-primary);
+  background: rgb(var(--tl-primary-rgb) / 0.12);
+  border: 1px dashed rgb(var(--tl-primary-rgb) / 0.7);
+  pointer-events: none;
+}
+.download-zone {
+  user-select: none;
+}
 .icon-btn {
   display: inline-flex;
   align-items: center;
