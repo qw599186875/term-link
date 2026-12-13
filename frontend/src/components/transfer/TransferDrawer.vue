@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import {computed, onMounted, ref, watch} from 'vue'
-import {ChevronDown, ChevronUp, Download, ArrowUp, FolderOpen, RefreshCw, X, Trash2} from 'lucide-vue-next'
+import {ChevronDown, ChevronUp, Download, ArrowUp, FolderOpen, Pause, Play, RefreshCw, X, Trash2} from 'lucide-vue-next'
 import {RevealInFolder} from '@/bridge'
 import {useDialog, useMessage} from 'naive-ui'
 import {useTransferStore} from '@/stores/transfer'
@@ -91,6 +91,15 @@ function onMove(ev: PointerEvent) {
 function onUp() {
   dragging.value = false
   window.removeEventListener('pointermove', onMove)
+}
+
+/** 继续已暂停的传输任务(会话内断点续传), 失败时提示原因。 */
+async function resumeTask(id: string) {
+  try {
+    await transfer.resume(id)
+  } catch (e) {
+    message.error(String(e))
+  }
 }
 
 /** 下载完成定位本地文件。 */
@@ -218,6 +227,18 @@ function confirmClearHistory() {
           ><FolderOpen :size="12"/></button>
           <button
             v-if="t.status === 'transferring' || t.status === 'queued'"
+            class="icon-btn"
+            title="暂停(稍后可继续)"
+            @click="transfer.pause(t.id)"
+          ><Pause :size="12"/></button>
+          <button
+            v-if="t.status === 'paused'"
+            class="icon-btn"
+            title="继续传输(从已传位置续传)"
+            @click="resumeTask(t.id)"
+          ><Play :size="12"/></button>
+          <button
+            v-if="t.status === 'transferring' || t.status === 'queued' || t.status === 'paused'"
             class="icon-btn"
             title="取消"
             @click="transfer.cancel(t.id)"

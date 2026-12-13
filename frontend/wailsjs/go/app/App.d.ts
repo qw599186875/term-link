@@ -341,6 +341,8 @@ export function TransferPause(arg1:string):Promise<void>;
 
 export function TransferRemove(arg1:string):Promise<void>;
 
+export function TransferResume(arg1:string):Promise<void>;
+
 export function TransferStart(arg1:app.TransferRequest):Promise<string>;
 
 export function TransferStartDir(arg1:app.TransferDirRequest):Promise<string>;

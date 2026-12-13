@@ -658,6 +658,10 @@ export function TransferRemove(arg1) {
   return window['go']['app']['App']['TransferRemove'](arg1);
 }
 
+export function TransferResume(arg1) {
+  return window['go']['app']['App']['TransferResume'](arg1);
+}
+
 export function TransferStart(arg1) {
   return window['go']['app']['App']['TransferStart'](arg1);
 }

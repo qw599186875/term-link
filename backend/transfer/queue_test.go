@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,9 +11,17 @@ import (
 )
 
 // fakeIO 供队列测试使用的最小 FileIO: 只模拟大小/成功/失败, 不触碰真实文件。
+// step>0 时按块回调进度(模拟大文件), blockAt>0 时传输到该累计字节后等待 unblock。
 type fakeIO struct {
 	size int64
 	err  error
+
+	step    int64
+	blockAt int64
+	unblock chan struct{}
+
+	mu      sync.Mutex
+	offsets []int64
 }
 
 func (f *fakeIO) Stat(connID, remotePath string) (int64, error) { return f.size, nil }
@@ -23,17 +32,84 @@ func (f *fakeIO) Walk(connID, remoteRoot string) ([]model.RemoteFile, error) {
 
 func (f *fakeIO) Mkdir(connID, remotePath string) error { return f.err }
 
+// offsetsSeen 返回每次 Stream 调用收到的续传偏移(副本)。
+func (f *fakeIO) offsetsSeen() []int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int64(nil), f.offsets...)
+}
+
 func (f *fakeIO) Stream(
 	ctx context.Context, connID, direction, localPath, remotePath string, offset int64,
 	onProgress func(done int64) error,
 ) (int64, error) {
+	f.mu.Lock()
+	f.offsets = append(f.offsets, offset)
+	f.mu.Unlock()
 	if f.err != nil {
 		return 0, f.err
 	}
-	if err := onProgress(f.size); err != nil {
-		return 0, err
+	if f.step <= 0 {
+		if err := onProgress(f.size); err != nil {
+			return 0, err
+		}
+		return f.size, nil
 	}
-	return f.size, nil
+	done := offset
+	blocked := false
+	for done < f.size {
+		select {
+		case <-ctx.Done():
+			return done - offset, ctx.Err()
+		default:
+		}
+		done += f.step
+		if done > f.size {
+			done = f.size
+		}
+		if err := onProgress(done); err != nil {
+			return done - offset, err
+		}
+		if f.blockAt > 0 && !blocked && done >= f.blockAt && f.unblock != nil {
+			blocked = true
+			<-f.unblock
+		}
+	}
+	return done - offset, nil
+}
+
+// snapshotOf 读取指定任务快照。
+func snapshotOf(q *Queue, id string) (Snapshot, bool) {
+	for _, s := range q.List() {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return Snapshot{}, false
+}
+
+// waitTransferred 等待任务累计字节达到 want, 超时返回 false。
+func waitTransferred(q *Queue, id string, want int64, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if s, ok := snapshotOf(q, id); ok && s.Transferred >= want {
+			return true
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return false
+}
+
+// waitStatus 等待任务进入指定状态, 超时返回 false。
+func waitStatus(q *Queue, id, status string, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if s, ok := snapshotOf(q, id); ok && s.Status == status {
+			return true
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return false
 }
 
 // waitEntry 等待一条历史记录, 超时视为失败。
@@ -128,4 +204,80 @@ func TestHistorySinkOptional(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("任务未在限期内完成: %+v", q.List())
+}
+
+// TestPauseResumeKeepsProgress 暂停后状态应稳定为 paused(不被 cancelled 覆盖),
+// 续传应从暂停时的字节偏移继续而不是从头开始。
+func TestPauseResumeKeepsProgress(t *testing.T) {
+	io := &fakeIO{size: 300, step: 100, blockAt: 100, unblock: make(chan struct{})}
+	q := NewQueue(io, nil)
+	hist := make(chan model.TransferHistoryEntry, 4)
+	q.SetHistorySink(func(e model.TransferHistoryEntry) { hist <- e })
+
+	id, err := q.Start("c1", "s1", "10.0.0.5", DirDownload, "big.bin", "D:/tmp/big.bin", "/tmp/big.bin", 0)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !waitTransferred(q, id, 100, 2*time.Second) {
+		t.Fatalf("未收到首块进度: %+v", q.List())
+	}
+
+	q.Pause(id)
+	close(io.unblock)
+
+	if !waitStatus(q, id, StatusPaused, 2*time.Second) {
+		t.Fatalf("暂停后状态应为 paused: %+v", q.List())
+	}
+	if n := len(hist); n != 0 {
+		t.Fatalf("暂停不应写历史, 实际 %d 条", n)
+	}
+	paused, _ := snapshotOf(q, id)
+	if paused.Transferred != 100 {
+		t.Fatalf("暂停时应保留 100 字节进度, 得到 %d", paused.Transferred)
+	}
+
+	if err := q.Resume(id); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	e := waitEntry(t, hist)
+	if e.Status != model.TransferCompleted {
+		t.Fatalf("续传后状态应为 completed, 得到 %q (错误: %s)", e.Status, e.Error)
+	}
+	offs := io.offsetsSeen()
+	if len(offs) != 2 {
+		t.Fatalf("应发生 2 次 Stream 调用, 实际 %d 次: %v", len(offs), offs)
+	}
+	if offs[1] != paused.Transferred {
+		t.Fatalf("续传偏移应为 %d, 得到 %d", paused.Transferred, offs[1])
+	}
+}
+
+// TestCancelPausedTask 已暂停任务取消后应落 cancelled 终态, 且不能再继续。
+func TestCancelPausedTask(t *testing.T) {
+	io := &fakeIO{size: 300, step: 100, blockAt: 100, unblock: make(chan struct{})}
+	q := NewQueue(io, nil)
+	hist := make(chan model.TransferHistoryEntry, 4)
+	q.SetHistorySink(func(e model.TransferHistoryEntry) { hist <- e })
+
+	id, err := q.Start("c1", "s1", "10.0.0.6", DirUpload, "big.bin", "D:/tmp/big.bin", "/tmp/big.bin", 0)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !waitTransferred(q, id, 100, 2*time.Second) {
+		t.Fatalf("未收到首块进度: %+v", q.List())
+	}
+	q.Pause(id)
+	close(io.unblock)
+	if !waitStatus(q, id, StatusPaused, 2*time.Second) {
+		t.Fatalf("暂停后状态应为 paused: %+v", q.List())
+	}
+
+	q.Cancel(id)
+	e := waitEntry(t, hist)
+	if e.Status != model.TransferCancelled {
+		t.Fatalf("取消暂停任务应落 cancelled 历史, 得到 %q", e.Status)
+	}
+	if err := q.Resume(id); err == nil {
+		t.Fatal("已取消的任务不应允许继续")
+	}
 }

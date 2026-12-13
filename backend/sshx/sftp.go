@@ -135,6 +135,16 @@ func plainClientOutput(client *ssh.Client, command string) (string, error) {
 // transferBufSize 大文件流式传输缓冲(读入块), 与 pkg/sftp 并发请求配合覆盖网络延迟。
 const transferBufSize = 256 * 1024
 
+// streamOpenFlags 流式写入的打开方式: 从头传输(offset<=0)时截断旧内容, 避免同名大文件
+// 被小文件覆盖后残留尾部; 断点续传时保留前缀, 只覆盖续传位置之后的数据。
+func streamOpenFlags(offset int64) int {
+	flags := os.O_WRONLY | os.O_CREATE
+	if offset <= 0 {
+		flags |= os.O_TRUNC
+	}
+	return flags
+}
+
 // SftpStreamCopy 单个文件流式传输(整文件只打开一次 SFTP 句柄), 取代逐块 Open 的慢实现。
 // direction: 'upload' 本地→远端; 'download' 远端→本地。offset>0 支持断点续传。
 // onProgress 每传输一个缓冲块回调累计字节(done=offset+已拷), 返回 error 时中止。
@@ -174,7 +184,7 @@ func (m *ConnManager) SftpStreamCopy(ctx context.Context, connID, direction, loc
 				return 0, err
 			}
 		}
-		rf, err := sc.OpenFile(remotePath, os.O_WRONLY|os.O_CREATE)
+		rf, err := sc.OpenFile(remotePath, streamOpenFlags(offset))
 		if err != nil {
 			return 0, err
 		}
@@ -213,7 +223,7 @@ func (m *ConnManager) SftpStreamCopy(ctx context.Context, connID, direction, loc
 	if err := os.MkdirAll(path.Dir(localPath), 0o755); err != nil {
 		return 0, err
 	}
-	lf, err := os.OpenFile(localPath, os.O_CREATE|os.O_WRONLY, 0o644)
+	lf, err := os.OpenFile(localPath, streamOpenFlags(offset), 0o644)
 	if err != nil {
 		return 0, err
 	}

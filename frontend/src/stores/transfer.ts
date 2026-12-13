@@ -2,7 +2,7 @@ import {defineStore} from 'pinia'
 import {ref} from 'vue'
 import {
   TransferCancel, TransferHistoryClear, TransferHistoryList, TransferList, TransferPause, TransferRemove,
-  onTransferProgress
+  TransferResume, onTransferProgress
 } from '@/bridge'
 import type {TransferProgressPayload} from '@/types/events'
 
@@ -124,6 +124,11 @@ export const useTransferStore = defineStore('transfer', () => {
     void TransferPause(id)
   }
 
+  /** 继续已暂停任务(会话内断点续传); 失败抛给调用方提示。 */
+  function resume(id: string): Promise<void> {
+    return TransferResume(id)
+  }
+
   /** 拉取传输历史(最新在前); 失败时保留旧列表, 由调用方提示。 */
   async function loadHistory(): Promise<void> {
     historyLoading.value = true
@@ -153,5 +158,5 @@ export const useTransferStore = defineStore('transfer', () => {
     history.value = []
   }
 
-  return {tasks, history, historyLoading, init, remove, cancel, pause, loadHistory, clearHistory}
+  return {tasks, history, historyLoading, init, remove, cancel, pause, resume, loadHistory, clearHistory}
 })

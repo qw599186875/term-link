@@ -1,8 +1,8 @@
 <script lang="ts" setup>
 import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {
-  ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, FolderDown, FolderUp, Link2, Pencil, Plus,
-  RefreshCw, Shield, ShieldAlert, ShieldCheck, Star, Trash2, Upload, UserCog, X, Zap
+  ArrowUp, ChevronDown, ChevronUp, Download, File, Folder, FolderDown, FolderUp, Link2, Pause, Pencil, Play,
+  Plus, RefreshCw, Shield, ShieldAlert, ShieldCheck, Star, Trash2, Upload, UserCog, X, Zap
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
@@ -685,6 +685,15 @@ function queueOnUp() {
   window.removeEventListener('pointermove', queueOnMove)
 }
 
+/** 继续已暂停的传输任务(会话内断点续传), 失败时提示原因。 */
+async function resumeTask(id: string) {
+  try {
+    await transfer.resume(id)
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
 /** 下载完成后在资源管理器中定位本地文件。 */
 async function revealDownload(t: {localPath?: string}) {
   if (!t.localPath) return message.info('暂无本地路径(可能为远端下载)')
@@ -1025,6 +1034,20 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
               title="在资源管理器中定位文件"
               @click="revealDownload(t)"
             >定位</button>
+            <button
+              v-if="t.status === 'transferring' || t.status === 'queued'"
+              class="icon-btn shrink-0"
+              style="width: 14px; height: 14px"
+              title="暂停(稍后可继续)"
+              @click="transfer.pause(t.id)"
+            ><Pause :size="9"/></button>
+            <button
+              v-if="t.status === 'paused'"
+              class="icon-btn shrink-0"
+              style="width: 14px; height: 14px"
+              title="继续传输(从已传位置续传)"
+              @click="resumeTask(t.id)"
+            ><Play :size="9"/></button>
             <button
               v-if="t.status === 'transferring' || t.status === 'queued' || t.status === 'paused'"
               class="icon-btn shrink-0"

@@ -70,6 +70,10 @@ type Task struct {
 	Status  string
 	Error   string
 	Version uint64
+	// paused 用户主动暂停标记: 上下文取消后据此把结果改写为 paused(不落历史、可续传)。
+	paused bool
+	// attempt 运行代次: 暂停后续传会启动新协程, 旧协程迟到的终态/暂停回调据此忽略。
+	attempt uint64
 	// finished 标记终态已处理(事件已发、历史已记), 保证每个任务只落一条历史。
 	finished bool
 }
@@ -186,35 +190,53 @@ func (q *Queue) StartUploadDir(connID, sessionID, serverIP, localPath, remotePat
 }
 
 func (q *Queue) run(ctx context.Context, t *Task, offset int64) {
+	t.mu.Lock()
+	t.attempt++
+	attempt := t.attempt
+	t.mu.Unlock()
+	q.runAttempt(ctx, t, offset, attempt)
+}
+
+// runAttempt 执行一次传输: attempt 为该次运行的代次, 迟到回调据此丢弃。
+func (q *Queue) runAttempt(ctx context.Context, t *Task, offset int64, attempt uint64) {
 	q.updateStatus(t, StatusQueued)
 	select {
 	case q.slots <- struct{}{}:
 	case <-ctx.Done():
-		// 排队阶段被取消也算一次终态, 需要记入历史。
-		q.finish(t, StatusCancelled, "")
+		// 排队阶段被暂停: 保留进度等待续传; 被取消才算一次终态(需要记入历史)。
+		if t.isPaused() {
+			q.markPaused(t, attempt)
+			return
+		}
+		q.finishAttempt(t, attempt, StatusCancelled, "")
 		return
 	}
 	defer func() { <-q.slots }()
 
 	var err error
 	if t.Kind == model.TransferKindDirDownload {
-		err = q.downloadDir(ctx, t)
+		err = q.downloadDir(ctx, t, offset)
 	} else if t.Kind == model.TransferKindDirUpload {
-		err = q.uploadDir(ctx, t)
+		err = q.uploadDir(ctx, t, offset)
 	} else if t.Direction == DirUpload {
 		err = q.upload(ctx, t, offset)
 	} else {
 		err = q.download(ctx, t, offset)
 	}
 	if err != nil {
+		// 暂停造成的取消不是终态: 只稳定为 paused, 由 Resume 从当前进度继续。
+		if t.isPaused() {
+			q.markPaused(t, attempt)
+			return
+		}
 		if errors.Is(ctx.Err(), context.Canceled) {
-			q.finish(t, StatusCancelled, "")
+			q.finishAttempt(t, attempt, StatusCancelled, "")
 		} else {
-			q.finish(t, StatusFailed, err.Error())
+			q.finishAttempt(t, attempt, StatusFailed, err.Error())
 		}
 		return
 	}
-	q.finish(t, StatusCompleted, "")
+	q.finishAttempt(t, attempt, StatusCompleted, "")
 }
 
 func (q *Queue) upload(ctx context.Context, t *Task, offset int64) error {
@@ -269,7 +291,8 @@ func (q *Queue) download(ctx context.Context, t *Task, offset int64) error {
 
 // downloadDir 整目录下载: 先递归枚举得到总文件数/总大小, 再逐文件复用到本地。
 // 不跟随目录软链接; 同名本地文件直接覆盖; 取消时保留已完成的文件。
-func (q *Queue) downloadDir(ctx context.Context, t *Task) error {
+// start>0 表示续传: 累计字节已覆盖的条目跳过, 当前文件从文件内偏移继续。
+func (q *Queue) downloadDir(ctx context.Context, t *Task, start int64) error {
 	files, err := q.io.Walk(t.ConnID, t.RemotePath)
 	if err != nil {
 		return err
@@ -281,6 +304,9 @@ func (q *Queue) downloadDir(ctx context.Context, t *Task) error {
 	t.mu.Lock()
 	t.TotalBytes = total
 	t.ItemsTotal = len(files)
+	if start <= 0 {
+		t.ItemsDone = 0
+	}
 	t.mu.Unlock()
 	q.report(t)
 
@@ -295,6 +321,16 @@ func (q *Queue) downloadDir(ctx context.Context, t *Task) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
+		}
+		// 续传: 该文件在暂停前已传完(累计字节已覆盖), 跳过重复写盘。
+		// 目录条目总是重新创建(幂等), 避免暂停恰好落在建目录前导致空目录遗漏。
+		if start > 0 && !f.IsDir && doneBytes+f.Size <= start {
+			doneBytes += f.Size
+			t.mu.Lock()
+			t.ItemsDone++
+			t.mu.Unlock()
+			q.report(t)
+			continue
 		}
 		t.mu.Lock()
 		t.CurrentFile = f.RelPath
@@ -316,6 +352,11 @@ func (q *Queue) downloadDir(ctx context.Context, t *Task) error {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
+		// 暂停发生在当前文件中间时, 从该文件内的偏移继续
+		fileOffset := int64(0)
+		if start > 0 && doneBytes < start {
+			fileOffset = start - doneBytes
+		}
 		base := doneBytes
 		onProgress := func(done int64) error {
 			t.mu.Lock()
@@ -330,7 +371,7 @@ func (q *Queue) downloadDir(ctx context.Context, t *Task) error {
 			}
 		}
 		remote := path.Join(t.RemotePath, f.RelPath)
-		if _, err := q.io.Stream(ctx, t.ConnID, DirDownload, dst, remote, 0, onProgress); err != nil {
+		if _, err := q.io.Stream(ctx, t.ConnID, DirDownload, dst, remote, fileOffset, onProgress); err != nil {
 			return err
 		}
 		doneBytes += f.Size
@@ -348,7 +389,8 @@ func (q *Queue) downloadDir(ctx context.Context, t *Task) error {
 
 // uploadDir 整目录上传: 先枚举本地层级得到总文件数/总大小, 再在远端重建目录并逐文件上传。
 // 不跟随目录软链接(避免环与越界); 指向文件的链接按目标大小上传(落为普通文件)。
-func (q *Queue) uploadDir(ctx context.Context, t *Task) error {
+// start>0 表示续传: 已传完的条目跳过, 当前文件从文件内偏移继续。
+func (q *Queue) uploadDir(ctx context.Context, t *Task, start int64) error {
 	files, err := walkLocal(t.LocalPath)
 	if err != nil {
 		return err
@@ -360,6 +402,9 @@ func (q *Queue) uploadDir(ctx context.Context, t *Task) error {
 	t.mu.Lock()
 	t.TotalBytes = total
 	t.ItemsTotal = len(files)
+	if start <= 0 {
+		t.ItemsDone = 0
+	}
 	t.mu.Unlock()
 	q.report(t)
 
@@ -373,6 +418,16 @@ func (q *Queue) uploadDir(ctx context.Context, t *Task) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
+		}
+		// 续传: 该文件在暂停前已传完, 跳过重复上传。
+		// 目录条目总是重新创建(幂等), 避免暂停恰好落在建目录前导致空目录遗漏。
+		if start > 0 && !f.IsDir && doneBytes+f.Size <= start {
+			doneBytes += f.Size
+			t.mu.Lock()
+			t.ItemsDone++
+			t.mu.Unlock()
+			q.report(t)
+			continue
 		}
 		t.mu.Lock()
 		t.CurrentFile = f.RelPath
@@ -391,6 +446,11 @@ func (q *Queue) uploadDir(ctx context.Context, t *Task) error {
 			continue
 		}
 		src := filepath.Join(t.LocalPath, filepath.FromSlash(f.RelPath))
+		// 暂停发生在当前文件中间时, 从该文件内的偏移继续
+		fileOffset := int64(0)
+		if start > 0 && doneBytes < start {
+			fileOffset = start - doneBytes
+		}
 		base := doneBytes
 		onProgress := func(done int64) error {
 			t.mu.Lock()
@@ -404,7 +464,7 @@ func (q *Queue) uploadDir(ctx context.Context, t *Task) error {
 				return nil
 			}
 		}
-		if _, err := q.io.Stream(ctx, t.ConnID, DirUpload, src, remote, 0, onProgress); err != nil {
+		if _, err := q.io.Stream(ctx, t.ConnID, DirUpload, src, remote, fileOffset, onProgress); err != nil {
 			return err
 		}
 		doneBytes += f.Size
@@ -477,13 +537,20 @@ func (q *Queue) updateStatus(t *Task, status string) {
 // finish 处理终态(完成/失败/取消): 只处理一次, 先发事件再落一条历史。
 // 重复调用(如取消后 goroutine 又返回错误)会被 finished 标记拦掉, 避免历史重复。
 func (q *Queue) finish(t *Task, status, errMsg string) {
+	q.finishAttempt(t, 0, status, errMsg)
+}
+
+// finishAttempt 按运行代次处理终态: attempt>0 时旧协程的结果(代次不匹配)直接丢弃,
+// 避免续传后的新协程与暂停前的旧协程互相覆盖状态与历史。
+func (q *Queue) finishAttempt(t *Task, attempt uint64, status, errMsg string) {
 	t.mu.Lock()
-	if t.finished {
+	if t.finished || (attempt > 0 && t.attempt != attempt) {
 		t.mu.Unlock()
 		return
 	}
 	t.finished = true
 	t.Status = status
+	t.paused = false
 	if errMsg != "" {
 		t.Error = errMsg
 	}
@@ -551,7 +618,7 @@ func (t *Task) snapshotLocked() Snapshot {
 	}
 }
 
-// Cancel 取消任务。
+// Cancel 取消任务。已暂停的任务没有运行中的 goroutine, 直接落 cancelled 终态。
 func (q *Queue) Cancel(id string) {
 	q.mu.Lock()
 	var t *Task
@@ -562,26 +629,118 @@ func (q *Queue) Cancel(id string) {
 		}
 	}
 	q.mu.Unlock()
-	if t != nil && t.cancel != nil {
-		t.cancel()
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	paused := t.Status == StatusPaused
+	cancel := t.cancel
+	t.mu.Unlock()
+	if paused {
+		q.finish(t, StatusCancelled, "")
+		return
+	}
+	if cancel != nil {
+		cancel()
 	}
 }
 
-// Pause 暂停(通过取消上下文; 进度保留, 重新 Start 传入 offset 续传)。
+// Pause 暂停任务: 标记暂停后取消上下文, 运行中的 goroutine 返回时改写为 paused
+// 而不落终态, 进度保留给 Resume 续传。
 func (q *Queue) Pause(id string) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
-	for _, t := range q.tasks {
-		if t.ID == id && (t.Status == StatusQueued || t.Status == StatusTransferring) {
-			if t.cancel != nil {
-				t.cancel()
-			}
-			t.mu.Lock()
-			t.Status = StatusPaused
-			t.mu.Unlock()
-			q.emit(t, StatusPaused)
+	var t *Task
+	for _, x := range q.tasks {
+		if x.ID == id {
+			t = x
+			break
 		}
 	}
+	q.mu.Unlock()
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	active := t.Status == StatusQueued || t.Status == StatusTransferring
+	if active {
+		t.paused = true
+		t.Status = StatusPaused
+	}
+	cancel := t.cancel
+	t.mu.Unlock()
+	if !active {
+		return
+	}
+	if cancel != nil {
+		cancel()
+	}
+	q.emit(t, StatusPaused)
+}
+
+// Resume 继续已暂停的任务(会话内断点续传): 单文件按字节偏移继续,
+// 整目录任务跳过已传完的条目并从当前文件的中间位置继续。
+func (q *Queue) Resume(id string) error {
+	q.mu.Lock()
+	var t *Task
+	for _, x := range q.tasks {
+		if x.ID == id {
+			t = x
+			break
+		}
+	}
+	q.mu.Unlock()
+	if t == nil {
+		return errors.New("transfer: 任务不存在")
+	}
+
+	t.mu.Lock()
+	if t.finished {
+		t.mu.Unlock()
+		return errors.New("transfer: 任务已结束, 无法继续")
+	}
+	if t.Status != StatusPaused {
+		t.mu.Unlock()
+		return errors.New("transfer: 任务未处于暂停状态")
+	}
+	start := t.Transferred
+	if start < 0 {
+		start = 0
+	}
+	t.paused = false
+	// 目录任务的条目计数在恢复时重新累计, 最终仍与 ItemsTotal 对齐
+	if t.Kind == model.TransferKindDirDownload || t.Kind == model.TransferKindDirUpload {
+		t.ItemsDone = 0
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.cancel = cancel
+	t.Status = StatusQueued
+	// 代次必须在解锁前推进: 旧协程可能立刻返回并尝试落终态, 不能让它抢先命中。
+	t.attempt++
+	attempt := t.attempt
+	t.mu.Unlock()
+
+	go q.runAttempt(ctx, t, start, attempt)
+	return nil
+}
+
+// markPaused 把暂停转为稳定状态: 不写历史、不落终态, 保留进度等待续传。
+// attempt 用于丢弃旧协程迟到的暂停回调(续传已启动新协程时)。
+func (q *Queue) markPaused(t *Task, attempt uint64) {
+	t.mu.Lock()
+	if t.finished || t.attempt != attempt {
+		t.mu.Unlock()
+		return
+	}
+	t.Status = StatusPaused
+	t.mu.Unlock()
+	q.emit(t, StatusPaused)
+}
+
+// isPaused 读取用户暂停标记(与任务状态分开判断, 避免终态覆盖)。
+func (t *Task) isPaused() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.paused
 }
 
 // Remove 移除已完成/失败/取消的任务。

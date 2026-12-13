@@ -157,6 +157,15 @@ func (a *App) TransferPause(id string) error {
 	return nil
 }
 
+// TransferResume 继续已暂停的任务(会话内断点续传, 从头开始的任务不受影响)。
+func (a *App) TransferResume(id string) error {
+	q, err := a.getQueue()
+	if err != nil {
+		return err
+	}
+	return q.Resume(id)
+}
+
 // TransferRemove 移除已完成任务。
 func (a *App) TransferRemove(id string) error {
 	q, err := a.getQueue()
