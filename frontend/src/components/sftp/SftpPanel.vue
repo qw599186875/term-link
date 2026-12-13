@@ -1,13 +1,13 @@
 <script lang="ts" setup>
 import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {
-  ArrowUp, ChevronDown, ChevronUp, Download, File, FileArchive, Folder, FolderDown, FolderUp, Link2,
-  Pause, Pencil, Play, Plus, RefreshCw, Shield, ShieldAlert, ShieldCheck, Star, Trash2, Upload, UserCog, X, Zap
+  ArrowUp, ChevronDown, ChevronUp, Code, Download, ExternalLink, File, FileArchive, Folder, FolderDown, FolderUp,
+  Link2, Pause, Pencil, Play, Plus, RefreshCw, Shield, ShieldAlert, ShieldCheck, Star, Trash2, Upload, UserCog, X, Zap
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
 import {
-  ClipboardSetText, PickLocalDir, PickLocalFile, PickSaveFile, RevealInFolder,
+  ClipboardSetText, GetSettings, PickLocalDir, PickLocalFile, PickSaveFile, RevealInFolder,
   SftpDelete, SftpDeleteFast, SftpElevationError, SftpHomeDir, SftpListDir, SftpMkdir, SftpRename,
   TransferStart, TransferStartDir, TransferStartTarDownload, TransferStartTarUpload, TransferUploadPaths,
   onSshStatus
@@ -16,8 +16,10 @@ import {FILES_DROPPED_EVENT, type FilesDroppedDetail} from '@/composables/useNat
 import {getSessionConn} from '@/utils/sessionConn'
 import {useTabStore} from '@/stores/tab'
 import {useSessionStore} from '@/stores/session'
+import {useEditorStore} from '@/stores/editor'
 import {joinRemotePath} from '@/utils/remotePath'
 import {isSessionClosedError, requestSshReconnect} from '@/utils/sshErrors'
+import {checkEditable} from '@/utils/textFile'
 import type {SshStatusPayload} from '@/types/events'
 import {loadBookmarks, saveBookmarks, type PathBookmark} from '@/utils/bookmarks'
 import {promptForInput} from '@/utils/prompt'
@@ -33,6 +35,7 @@ const props = defineProps<{sessionId: string; connId?: string}>()
 const message = useMessage()
 const dialog = useDialog()
 const transfer = useTransferStore()
+const editorStore = useEditorStore()
 
 // 优先使用调用方传入的连接 id(同会话多开时各标签独立), 否则按会话映射回退。
 const connId = computed(() => props.connId || getSessionConn(props.sessionId) || '')
@@ -254,19 +257,82 @@ async function load(dir?: string, silent = false): Promise<boolean> {
   }
 }
 
+/** 读取远程编辑大小上限(读取失败回落默认 5MB)。 */
+async function editorLimitBytes(): Promise<number> {
+  try {
+    const s = await GetSettings()
+    return Number(s.sftpEditorMaxBytes) || 5 * 1024 * 1024
+  } catch {
+    return 5 * 1024 * 1024
+  }
+}
+
+/** 打开内置编辑器标签: 先做扩展名/大小预检, 二进制与编码由后端再校验。 */
+async function openInlineEditor(e: FileEntry) {
+  if (!connId.value) return message.warning('连接尚未建立')
+  const maxBytes = await editorLimitBytes()
+  const check = checkEditable(e.name, Number(e.size), maxBytes)
+  if (!check.ok) return message.warning(check.reason || '该文件不支持在线编辑')
+  useTabStore().openTab({
+    kind: 'editor',
+    title: e.name,
+    sessionId: props.sessionId,
+    connectionId: connId.value,
+    filePath: e.path,
+    editorMode: 'inline'
+  })
+}
+
+/** 用本机编辑器编辑: 后端生成本地副本并唤起编辑器, 同时打开会话标签。 */
+async function openExternalEditor(e: FileEntry) {
+  if (!connId.value) return message.warning('连接尚未建立')
+  const maxBytes = await editorLimitBytes()
+  const check = checkEditable(e.name, Number(e.size), maxBytes)
+  if (!check.ok) return message.warning(check.reason || '该文件不支持在线编辑')
+  const cid = connId.value
+  try {
+    const s = await editorStore.begin(cid, props.sessionId, e.path)
+    useTabStore().openTab({
+      kind: 'editor',
+      title: e.name,
+      sessionId: props.sessionId,
+      connectionId: cid,
+      filePath: e.path,
+      editorMode: 'external',
+      editId: s.id
+    })
+  } catch (err) {
+    if (isSessionClosedError(err)) {
+      message.warning('SSH 连接已断开, 正在尝试自动重连(打开本机编辑器)…')
+      requestSshReconnect({sessionId: props.sessionId, connId: cid, action: '打开本机编辑器'})
+    } else {
+      message.error(String(err))
+    }
+  }
+}
+
+/** 当前条目是否可编辑: 非目录且不是断链(指向文件的软链接可编辑)。 */
+function entryEditable(e: FileEntry): boolean {
+  return !entryIsDir(e) && !(e.isSymlink && e.linkBroken)
+}
+
 /** 双击打开: 目录进入; 目录链接优先按链接路径进入, 失败回退真实目标; 断链给出提示。 */
 async function openEntry(e: FileEntry) {
   if (e.isDir) {
     await load(e.path)
     return
   }
-  if (!e.isSymlink) return
+  if (!e.isSymlink) {
+    await openInlineEditor(e)
+    return
+  }
   if (e.linkBroken) {
     message.warning(`链接「${e.name}」的目标不存在: ${e.linkTarget || '未知'}`)
     return
   }
   if (!e.linkIsDir) {
-    message.info(`链接「${e.name}」指向文件 ${e.linkTarget}, 可右键下载`)
+    // 指向文件的链接可直接编辑(写入会跟随链接更新目标文件)。
+    await openInlineEditor(e)
     return
   }
   const prev = path.value
@@ -647,6 +713,10 @@ function ctxMenu(e: MouseEvent, entry: FileEntry) {
   } else {
     items.push({label: '下载整个文件夹', icon: FolderDown, onClick: () => downloadFolder(entry)})
     items.push({label: '压缩下载 (tar.gz)', icon: FileArchive, onClick: () => downloadFolderTar(entry)})
+  }
+  if (entryEditable(entry)) {
+    items.push({label: '编辑', icon: Code, onClick: () => void openInlineEditor(entry)})
+    items.push({label: '用本机编辑器编辑', icon: ExternalLink, onClick: () => void openExternalEditor(entry)})
   }
   items.push({
     label: isBookmarked(entry.path) ? '取消收藏' : '收藏',

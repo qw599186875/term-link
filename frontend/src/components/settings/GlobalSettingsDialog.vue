@@ -7,7 +7,7 @@
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSwitch, useMessage} from 'naive-ui'
 import {Activity, KeyRound, Settings, Terminal} from 'lucide-vue-next'
-import {GetSettings, SaveSettings} from '@/bridge'
+import {GetSettings, PickLocalFile, SaveSettings} from '@/bridge'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
 import {TERMINAL_THEMES, resolveTerminalTheme} from '@/theme/terminalThemes'
@@ -52,6 +52,20 @@ const privateKeyOptions = computed(() => credentialStore.options('privateKey'))
 /** 终端配色方案下拉与色板预览(独立于应用皮肤)。 */
 const themeOptions = TERMINAL_THEMES.map((t) => ({label: t.name, value: t.id}))
 const themePreview = computed(() => resolveTerminalTheme(draft.value?.terminalTheme))
+/** 远程编辑上限(字节 ↔ MB 转换), 避免设置页出现八位数字。 */
+const editorMaxMB = computed({
+  get: () => Math.round(Number(draft.value?.sftpEditorMaxBytes || (5 << 20)) / (1 << 20)),
+  set: (v: number) => {
+    if (!draft.value) return
+    draft.value.sftpEditorMaxBytes = Math.max(1, Math.min(20, Math.round(Number(v) || 5))) << 20
+  }
+})
+
+/** 选择本机编辑器可执行文件(留空使用系统默认打开方式)。 */
+async function pickEditor() {
+  const p = await PickLocalFile('选择编辑器程序')
+  if (p && draft.value) draft.value.editorPath = p
+}
 
 watch(
   () => props.show,
@@ -76,6 +90,10 @@ watch(
       if (typeof draft.value.terminalCompletionEnabled !== 'boolean') draft.value.terminalCompletionEnabled = true
       if (typeof draft.value.terminalInlineSuggestion !== 'boolean') draft.value.terminalInlineSuggestion = true
       if (!draft.value.terminalCustomCommands) draft.value.terminalCustomCommands = []
+      // 远程编辑设置: 旧配置缺失时补默认(自动保存开启、1.2s、5MB)。
+      if (typeof draft.value.sftpEditorAutoSave !== 'boolean') draft.value.sftpEditorAutoSave = true
+      if (!draft.value.sftpEditorAutoSaveMs) draft.value.sftpEditorAutoSaveMs = 1200
+      if (!draft.value.sftpEditorMaxBytes) draft.value.sftpEditorMaxBytes = 5 << 20
     } catch (e) {
       message.error(String(e))
     } finally {
@@ -92,6 +110,9 @@ async function save() {
   s.monitorInterval = Math.max(1, Math.min(60, Number(s.monitorInterval || 5)))
   s.cpuAlertThreshold = Math.max(1, Math.min(100, Number(s.cpuAlertThreshold || 80)))
   s.memoryAlertThreshold = Math.max(1, Math.min(100, Number(s.memoryAlertThreshold || 85)))
+  // 远程编辑: 自动保存延迟 500-5000ms, 编辑上限按 MB 取整后转回字节(1-20MB)。
+  s.sftpEditorAutoSaveMs = Math.max(500, Math.min(5000, Math.round(Number(s.sftpEditorAutoSaveMs || 1200))))
+  s.sftpEditorMaxBytes = Math.max(1, Math.min(20, Math.round(Number(s.sftpEditorMaxBytes || (5 << 20)) / (1 << 20)))) << 20
   // 主题 id 非法时回落默认, 避免保存出无法解析的配色。
   if (!TERMINAL_THEMES.some((t) => t.id === s.terminalTheme)) s.terminalTheme = 'termlink'
   // 高亮规则: 去掉空模式; 正则规则先试编译, 非法时阻断保存(避免运行时静默失效)。
@@ -399,6 +420,32 @@ function endDrag() {
                 仅对 SSH 会话生效, 全屏程序(vi/less)与提权输入期间不提示。
               </div>
             </div>
+
+            <div class="text-[11px] font-semibold text-text-sub">远程编辑</div>
+            <div class="flex flex-wrap items-center gap-2">
+              <n-switch v-model:value="draft.sftpEditorAutoSave" size="small"/>
+              <span class="text-[11px] text-text-sub">停止输入后自动保存</span>
+              <n-input-number
+                v-model:value="draft.sftpEditorAutoSaveMs"
+                size="small"
+                :min="500"
+                :max="5000"
+                :step="100"
+                style="width: 120px"
+              />
+              <span class="text-[10px] text-text-dim">ms(500 - 5000), 内置编辑器右键/双击生效</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-[11px] text-text-sub">可编辑上限</span>
+              <n-input-number v-model:value="editorMaxMB" size="small" :min="1" :max="20" style="width: 120px"/>
+              <span class="text-[10px] text-text-dim">MB(1 - 20), 超出提示下载后编辑; 仅支持 UTF-8 文本</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="shrink-0 text-[11px] text-text-sub">本机编辑器</span>
+              <n-input v-model:value="draft.editorPath" size="small" placeholder="留空使用系统默认打开方式" class="min-w-0 flex-1"/>
+              <n-button size="tiny" secondary @click="pickEditor">选择…</n-button>
+            </div>
+            <div class="text-[10px] text-text-dim">远程编辑的自动保存/上限同时作用于「内置编辑器」与「用本机编辑器编辑」。</div>
           </template>
 
           <!-- 监控 -->
