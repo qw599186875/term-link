@@ -764,6 +764,9 @@ watch(
 
 onMounted(async () => {
   term = new Terminal({
+    // 输出高亮用到 registerMarker/registerDecoration(xterm 6 归为 proposed API),
+    // 不开该选项会直接抛错, 关键字着色与查找装饰都会失效。
+    allowProposedApi: true,
     cursorBlink: true,
     fontFamily: "'Cascadia Mono','Consolas','Courier New',monospace",
     fontSize: 13,

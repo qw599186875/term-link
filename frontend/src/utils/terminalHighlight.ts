@@ -171,6 +171,8 @@ export function createTerminalHighlighter(term: Terminal, getRules: () => Highli
   const cache = new Map<number, LineDecor>()
   let raf = 0
   let disposed = false
+  /** 装饰 API 不可用(未开启 allowProposedApi 等)时置位, 之后不再尝试。 */
+  let apiBroken = false
 
   function syncRules() {
     const next = highlightSignature(true, getRules())
@@ -198,7 +200,7 @@ export function createTerminalHighlighter(term: Terminal, getRules: () => Highli
 
   function scan() {
     raf = 0
-    if (disposed || !term.element) return
+    if (disposed || apiBroken || !term.element) return
     syncRules()
     const buf = term.buffer.active
     // 全屏程序(alternate buffer)不参与着色; 回到 normal 后由后续写入重新触发
@@ -239,19 +241,34 @@ export function createTerminalHighlighter(term: Terminal, getRules: () => Highli
         continue
       }
       // marker 以光标行为基准(写入后光标通常位于最后一行)
-      const marker = term.registerMarker(i - end)
-      if (!marker) continue
+      let marker: IMarker | null = null
       const decos: IDecoration[] = []
-      for (const h of hits) {
-        const x = Math.min(h.x, Math.max(0, term.cols - 1))
-        const d = term.registerDecoration({
-          marker,
-          x,
-          width: Math.max(1, Math.min(h.width, term.cols - x)),
-          foregroundColor: h.color,
-          layer: 'top'
-        })
-        if (d) decos.push(d)
+      try {
+        marker = term.registerMarker(i - end)
+        if (!marker) continue
+        for (const h of hits) {
+          const x = Math.min(h.x, Math.max(0, term.cols - 1))
+          const d = term.registerDecoration({
+            marker,
+            x,
+            width: Math.max(1, Math.min(h.width, term.cols - x)),
+            foregroundColor: h.color,
+            layer: 'top'
+          })
+          if (d) decos.push(d)
+        }
+      } catch (e) {
+        // 装饰 API 不可用(xterm 6 需 allowProposedApi): 停用高亮并提示一次, 避免每次写入都抛错
+        if (!apiBroken) {
+          apiBroken = true
+          console.warn('[terminalHighlight] 终端装饰 API 不可用, 已停用输出高亮:', e)
+        }
+        marker?.dispose()
+        for (const d of decos) {
+          if (!d.isDisposed) d.dispose()
+        }
+        clearAll()
+        return
       }
       if (!decos.length) {
         marker.dispose()
