@@ -49,8 +49,11 @@ function doBatch(action: 'left' | 'right' | 'other' | 'all', key: string) {
 }
 
 function dotColor(t: TabItem) {
-  const anyConnected = t.panes.some((p) => p.status === 'connected')
-  const anyConnecting = t.panes.some((p) => p.status === 'connecting')
+  // 编辑器/便签/监控等面板没有连接态, 用中性圆点避免误显示"连接中"。
+  const connPanes = t.panes.filter((p) => p.kind === 'session' || p.kind === 'local' || p.kind === 'sftp')
+  if (!connPanes.length) return 'bg-primary'
+  const anyConnected = connPanes.some((p) => p.status === 'connected')
+  const anyConnecting = connPanes.some((p) => p.status === 'connecting')
   if (anyConnected) return 'bg-success'
   if (anyConnecting) return 'bg-warn tl-breathe'
   return 'bg-danger'

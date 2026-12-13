@@ -7,9 +7,15 @@ import type {TabItem} from '@/stores/tab'
 
 export type BatchCloseAction = 'left' | 'right' | 'other' | 'all'
 
+/** 窗格是否持有真实连接: 编辑器/便签/监控等面板不参与"活动连接"判定。 */
+function paneLive(pane: TabItem['panes'][number]): boolean {
+  if (pane.kind !== 'session' && pane.kind !== 'local' && pane.kind !== 'sftp') return false
+  return pane.status === 'connected' || pane.status === 'connecting'
+}
+
 /** 标签是否含活动连接: 关闭这类标签会真正断开 SSH/Telnet/串口会话。 */
 function tabLive(tab: TabItem | undefined): boolean {
-  return Boolean(tab?.panes.some((p) => p.status === 'connected' || p.status === 'connecting'))
+  return Boolean(tab?.panes.some(paneLive))
 }
 
 /** 标签是否含未保存的远程编辑内容(内置编辑器 dirty 标记)。 */
