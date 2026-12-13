@@ -66,7 +66,7 @@ defineExpose({show, close})
         ref="menuEl"
         class="fixed z-[3000] min-w-[160px] rounded-lg border border-line bg-raised p-1 shadow-2xl shadow-black/50"
         :style="{left: `${x}px`, top: `${y}px`}"
-        @mousedown.stop
+        @mousedown.prevent.stop
         @contextmenu.prevent
       >
         <template v-for="(it, i) in items" :key="i">

@@ -488,6 +488,8 @@ async function pasteClipboard() {
       return
     }
     term?.paste(text)
+    // 右键菜单关闭/粘贴后主动回焦, 避免用户需要再点一次终端才能继续输入
+    term?.focus()
   } catch (e) {
     message.error(String(e))
   }
@@ -573,6 +575,8 @@ function openTermMenu(ev: MouseEvent) {
     const inXterm = target.closest('.xterm') !== null
     // 非终端输入区(查找框等)保留系统原生菜单
     if (!inXterm && target.closest('input, textarea, [contenteditable="true"]')) return
+    // 右键终端时先把焦点交还 xterm: 菜单项点击后键盘输入仍能直达终端
+    if (inXterm && term && document.activeElement !== term.textarea) term.focus()
   }
   ev.preventDefault()
   const stopped = state.value === 'error' || state.value === 'disconnected'
