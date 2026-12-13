@@ -976,6 +976,25 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
           </div>
         </div>
 
+        <!-- 上级目录: 固定首行, 根目录不显示; 独立于 sortedEntries, 不参与排序/拖拽/右键/选中 -->
+        <div
+          v-if="connId && path !== '/'"
+          class="flex cursor-pointer items-center border-b border-line/40 py-[3px] text-[11px] hover:bg-white/5"
+          title="返回上一级"
+          @click="goUp"
+          @dblclick.stop
+          @contextmenu.stop.prevent
+        >
+          <div class="flex shrink-0 items-center gap-1 px-2" :style="{width: colWidth.name + 'px'}">
+            <Folder :size="13" class="text-warn"/>
+            <span class="min-w-0 flex-1 truncate text-text-sub">..</span>
+          </div>
+          <div class="shrink-0 px-2 text-right text-text-dim" :style="{width: colWidth.size + 'px'}">-</div>
+          <div class="shrink-0 px-2 text-right text-text-dim" :style="{width: colWidth.modified + 'px'}">-</div>
+          <div class="shrink-0 px-2 text-right text-text-dim" :style="{width: colWidth.permissions + 'px'}">-</div>
+          <div class="shrink-0 px-2 text-right text-text-dim" :style="{width: colWidth.owner + 'px'}">-</div>
+        </div>
+
         <template v-if="sortedEntries.length">
           <div
             v-for="e in sortedEntries"
