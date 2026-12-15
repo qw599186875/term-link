@@ -14,6 +14,9 @@ const (
 	// SftpEditStatus 本机编辑器编辑会话状态变化(负载 model.SftpEditSession)。
 	SftpEditStatus = "sftp-edit-status"
 
+	// EditorCloseRequest 独立编辑窗口请求关闭但存在未保存修改(前端先确认再关闭)。
+	EditorCloseRequest = "editor-close-request"
+
 	LocalTermData   = "local-term-data"
 	LocalTermStatus = "local-term-status"
 

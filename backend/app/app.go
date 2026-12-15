@@ -42,6 +42,8 @@ type App struct {
 	servers  *serversx.Manager
 	// sftpEdits 本机编辑器编辑会话(远端文件 ↔ 本地临时副本)。
 	sftpEdits *sftpEditManager
+	// editorWin 独立编辑窗口(子进程)管理与本机 RPC。
+	editorWin *editorWindowManager
 }
 
 // New 创建应用实例(组装全部服务)。
@@ -72,6 +74,12 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	a.sftpEdits = newSftpEditManager(
 		emit,
 		filepath.Join(st.DataDir(), "edit"),
+		st.Settings,
+		a.readSftpText,
+		a.saveSftpText,
+	)
+	// 独立编辑窗口: 子进程通过本机回环 RPC 复用同一套文本读写与全局设置。
+	a.editorWin = newEditorWindowManager(
 		st.Settings,
 		a.readSftpText,
 		a.saveSftpText,

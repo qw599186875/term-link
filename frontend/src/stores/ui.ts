@@ -129,28 +129,34 @@ export const useUiStore = defineStore('ui', () => {
     applySkinCssVars(activePalette.value)
   }
 
-  async function init() {
-    try {
-      settings.value = await GetSettings()
-      // 皮肤解析: 优先新字段 skin; 旧数据按 theme 兜底映射
-      if (settings.value) {
-        const s = settings.value.skin || ''
-        if (s === CUSTOM_SKIN_ID) {
-          skinId.value = s
-          customColor.value = settings.value.skinColor || '#3D8BFF'
-          customMode.value = settings.value.theme === 'light' ? 'light' : 'dark'
-        } else if (PRESET_BY_ID.has(s)) {
-          skinId.value = s
-        } else {
-          skinId.value = settings.value.theme === 'light' ? 'blue-light' : 'blue-dark'
-        }
+  /** 用设置快照应用皮肤与字号(主窗口 init 与独立编辑窗口共用)。 */
+  function applySettingsSnapshot(s: AppSettings | null) {
+    settings.value = s
+    if (s) {
+      const id = s.skin || ''
+      if (id === CUSTOM_SKIN_ID) {
+        skinId.value = id
+        customColor.value = s.skinColor || '#3D8BFF'
+        customMode.value = s.theme === 'light' ? 'light' : 'dark'
+      } else if (PRESET_BY_ID.has(id)) {
+        skinId.value = id
+      } else {
+        skinId.value = s.theme === 'light' ? 'blue-light' : 'blue-dark'
       }
-      fontSize.value = settings.value?.fontSize || 14
+      fontSize.value = s.fontSize || 14
       document.documentElement.style.fontSize = fontSize.value + 'px'
-    } catch {
-      settings.value = null
     }
     applyCSS()
+  }
+
+  async function init() {
+    let s: AppSettings | null = null
+    try {
+      s = await GetSettings()
+    } catch {
+      s = null
+    }
+    applySettingsSnapshot(s)
   }
 
   async function applyFontSize(size: number) {
@@ -191,6 +197,7 @@ export const useUiStore = defineStore('ui', () => {
     transferHeight,
     transferCollapsed,
     init,
+    applySettingsSnapshot,
     selectSkin,
     applyCustom,
     toggleMode,

@@ -18,21 +18,15 @@ function tabLive(tab: TabItem | undefined): boolean {
   return Boolean(tab?.panes.some(paneLive))
 }
 
-/** 标签是否含未保存的远程编辑内容(内置编辑器 dirty 标记)。 */
-function tabDirty(tab: TabItem | undefined): boolean {
-  return Boolean(tab?.panes.some((p) => p.kind === 'editor' && p.dirty))
-}
-
 /** 标签是否含本机编辑器会话: 关闭会结束编辑并删除本地副本, 必须确认。 */
 function tabExternal(tab: TabItem | undefined): boolean {
   return Boolean(tab?.panes.some((p) => p.kind === 'editor' && p.editorMode === 'external'))
 }
 
-/** 关闭确认文案: 活动连接、未保存修改、本机编辑会话分别说明。 */
+/** 关闭确认文案: 活动连接、本机编辑会话分别说明。 */
 function closeReason(tab: TabItem | undefined): string {
   const parts: string[] = []
   if (tabLive(tab)) parts.push('包含活动连接, 关闭将断开连接')
-  if (tabDirty(tab)) parts.push('含未保存的编辑内容')
   if (tabExternal(tab)) parts.push('含本机编辑会话, 关闭将结束编辑并删除本地副本')
   return parts.join(', ')
 }
@@ -97,15 +91,13 @@ export function useTabClose() {
       cleanupEditors(list)
     }
     const live = list.filter(tabLive)
-    const dirty = list.filter(tabDirty)
     const external = list.filter(tabExternal)
-    if (!live.length && !dirty.length && !external.length) {
+    if (!live.length && !external.length) {
       close()
       return
     }
     const reasons: string[] = []
     if (live.length) reasons.push(`${live.length} 个含活动连接, 关闭会断开这些连接`)
-    if (dirty.length) reasons.push(`${dirty.length} 个含未保存的编辑内容`)
     if (external.length) reasons.push(`${external.length} 个含本机编辑会话, 关闭会结束编辑并删除本地副本`)
     dialog.warning({
       title: '关闭标签',

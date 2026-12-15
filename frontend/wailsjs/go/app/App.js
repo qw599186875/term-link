@@ -578,6 +578,10 @@ export function SftpMkdir(arg1, arg2) {
   return window['go']['app']['App']['SftpMkdir'](arg1, arg2);
 }
 
+export function SftpOpenEditorWindow(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SftpOpenEditorWindow'](arg1, arg2, arg3);
+}
+
 export function SftpReadAt(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['SftpReadAt'](arg1, arg2, arg3, arg4);
 }

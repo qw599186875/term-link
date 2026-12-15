@@ -13,6 +13,20 @@ type globalConfig struct {
 	DataDir string `json:"dataDir"`
 }
 
+// ResolveDataDir 仅解析数据目录(不装载业务数据), 供辅助进程(如独立编辑窗口)定位日志目录。
+func ResolveDataDir(opts Options) (string, error) {
+	configDir := opts.ConfigDir
+	if configDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("store: 无法定位用户目录: %w", err)
+		}
+		configDir = filepath.Join(home, ".termlink")
+	}
+	s := &Store{configDir: configDir}
+	return s.resolveDataDir()
+}
+
 // resolveDataDir 读取 config.json 的 dataDir; 空则回退配置目录。
 func (s *Store) resolveDataDir() (string, error) {
 	path := filepath.Join(s.configDir, ConfigFileName)

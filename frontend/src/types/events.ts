@@ -13,7 +13,8 @@ export const EVT = {
   serialStatus: 'serial-status',
   monitorData: 'monitor-data',
   serverLog: 'server-log',
-  sftpEditStatus: 'sftp-edit-status'
+  sftpEditStatus: 'sftp-edit-status',
+  editorCloseRequest: 'editor-close-request'
 } as const
 
 export interface AuthPromptItem {

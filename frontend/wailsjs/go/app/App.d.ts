@@ -301,6 +301,8 @@ export function SftpListDir(arg1:string,arg2:string):Promise<Array<model.FileEnt
 
 export function SftpMkdir(arg1:string,arg2:string):Promise<void>;
 
+export function SftpOpenEditorWindow(arg1:string,arg2:string,arg3:string):Promise<boolean>;
+
 export function SftpReadAt(arg1:string,arg2:string,arg3:number,arg4:number):Promise<Array<number>>;
 
 export function SftpReadTextFile(arg1:string,arg2:string,arg3:number):Promise<model.SftpTextFile>;

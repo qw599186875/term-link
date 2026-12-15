@@ -5,6 +5,7 @@ import (
 	"embed"
 	"log"
 	"log/slog"
+	"os"
 	"path/filepath"
 
 	"github.com/wailsapp/wails/v2"
@@ -13,6 +14,7 @@ import (
 
 	"termlink/backend/app"
 	"termlink/backend/crypto"
+	"termlink/backend/editorwin"
 	"termlink/backend/logx"
 	"termlink/backend/store"
 )
@@ -24,6 +26,12 @@ var assets embed.FS
 const appVersion = "0.1.0-dev"
 
 func main() {
+	// 独立编辑窗口子进程: 不装载主窗口业务数据, 直接运行编辑器 Wails 界面。
+	if isEditorWindow() {
+		runEditorWindow()
+		return
+	}
+
 	st, err := store.Open(store.Options{})
 	if err != nil {
 		log.Fatalf("初始化数据存储失败: %v", err)
@@ -69,4 +77,56 @@ func main() {
 	if err != nil {
 		slog.Error("app: Wails 运行失败", "err", err)
 	}
+}
+
+// isEditorWindow 判断当前进程是否为"独立编辑窗口"子进程。
+func isEditorWindow() bool {
+	for _, arg := range os.Args[1:] {
+		if arg == "--editor-window" {
+			return true
+		}
+	}
+	return os.Getenv("TL_EDITOR_MODE") == "1"
+}
+
+// runEditorWindow 启动独立编辑窗口(阻塞至窗口关闭)。
+// 日志写入主窗口同一数据目录下的 logs, 便于统一排查。
+func runEditorWindow() {
+	// 移除自定义参数, 避免 Wails dev 模式解析命令行时把未知参数当作错误输出 usage。
+	os.Args = filterEditorArgs(os.Args)
+
+	dataDir, err := store.ResolveDataDir(store.Options{})
+	if err != nil {
+		log.Printf("解析数据目录失败(仅输出到控制台): %v", err)
+	}
+	var logsDir string
+	closeLogs := func() {}
+	if dataDir != "" {
+		logsDir = filepath.Join(dataDir, "logs")
+		if c, logErr := logx.Setup(logx.Options{Dir: logsDir}); logErr != nil {
+			log.Printf("初始化日志文件失败(仅输出到控制台): %v", logErr)
+		} else {
+			closeLogs = c
+		}
+	}
+	defer func() {
+		slog.Info("editorwin: 退出")
+		closeLogs()
+	}()
+	slog.Info("editorwin: 启动", "version", appVersion, "dataDir", dataDir, "logDir", logsDir)
+
+	if err := editorwin.Run(assets); err != nil {
+		slog.Error("editorwin: Wails 运行失败", "err", err)
+	}
+}
+
+// filterEditorArgs 过滤独立编辑窗口自定义参数。
+func filterEditorArgs(in []string) []string {
+	out := make([]string, 0, len(in))
+	for i, a := range in {
+		if i == 0 || a != "--editor-window" {
+			out = append(out, a)
+		}
+	}
+	return out
 }

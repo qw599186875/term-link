@@ -1,26 +1,34 @@
 <script lang="ts" setup>
-// 内置远程文件编辑器标签页: 加载远端文本 → CodeMirror 编辑 → 防抖自动保存 / Ctrl+S。
+// 远程文本编辑器视图: 加载远端文本 → CodeMirror 编辑 → 防抖自动保存 / Ctrl+S。
+// 数据通道由 io 注入(独立编辑窗口经主进程 RPC 适配), 组件本身不依赖主窗口标签/Store。
 // 保存前比对远端 mtime+size 基线, 冲突时暂停自动保存并给出覆盖/重新加载/取消。
-import {computed, onBeforeUnmount, onMounted, reactive, ref} from 'vue'
+import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {AlertTriangle, Loader2, RefreshCw, Save} from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
-import {GetSettings, SftpReadTextFile, SftpSaveTextFile} from '@/bridge'
-import {useTabStore} from '@/stores/tab'
-import type {TabPane} from '@/stores/tab'
-import {isSessionClosedError, requestSshReconnect} from '@/utils/sshErrors'
+import {isSessionClosedError} from '@/utils/sshErrors'
 import {formatBytes} from '@/utils/textFile'
 import {LANG_LABELS, languageIdForFile, type LangId} from '@/utils/editorLang'
 import CodeMirrorEditor from './CodeMirrorEditor.vue'
+import type {EditorIO} from './editorTypes'
 
-const props = defineProps<{pane: TabPane}>()
-const tabStore = useTabStore()
+const props = defineProps<{
+  /** 远端连接 id(独立窗口内仅用于展示/错误判定, 读写由 io 决定)。 */
+  connId: string
+  remotePath: string
+  /** 数据通道(读取/保存/设置)。 */
+  io: EditorIO
+}>()
+
+const emit = defineEmits<{
+  /** 未保存修改状态变化(独立窗口用于 SetDirty 拦截关闭)。 */
+  dirtyChange: [dirty: boolean]
+}>()
+
 const message = useMessage()
 const dialog = useDialog()
 
-const connId = computed(() => props.pane.connectionId || '')
-const remotePath = computed(() => props.pane.filePath || '')
-const fileName = computed(() => remotePath.value.split('/').pop() || remotePath.value)
+const fileName = computed(() => props.remotePath.split('/').pop() || props.remotePath)
 
 const content = ref('')
 /** 远端基线: 保存时用于冲突检测。 */
@@ -48,7 +56,7 @@ function clamp(n: number, min: number, max: number): number {
 
 async function loadSettings() {
   try {
-    const s = await GetSettings()
+    const s = await props.io.settings()
     if (typeof s.sftpEditorAutoSave === 'boolean') autoSave.value = s.sftpEditorAutoSave
     if (s.sftpEditorAutoSaveMs) autoSaveMs.value = clamp(Number(s.sftpEditorAutoSaveMs), 500, 5000)
     if (s.sftpEditorMaxBytes) editorMaxBytes.value = clamp(Number(s.sftpEditorMaxBytes), 1 << 20, 20 << 20)
@@ -79,13 +87,9 @@ const stateClass = computed(() => {
   return 'text-text-dim'
 })
 
-function reconnect(action: string) {
-  requestSshReconnect({sessionId: props.pane.sessionId || '', connId: connId.value, action})
-}
-
 /* ---- 加载 ---- */
 async function load() {
-  if (!connId.value) {
+  if (!props.connId) {
     loadError.value = '连接尚未就绪, 请稍后重试'
     return
   }
@@ -93,7 +97,7 @@ async function load() {
   loadError.value = ''
   conflict.value = null
   try {
-    const f = await SftpReadTextFile(connId.value, remotePath.value, editorMaxBytes.value)
+    const f = await props.io.read(editorMaxBytes.value)
     content.value = f.content
     meta.size = f.size
     meta.bom = f.bom
@@ -106,13 +110,11 @@ async function load() {
     saveState.value = 'idle'
     saveError.value = ''
     loaded.value = true
-    tabStore.patchPane(props.pane.id, {dirty: false})
   } catch (e) {
     loadError.value = String(e)
     loaded.value = false
     if (isSessionClosedError(e)) {
-      message.warning('SSH 连接已断开, 正在尝试自动重连(打开文件)…')
-      reconnect('打开文件')
+      message.warning('SSH 连接已断开, 请在主窗口重新连接后重试(打开文件)…')
     }
   } finally {
     loading.value = false
@@ -121,8 +123,8 @@ async function load() {
 
 /* ---- 保存 ---- */
 let timer: ReturnType<typeof setTimeout> | null = null
-/** 保存过程中又有修改时, 结束后补一次保存。 */
-let pending = false
+/** 正在进行的保存 Promise(用于"保存并关闭"等待与补存)。 */
+let savingPromise: Promise<boolean> | null = null
 
 function clearTimer() {
   if (timer) {
@@ -140,21 +142,32 @@ function scheduleAutoSave() {
   }, autoSaveMs.value)
 }
 
-async function save(force: boolean) {
-  if (saving.value) {
-    pending = true
-    return
+/** 保存入口: 串行化, 保存期间又有修改时结束后自动再保存一次; 返回是否成功落盘。 */
+function save(force: boolean): Promise<boolean> {
+  if (savingPromise) {
+    return savingPromise.then((ok) => (force || dirty.value ? save(force) : ok))
   }
   clearTimer()
-  if (!connId.value || !loaded.value) return
+  const p = doSave(force)
+  savingPromise = p
+  void p.finally(() => {
+    if (savingPromise === p) savingPromise = null
+  })
+  return p
+}
+
+async function doSave(force: boolean): Promise<boolean> {
+  if (!props.connId || !loaded.value) return false
+  const snapshot = content.value
   saving.value = true
   saveState.value = 'saving'
   saveError.value = ''
+  let ok = false
   try {
-    const res = await SftpSaveTextFile(new model.SftpSaveRequest({
-      connId: connId.value,
-      remotePath: remotePath.value,
-      content: content.value,
+    const res = await props.io.save(new model.SftpSaveRequest({
+      connId: props.connId,
+      remotePath: props.remotePath,
+      content: snapshot,
       expectedModified: baseline.modified,
       expectedSize: baseline.size,
       bom: meta.bom,
@@ -168,41 +181,36 @@ async function save(force: boolean) {
         message: res.message || '远端文件已被修改'
       }
       saveState.value = 'conflict'
-      return
+      return false
     }
     baseline.modified = res.modified || ''
     baseline.size = res.size
     meta.size = res.size
-    dirty.value = false
+    // 保存期间若又有输入, 保持 dirty 以便补存/自动保存
+    dirty.value = content.value !== snapshot
     saveState.value = 'saved'
     lastSaved.value = new Date().toLocaleTimeString()
-    tabStore.patchPane(props.pane.id, {dirty: false})
+    ok = true
     if (res.message) message.warning(res.message)
   } catch (e) {
     saveState.value = 'error'
     saveError.value = String(e)
     if (isSessionClosedError(e)) {
-      message.warning('SSH 连接已断开, 正在尝试自动重连(保存)…')
-      reconnect('保存文件')
+      message.warning('SSH 连接已断开, 请在主窗口重新连接后重试(保存)…')
     } else {
       message.error(`保存失败: ${String(e)}`)
     }
   } finally {
     saving.value = false
-    if (pending) {
-      pending = false
-      void save(false)
-    } else if (dirty.value && !conflict.value) {
-      scheduleAutoSave()
-    }
+    if (dirty.value && !conflict.value) scheduleAutoSave()
   }
+  return ok
 }
 
 function onChange(v: string) {
   content.value = v
   dirty.value = true
   if (saveState.value !== 'conflict') saveState.value = 'idle'
-  tabStore.patchPane(props.pane.id, {dirty: true})
   scheduleAutoSave()
 }
 
@@ -237,6 +245,9 @@ function reload() {
   })
 }
 
+/** 未保存状态同步给外层(独立窗口据此 SetDirty 拦截关闭)。 */
+watch(dirty, (v) => emit('dirtyChange', v))
+
 onMounted(async () => {
   await loadSettings()
   await load()
@@ -244,6 +255,11 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   clearTimer()
+})
+
+defineExpose({
+  /** 保存并返回是否成功(供独立窗口关闭确认流程使用)。 */
+  saveNow: (force = false) => save(force)
 })
 </script>
 

@@ -4,7 +4,6 @@ import TerminalView from '@/components/terminal/TerminalView.vue'
 import SftpPanel from '@/components/sftp/SftpPanel.vue'
 import FtpView from '@/components/ftp/FtpView.vue'
 import RdpView from '@/components/rdp/RdpView.vue'
-import RemoteEditorPane from '@/components/editor/RemoteEditorPane.vue'
 import ExternalEditPane from '@/components/editor/ExternalEditPane.vue'
 import ExternalPaneView from '@/components/tab/ExternalPaneView.vue'
 import type {TabPane} from '@/stores/tab'
@@ -31,7 +30,6 @@ const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'editor' | 'ext'>(() => 
 <template>
   <TerminalView v-if="view === 'term'" :pane="pane" :active="active"/>
   <SftpPanel v-else-if="view === 'sftp'" :session-id="pane.sessionId || ''" :conn-id="pane.connectionId"/>
-  <RemoteEditorPane v-else-if="view === 'editor' && pane.editorMode !== 'external'" :pane="pane"/>
   <ExternalEditPane v-else-if="view === 'editor'" :pane="pane"/>
   <FtpView v-else-if="view === 'ftp'" :pane="pane"/>
   <RdpView v-else-if="view === 'rdp'" :pane="pane"/>

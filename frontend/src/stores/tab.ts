@@ -30,8 +30,6 @@ export interface TabPane {
   editorMode?: 'inline' | 'external'
   /** 外部编辑会话 id(本机编辑器模式)。 */
   editId?: string
-  /** 编辑器是否有未保存/冲突内容(关闭标签前检查)。 */
-  dirty?: boolean
 }
 
 export interface TabItem {
@@ -101,7 +99,6 @@ export const useTabStore = defineStore('tab', () => {
       filePath: opt.filePath,
       editorMode: opt.kind === 'editor' ? editorMode : undefined,
       editId: opt.editId,
-      dirty: false,
       status: 'connecting'
     }
     tabs.value.push({key, title: opt.title, panes: [pane], splitDir: 'none', sessionId})

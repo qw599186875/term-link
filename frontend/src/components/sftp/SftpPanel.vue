@@ -8,7 +8,7 @@ import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
 import {
   ClipboardSetText, GetSettings, PickLocalDir, PickLocalFile, PickSaveFile, RevealInFolder,
-  SftpDelete, SftpDeleteFast, SftpElevationError, SftpHomeDir, SftpListDir, SftpMkdir, SftpRename,
+  SftpDelete, SftpDeleteFast, SftpElevationError, SftpHomeDir, SftpListDir, SftpMkdir, SftpOpenEditorWindow, SftpRename,
   TransferStart, TransferStartDir, TransferStartTarDownload, TransferStartTarUpload, TransferUploadPaths,
   onSshStatus
 } from '@/bridge'
@@ -267,20 +267,24 @@ async function editorLimitBytes(): Promise<number> {
   }
 }
 
-/** 打开内置编辑器标签: 先做扩展名/大小预检, 二进制与编码由后端再校验。 */
-async function openInlineEditor(e: FileEntry) {
+/** 打开内置编辑器: 在独立原生窗口中编辑(不占用主窗口标签), 先做扩展名/大小预检。 */
+async function openEditorWindow(e: FileEntry) {
   if (!connId.value) return message.warning('连接尚未建立')
   const maxBytes = await editorLimitBytes()
   const check = checkEditable(e.name, Number(e.size), maxBytes)
   if (!check.ok) return message.warning(check.reason || '该文件不支持在线编辑')
-  useTabStore().openTab({
-    kind: 'editor',
-    title: e.name,
-    sessionId: props.sessionId,
-    connectionId: connId.value,
-    filePath: e.path,
-    editorMode: 'inline'
-  })
+  const cid = connId.value
+  try {
+    const focused = await SftpOpenEditorWindow(cid, props.sessionId, e.path)
+    if (focused) message.info('该文件已在编辑窗口中打开, 已切换到已有窗口')
+  } catch (err) {
+    if (isSessionClosedError(err)) {
+      message.warning('SSH 连接已断开, 正在尝试自动重连(打开编辑器)…')
+      requestSshReconnect({sessionId: props.sessionId, connId: cid, action: '打开编辑器'})
+    } else {
+      message.error(String(err))
+    }
+  }
 }
 
 /** 用本机编辑器编辑: 后端生成本地副本并唤起编辑器, 同时打开会话标签。 */
@@ -323,7 +327,7 @@ async function openEntry(e: FileEntry) {
     return
   }
   if (!e.isSymlink) {
-    await openInlineEditor(e)
+    await openEditorWindow(e)
     return
   }
   if (e.linkBroken) {
@@ -332,7 +336,7 @@ async function openEntry(e: FileEntry) {
   }
   if (!e.linkIsDir) {
     // 指向文件的链接可直接编辑(写入会跟随链接更新目标文件)。
-    await openInlineEditor(e)
+    await openEditorWindow(e)
     return
   }
   const prev = path.value
@@ -715,7 +719,7 @@ function ctxMenu(e: MouseEvent, entry: FileEntry) {
     items.push({label: '压缩下载 (tar.gz)', icon: FileArchive, onClick: () => downloadFolderTar(entry)})
   }
   if (entryEditable(entry)) {
-    items.push({label: '编辑', icon: Code, onClick: () => void openInlineEditor(entry)})
+    items.push({label: '编辑', icon: Code, onClick: () => void openEditorWindow(entry)})
     items.push({label: '用本机编辑器编辑', icon: ExternalLink, onClick: () => void openExternalEditor(entry)})
   }
   items.push({
