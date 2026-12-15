@@ -11,7 +11,7 @@ import {NButton, NInput, NModal} from 'naive-ui'
 import {FileCode, FileText, Folder} from 'lucide-vue-next'
 import MarkdownEditor from '@/components/note/MarkdownEditor.vue'
 import FolderPickerDialog from '@/components/common/FolderPickerDialog.vue'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type NoteRecord = model.NoteRecord
 type ContentType = 'text' | 'markdown'

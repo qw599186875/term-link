@@ -1,7 +1,7 @@
 import {defineStore} from 'pinia'
 import {ref} from 'vue'
 import {escapeMacroKey} from '@/utils/macroKey'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type MacroEvent = model.MacroEvent
 

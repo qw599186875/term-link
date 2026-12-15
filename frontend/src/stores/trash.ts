@@ -2,7 +2,7 @@ import {defineStore} from 'pinia'
 import {ref} from 'vue'
 import {TrashEmpty, TrashList, TrashPurge, TrashRestore} from '@/bridge'
 import {useSessionStore} from '@/stores/session'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type TrashEntry = model.TrashEntry
 

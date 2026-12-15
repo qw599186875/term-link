@@ -4,7 +4,7 @@ import {NButton, NModal, useDialog, useMessage} from 'naive-ui'
 import {Folder, Globe, LayoutGrid, LoaderCircle, Power, Save, Server, Settings, TerminalSquare, Wifi} from 'lucide-vue-next'
 import type {Component} from 'vue'
 import {ServerList, ServerLogs, ServerRunning, ServerSave, ServerStart, ServerStop, ServerStopAll} from '@/bridge'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type ServerConfig = model.ServerConfig
 

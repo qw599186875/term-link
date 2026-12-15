@@ -3,7 +3,7 @@ import {computed, ref} from 'vue'
 import {Eye, Pin, Play, RefreshCw, RotateCw, Search, Square, X} from 'lucide-vue-next'
 import {NModal, useDialog, useMessage} from 'naive-ui'
 import {MonitorServiceAction, MonitorServiceStatus} from '@/bridge'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type ServiceInfo = model.ServiceInfo
 

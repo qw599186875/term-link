@@ -5,7 +5,7 @@ import {
   Link2, Pause, Pencil, Play, Plus, RefreshCw, Shield, ShieldAlert, ShieldCheck, Star, Trash2, Upload, UserCog, X, Zap
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {
   ClipboardSetText, GetSettings, PickLocalDir, PickLocalFile, PickSaveFile, RevealInFolder,
   SftpDelete, SftpDeleteFast, SftpElevationError, SftpHomeDir, SftpListDir, SftpMkdir, SftpOpenEditorWindow, SftpRename,
@@ -981,7 +981,7 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
 </script>
 
 <template>
-  <div ref="rootEl" class="sftp-root flex h-full w-full flex-col bg-panel text-text-main" data-drop-zone>
+  <div ref="rootEl" class="sftp-root flex h-full w-full flex-col bg-panel text-text-main" data-drop-zone data-file-drop-target>
     <!-- 工具栏: 上一级 + 面包屑 + 动作按钮 -->
     <div class="flex shrink-0 items-center gap-1 border-b border-line px-1.5 py-1">
       <button
@@ -1308,12 +1308,11 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
 </template>
 
 <style scoped>
-/* 系统文件拖入落区: Wails 依据该自定义属性判定可放置, 落下时自动给元素加 active 类 */
+/* 系统文件拖入落区: Wails v3 依据 data-file-drop-target 判定可放置, 悬停时自动加 file-drop-target-active 类 */
 .sftp-root {
-  --wails-drop-target: drop;
   position: relative;
 }
-.sftp-root.wails-drop-target-active::after {
+.sftp-root.file-drop-target-active::after {
   content: '松开鼠标上传到当前目录';
   position: absolute;
   inset: 0;

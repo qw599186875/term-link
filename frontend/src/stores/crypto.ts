@@ -1,7 +1,7 @@
 import {defineStore} from 'pinia'
 import {ref} from 'vue'
 import {CryptoLock, CryptoRemember, CryptoSetPolicy, CryptoStatus, CryptoUnlock} from '@/bridge'
-import {app} from '../../wailsjs/go/models'
+import {app} from '@/bridge/models'
 
 type CryptoStatusResult = app.CryptoStatusResult
 

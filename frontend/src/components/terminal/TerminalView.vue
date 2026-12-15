@@ -18,6 +18,7 @@ import {useMonitorStore} from '@/stores/monitor'
 import {useUiStore} from '@/stores/ui'
 import type {TabPane} from '@/stores/tab'
 import {getTarget} from '@/utils/transient'
+import {stringToBase64} from '@/utils/binary'
 import {formatLocalShort} from '@/utils/time'
 import {hasOpenModal, isActiveTermPane, isTypingFocus, setActiveTermPane} from '@/utils/focusGuard'
 import {findDecorations, resolveTerminalTheme, terminalThemeCssVars} from '@/theme/terminalThemes'
@@ -119,8 +120,6 @@ const offs: (() => void)[] = []
 const connId = props.pane.id
 const groupId = props.pane.sessionId || connId
 
-const encoder = new TextEncoder()
-
 /* ---- 终端右键菜单 / 查找条 ---- */
 const menuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
 let searchAddon: SearchAddon | null = null
@@ -175,7 +174,8 @@ function sendInput(d: string) {
 
 /** 原始写入(不经过宏录制): 输入提示接受候选时使用。 */
 function sendRaw(d: string) {
-  const data: number[] = Array.from(encoder.encode(d))
+  // Wails v3 绑定以 base64 字符串传输 []byte 参数
+  const data = stringToBase64(d)
   if (engine() === 'local') void LocalTermWrite(connId, data)
   else if (engine() === 'telnet') void TelnetWrite(connId, data)
   else if (engine() === 'serial') void SerialWrite(connId, data)

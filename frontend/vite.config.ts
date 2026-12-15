@@ -12,6 +12,8 @@ export default defineConfig({
   },
   server: {
     host: '0.0.0.0',
-    allowedHosts: true
+    allowedHosts: true,
+    port: Number(process.env.WAILS_VITE_PORT) || 9245,
+    strictPort: true
   }
 })

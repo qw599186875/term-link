@@ -2,7 +2,7 @@
 // 会话临时副本由后端管理, 这里只缓存展示所需快照。
 import {defineStore} from 'pinia'
 import {ref} from 'vue'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {
   SftpEditBegin, SftpEditClose, SftpEditList, SftpEditReload, SftpEditReopen, SftpEditSync,
   onSftpEditStatus

@@ -2,7 +2,7 @@
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NForm, NFormItem, NInput, NInputNumber, NSelect, NSwitch, useMessage} from 'naive-ui'
 import {ChevronDown, ChevronUp, Plus, Trash2} from 'lucide-vue-next'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
 import {useSessionStore} from '@/stores/session'

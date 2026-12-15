@@ -13,7 +13,7 @@ import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
 import {sessionPickerData} from '@/utils/sessionPicker'
 import {AddSession, ClipboardSetText, SaveFolders, SaveSessions, SshTestConnection, UpdateSession} from '@/bridge'
 import {buildSSHRequest} from '@/utils/sshreq'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {nowISO, uid} from '@/utils/uid'
 
 type Session = model.SessionConfig

@@ -14,7 +14,7 @@ import {
   MacroAdd, MacroDelete, MacroFolderAdd, MacroFolderDelete, MacroFolderRename, MacroUpdate,
   PickLocalFile, PickSaveFile, ReadTextFile, SaveTextFile
 } from '@/bridge'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {uid} from '@/utils/uid'
 import {escapeMacroKey} from '@/utils/macroKey'
 

@@ -7,7 +7,7 @@ import {
   Trash2
 } from 'lucide-vue-next'
 import {useTrashStore, trashGroupOf} from '@/stores/trash'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type TrashEntry = model.TrashEntry
 

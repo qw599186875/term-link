@@ -5,7 +5,7 @@ import {ArrowDown, ArrowUp, Code2, FileCode2, Pencil, Play, Plus, Trash2} from '
 import {useSessionStore} from '@/stores/session'
 import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
 import type {PickerItem} from '@/components/common/picker'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {uid} from '@/utils/uid'
 
 /** 由父表单传入并直接修改字段(对象引用不变), 统一管理保活/登录脚本。 */

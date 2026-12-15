@@ -6,7 +6,7 @@ import ModalFrame from '@/components/common/ModalFrame.vue'
 import TunnelEditDialog from './TunnelEditDialog.vue'
 import {useTunnelStore} from '@/stores/tunnel'
 import {useSessionStore} from '@/stores/session'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type TunnelConfig = model.TunnelConfig
 

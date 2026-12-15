@@ -12,7 +12,7 @@ import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
 import {TERMINAL_THEMES, resolveTerminalTheme} from '@/theme/terminalThemes'
 import {HIGHLIGHT_COLORS, cloneDefaultRules, syncDefaultRules, validateRegexRule} from '@/utils/terminalHighlight'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 const props = defineProps<{
   show: boolean

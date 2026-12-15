@@ -3,7 +3,7 @@ import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NInput, NModal, NSelect, useDialog, useMessage} from 'naive-ui'
 import {KeyRound, LockKeyhole, Plus, ShieldCheck, Trash2} from 'lucide-vue-next'
 import {useCredentialStore} from '@/stores/credential'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {nowISO, uid} from '@/utils/uid'
 
 const props = defineProps<{show: boolean}>()

@@ -1,4 +1,4 @@
-import {EventsOn} from '../../wailsjs/runtime/runtime'
+import {Events} from '@wailsio/runtime'
 import {EVT} from '@/types/events'
 import type {
   AuthInfoPayload,
@@ -17,9 +17,9 @@ export {EVT}
 
 type Unsub = () => void
 
-/** 通用订阅: 首个负载参数传给回调, 返回取消函数。 */
+/** 通用订阅: Wails v3 回调收到事件对象, 取其 data 作为首个负载参数, 返回取消函数。 */
 export function on<T>(name: string, cb: (payload: T) => void): Unsub {
-  return EventsOn(name, (...args: unknown[]) => cb(args[0] as T))
+  return Events.On(name, (ev) => cb(ev.data as T))
 }
 
 export const onSshStatus = (cb: (p: SshStatusPayload) => void) => on(EVT.sshStatus, cb)

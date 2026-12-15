@@ -1,9 +1,8 @@
 // 向目标终端窗格注入文本/命令(供命令库执行、宏回放、收藏栏执行使用)。
 import {LocalTermWrite, SerialWrite, SshWrite, TelnetWrite} from '@/bridge'
+import {stringToBase64} from '@/utils/binary'
 import {useTabStore} from '@/stores/tab'
 import type {TabPane} from '@/stores/tab'
-
-const encoder = new TextEncoder()
 
 export type ExecEngine = 'ssh' | 'telnet' | 'serial' | 'local' | null
 
@@ -23,7 +22,7 @@ export function paneLive(p: TabPane | null): boolean {
   return p.status === 'connected'
 }
 
-function writeTo(p: TabPane, data: number[]): Promise<void> {
+function writeTo(p: TabPane, data: string): Promise<void> {
   switch (paneEngine(p)) {
     case 'local':
       return LocalTermWrite(p.id, data)
@@ -41,12 +40,12 @@ function writeTo(p: TabPane, data: number[]): Promise<void> {
 /** 整条命令 + 回车。 */
 export function execOnPane(p: TabPane, text: string): Promise<void> {
   const s = text.endsWith('\r') ? text : text + '\r'
-  return writeTo(p, Array.from(encoder.encode(s)))
+  return writeTo(p, stringToBase64(s))
 }
 
 /** 原样发送(宏回放按 keyChar 逐个发送, 不追加回车)。 */
 export function execRawOnPane(p: TabPane, text: string): Promise<void> {
-  return writeTo(p, Array.from(encoder.encode(text)))
+  return writeTo(p, stringToBase64(text))
 }
 
 /** 命令库/宏默认目标: 当前激活标签的首窗格。 */

@@ -1,62 +1,56 @@
 package app
 
 import (
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
-	"net"
-	"net/http"
-	"os"
-	"os/exec"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+	wailsevents "github.com/wailsapp/wails/v3/pkg/events"
+
+	"termlink/backend/events"
 	"termlink/backend/model"
 )
 
-// editorTokenHeader 编辑窗口子进程调用主进程 RPC 时的令牌请求头。
-const editorTokenHeader = "X-TL-Token"
+var errEditorWindowMissing = errors.New("编辑窗口不存在或已关闭")
 
-// editorWindowManager 管理"独立编辑窗口"(子进程)及其与主进程之间的本机回环 RPC。
-// Wails v2 单进程只有一个窗口, 因此内置编辑器以同程序子进程方式打开独立原生窗口;
-// 子进程通过仅监听 127.0.0.1、带随机令牌的 HTTP 接口复用主进程的 SFTP 连接与设置。
+// editorWindowManager 管理"独立编辑窗口"(同进程原生多窗口)。
+// Wails v3 支持单进程多窗口, 编辑窗口与主窗口共享同一套连接/读写/设置服务,
+// 不再需要子进程、本机 RPC 与 WebView2 数据目录隔离。
 type editorWindowManager struct {
-	mu       sync.Mutex
-	server   *http.Server
-	rpcURL   string
-	token    string
-	procs    map[string]*editorProc
-	settings func() model.AppSettings
-	readText func(connID, remotePath string, maxBytes int64) (model.SftpTextFile, error)
-	saveText func(req model.SftpSaveRequest) (model.SftpSaveResult, error)
+	mu     sync.Mutex
+	byKey  map[string]*editorWindow // key = connID|remotePath
+	byName map[string]*editorWindow // key = 窗口唯一名称
+	nextID int
 }
 
-type editorProc struct {
-	cmd   *exec.Cmd
-	title string
+// editorWindow 一个独立编辑窗口的状态与上下文。
+type editorWindow struct {
+	key        string
+	name       string
+	connID     string
+	sessionID  string
+	remotePath string
+	title      string
+	window     *application.WebviewWindow
+
+	// dirty 前端有未保存修改; forceClose 前端已确认关闭。
+	dirty      bool
+	forceClose bool
 }
 
-func newEditorWindowManager(
-	settings func() model.AppSettings,
-	readText func(string, string, int64) (model.SftpTextFile, error),
-	saveText func(model.SftpSaveRequest) (model.SftpSaveResult, error),
-) *editorWindowManager {
+func newEditorWindowManager() *editorWindowManager {
 	return &editorWindowManager{
-		procs:    make(map[string]*editorProc),
-		settings: settings,
-		readText: readText,
-		saveText: saveText,
+		byKey:  make(map[string]*editorWindow),
+		byName: make(map[string]*editorWindow),
 	}
 }
 
-// SftpOpenEditorWindow 在新窗口(独立进程)中打开内置编辑器。
-// 同一连接 + 同一远端路径已有窗口时聚焦已有窗口并返回 true, 否则启动新窗口返回 false。
+// SftpOpenEditorWindow 在新窗口中以原生编辑器打开文件。
+// 同一连接 + 同一远端路径已有窗口时聚焦已有窗口并返回 true, 否则创建新窗口返回 false。
 func (a *App) SftpOpenEditorWindow(connectionID, sessionID, remotePath string) (bool, error) {
 	if a.editorWin == nil {
 		return false, errNoService
@@ -75,161 +69,183 @@ func (a *App) SftpOpenEditorWindow(connectionID, sessionID, remotePath string) (
 // Open 打开独立编辑窗口; 已有同文件窗口时置前并返回 true。
 func (m *editorWindowManager) Open(connID, sessionID, remotePath, title string) (bool, error) {
 	key := connID + "|" + remotePath
-	// 持有锁直至进程启动并入表, 避免并发双击同一文件时重复拉起多个窗口。
 	m.mu.Lock()
-	if p, ok := m.procs[key]; ok && p != nil {
+	if ew, ok := m.byKey[key]; ok && ew != nil {
+		w := ew.window
 		m.mu.Unlock()
-		focusWindowByTitle(p.title)
+		if w != nil {
+			w.Show()
+			w.Focus()
+		}
 		slog.Info("editor-window: 聚焦已有窗口", "path", remotePath)
 		return true, nil
 	}
-	if err := m.startServerLocked(); err != nil {
+	app := application.Get()
+	if app == nil {
 		m.mu.Unlock()
-		return false, fmt.Errorf("启动编辑器通信服务失败: %w", err)
+		return false, errNoService
 	}
-	rpcURL, token := m.rpcURL, m.token
-	exe, err := os.Executable()
-	if err != nil {
-		m.mu.Unlock()
-		return false, fmt.Errorf("定位程序路径失败: %w", err)
+	m.nextID++
+	name := fmt.Sprintf("editor-%d", m.nextID)
+	ew := &editorWindow{
+		key:        key,
+		name:       name,
+		connID:     connID,
+		sessionID:  sessionID,
+		remotePath: remotePath,
+		title:      title,
 	}
-	cmd := exec.Command(exe, "--editor-window")
-	// 秘密与文件信息通过环境变量传给子进程, 不出现在命令行。
-	// 继承父进程环境: wails dev 依赖 devserver/assetdir 等环境变量加载前端。
-	cmd.Env = append(os.Environ(),
-		"TL_EDITOR_MODE=1",
-		"TL_EDITOR_RPC="+rpcURL,
-		"TL_EDITOR_TOKEN="+token,
-		"TL_EDITOR_CONN="+connID,
-		"TL_EDITOR_SESSION="+sessionID,
-		"TL_EDITOR_PATH="+remotePath,
-		"TL_EDITOR_TITLE="+title,
-		// 主进程 pid: 子窗口据此监听主窗口退出并同步关闭。
-		"TL_EDITOR_PPID="+strconv.Itoa(os.Getpid()),
-	)
-	if err := cmd.Start(); err != nil {
-		m.mu.Unlock()
-		slog.Error("editor-window: 启动编辑窗口失败", "path", remotePath, "err", err)
-		return false, fmt.Errorf("启动编辑窗口失败: %w", err)
-	}
-	p := &editorProc{cmd: cmd, title: title}
-	m.procs[key] = p
-	m.mu.Unlock()
-	slog.Info("editor-window: 已启动", "path", remotePath, "pid", cmd.Process.Pid, "rpc", rpcURL)
-
-	go func() {
-		_ = cmd.Wait()
+	// 编辑窗口只携带窗口名, 上下文由后端按窗口名查表(避免 URL 过长与参数被篡改)。
+	w := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             name,
+		Title:            title,
+		Width:            1040,
+		Height:           720,
+		MinWidth:         640,
+		MinHeight:        420,
+		BackgroundColour: application.NewRGB(13, 17, 23),
+		URL:              "/?editor=1&win=" + name,
+	})
+	ew.window = w
+	// 关闭拦截: 有未保存修改时阻止关闭并通知对应窗口前端弹确认;
+	// 无修改或已确认关闭时放行并从管理表移除。
+	w.RegisterHook(wailsevents.Common.WindowClosing, func(ev *application.WindowEvent) {
 		m.mu.Lock()
-		if cur := m.procs[key]; cur == p {
-			delete(m.procs, key)
+		cur, ok := m.byName[name]
+		if !ok || cur != ew {
+			m.mu.Unlock()
+			return
 		}
+		dirty, force := ew.dirty, ew.forceClose
 		m.mu.Unlock()
-	}()
+		if dirty && !force {
+			ev.Cancel()
+			w.EmitEvent(events.EditorCloseRequest, map[string]any{"window": name})
+			return
+		}
+		m.remove(ew)
+	})
+	m.byKey[key] = ew
+	m.byName[name] = ew
+	m.mu.Unlock()
+	slog.Info("editor-window: 已打开", "name", name, "path", remotePath)
 	return false, nil
 }
 
-// startServerLocked 惰性启动本机 RPC 服务(调用方需持有 m.mu)。
-func (m *editorWindowManager) startServerLocked() error {
-	if m.server != nil {
-		return nil
+// remove 从管理表移除窗口(只移除当前仍指向该实例的记录)。
+func (m *editorWindowManager) remove(ew *editorWindow) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cur := m.byKey[ew.key]; cur == ew {
+		delete(m.byKey, ew.key)
 	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return err
+	if cur := m.byName[ew.name]; cur == ew {
+		delete(m.byName, ew.name)
 	}
-	token := hex.EncodeToString(raw)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
+}
+
+// Info 返回指定编辑窗口的上下文信息。
+func (m *editorWindowManager) Info(windowName string) (model.EditorWindowInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ew, ok := m.byName[windowName]
+	if !ok || ew == nil {
+		return model.EditorWindowInfo{}, errEditorWindowMissing
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/ping", m.auth(m.pingHandler))
-	mux.HandleFunc("/settings", m.auth(m.settingsHandler))
-	mux.HandleFunc("/read", m.auth(m.readHandler))
-	mux.HandleFunc("/save", m.auth(m.saveHandler))
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	m.server = srv
-	m.rpcURL = "http://" + ln.Addr().String()
-	m.token = token
-	go func() {
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			slog.Error("editor-window: RPC 服务异常退出", "err", err)
-		}
-	}()
-	slog.Info("editor-window: RPC 服务已启动", "addr", ln.Addr().String())
+	return model.EditorWindowInfo{
+		Title:      ew.title,
+		RemotePath: ew.remotePath,
+		ConnID:     ew.connID,
+		SessionID:  ew.sessionID,
+	}, nil
+}
+
+// context 返回窗口固定的连接 id 与远端路径。
+func (m *editorWindowManager) context(windowName string) (connID, remotePath string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ew, ok := m.byName[windowName]
+	if !ok || ew == nil {
+		return "", "", errEditorWindowMissing
+	}
+	return ew.connID, ew.remotePath, nil
+}
+
+// SetDirty 标记指定窗口是否有未保存修改(关闭时用于拦截确认)。
+func (m *editorWindowManager) SetDirty(windowName string, dirty bool) {
+	m.mu.Lock()
+	if ew, ok := m.byName[windowName]; ok && ew != nil {
+		ew.dirty = dirty
+	}
+	m.mu.Unlock()
+}
+
+// ConfirmClose 前端确认/保存完成后放行关闭, 并关闭对应窗口。
+func (m *editorWindowManager) ConfirmClose(windowName string) error {
+	m.mu.Lock()
+	ew, ok := m.byName[windowName]
+	if !ok || ew == nil {
+		m.mu.Unlock()
+		return errEditorWindowMissing
+	}
+	ew.forceClose = true
+	w := ew.window
+	m.mu.Unlock()
+	if w == nil {
+		return errEditorWindowMissing
+	}
+	w.Close()
 	return nil
 }
 
-// auth 校验编辑窗口令牌, 防止本机其他进程访问 RPC。
-func (m *editorWindowManager) auth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		got := r.Header.Get(editorTokenHeader)
-		if subtle.ConstantTimeCompare([]byte(got), []byte(m.token)) != 1 {
-			writeEditorJSONError(w, http.StatusUnauthorized, "未授权的编辑器窗口请求")
-			return
-		}
-		next(w, r)
+/** ---------- 前端绑定方法(独立编辑窗口调用) ---------- */
+
+// EditorInfo 返回当前编辑窗口的上下文信息。
+func (a *App) EditorInfo(windowName string) (model.EditorWindowInfo, error) {
+	if a.editorWin == nil {
+		return model.EditorWindowInfo{}, errNoService
 	}
+	return a.editorWin.Info(windowName)
 }
 
-func (m *editorWindowManager) pingHandler(w http.ResponseWriter, _ *http.Request) {
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (m *editorWindowManager) settingsHandler(w http.ResponseWriter, _ *http.Request) {
-	writeEditorJSON(w, http.StatusOK, m.settings())
-}
-
-type editorReadRequest struct {
-	ConnID     string `json:"connId"`
-	RemotePath string `json:"remotePath"`
-	MaxBytes   int64  `json:"maxBytes"`
-}
-
-func (m *editorWindowManager) readHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeEditorJSONError(w, http.StatusMethodNotAllowed, "仅支持 POST")
-		return
+// EditorReadFile 读取当前编辑窗口对应的远端文本文件。
+func (a *App) EditorReadFile(windowName string, maxBytes int64) (model.SftpTextFile, error) {
+	if a.editorWin == nil {
+		return model.SftpTextFile{}, errNoService
 	}
-	var req editorReadRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeEditorJSONError(w, http.StatusBadRequest, "请求格式错误")
-		return
-	}
-	f, err := m.readText(req.ConnID, req.RemotePath, req.MaxBytes)
+	connID, remotePath, err := a.editorWin.context(windowName)
 	if err != nil {
-		writeEditorJSONError(w, http.StatusBadRequest, err.Error())
-		return
+		return model.SftpTextFile{}, err
 	}
-	writeEditorJSON(w, http.StatusOK, f)
+	return a.readSftpText(connID, remotePath, maxBytes)
 }
 
-func (m *editorWindowManager) saveHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeEditorJSONError(w, http.StatusMethodNotAllowed, "仅支持 POST")
-		return
+// EditorSaveFile 保存当前编辑窗口对应的远端文本文件(连接与路径固定为窗口上下文)。
+func (a *App) EditorSaveFile(windowName string, req model.SftpSaveRequest) (model.SftpSaveResult, error) {
+	if a.editorWin == nil {
+		return model.SftpSaveResult{}, errNoService
 	}
-	var req model.SftpSaveRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeEditorJSONError(w, http.StatusBadRequest, "请求格式错误")
-		return
-	}
-	res, err := m.saveText(req)
+	connID, remotePath, err := a.editorWin.context(windowName)
 	if err != nil {
-		writeEditorJSONError(w, http.StatusBadRequest, err.Error())
+		return model.SftpSaveResult{}, err
+	}
+	req.ConnID = connID
+	req.RemotePath = remotePath
+	return a.saveSftpText(req)
+}
+
+// EditorSetDirty 标记编辑窗口是否有未保存修改。
+func (a *App) EditorSetDirty(windowName string, dirty bool) {
+	if a.editorWin == nil {
 		return
 	}
-	writeEditorJSON(w, http.StatusOK, res)
+	a.editorWin.SetDirty(windowName, dirty)
 }
 
-func writeEditorJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
-		slog.Warn("editor-window: 写响应失败", "err", err)
+// EditorConfirmClose 前端确认关闭(已处理未保存修改)后放行并关闭编辑窗口。
+func (a *App) EditorConfirmClose(windowName string) error {
+	if a.editorWin == nil {
+		return errNoService
 	}
-}
-
-func writeEditorJSONError(w http.ResponseWriter, status int, msg string) {
-	writeEditorJSON(w, status, map[string]string{"error": msg})
+	return a.editorWin.ConfirmClose(windowName)
 }

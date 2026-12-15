@@ -1,8 +1,8 @@
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 /**
  * 编辑器数据通道抽象:
- * 独立编辑窗口经本机 RPC 绑定实现(窗口上下文由主进程固定, 前端不传连接/路径)。
+ * 独立编辑窗口经同一 App 服务绑定实现(窗口上下文由后端按窗口名固定, 前端不传连接/路径)。
  */
 export interface EditorIO {
   /** 读取远端文本文件(超过 maxBytes 时后端报错)。 */

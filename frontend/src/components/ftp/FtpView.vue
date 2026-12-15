@@ -11,7 +11,7 @@ import {getTarget} from '@/utils/transient'
 import {useSessionStore} from '@/stores/session'
 import {promptForInput} from '@/utils/prompt'
 import type {TabPane} from '@/stores/tab'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type FileEntry = model.FileEntry
 

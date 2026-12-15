@@ -4,7 +4,7 @@ import {
   CommandFolders, CommandList, FavoriteAdd, FavoriteList, FavoriteRemoveByRef,
   FavoriteReorder, GetFolders, GetSessions, MacroFolders, MacroList, NoteFolders, NoteList
 } from '@/bridge'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {nowISO, uid} from '@/utils/uid'
 
 type SessionConfig = model.SessionConfig

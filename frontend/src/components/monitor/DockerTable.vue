@@ -4,7 +4,7 @@ import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {Copy, Play, RefreshCw, RotateCw, ScrollText, Search, Square, X} from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {ClipboardSetText, DockerAction, DockerList, DockerLogs} from '@/bridge'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 
 const props = defineProps<{connId: string}>()

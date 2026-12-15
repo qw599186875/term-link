@@ -17,6 +17,9 @@ const (
 	// EditorCloseRequest 独立编辑窗口请求关闭但存在未保存修改(前端先确认再关闭)。
 	EditorCloseRequest = "editor-close-request"
 
+	// FilesDropped 主窗口收到系统文件拖入, 负载为路径与落点元素信息。
+	FilesDropped = "tl-files-dropped"
+
 	LocalTermData   = "local-term-data"
 	LocalTermStatus = "local-term-status"
 

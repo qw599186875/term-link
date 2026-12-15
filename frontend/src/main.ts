@@ -9,22 +9,15 @@ import {installNativeMenuGuard} from './utils/nativeMenuGuard'
 // 先于挂载安装, 覆盖首次渲染后的所有右键事件
 installNativeMenuGuard()
 
-/** 等待 Wails 注入 window.go 后判断当前进程是否为独立编辑窗口(绑定 editorwin.App)。 */
-async function detectEditorWindow(): Promise<boolean> {
-  for (let i = 0; i < 40; i++) {
-    const g = (window as unknown as {go?: {app?: unknown; editorwin?: unknown}}).go
-    if (g?.editorwin) return true
-    if (g?.app) return false
-    await new Promise((r) => setTimeout(r, 50))
-  }
-  return false
+/** 独立编辑窗口通过 URL 参数 editor=1 区分(同一入口页面, 后端按窗口名登记上下文)。 */
+function isEditorWindow(): boolean {
+  return new URLSearchParams(window.location.search).get('editor') === '1'
 }
 
-async function bootstrap() {
-  const editorWindow = await detectEditorWindow()
-  const app = createApp(editorWindow ? DetachedEditorRoot : App)
+function bootstrap() {
+  const app = createApp(isEditorWindow() ? DetachedEditorRoot : App)
   app.use(createPinia())
   app.mount('#app')
 }
 
-void bootstrap()
+bootstrap()

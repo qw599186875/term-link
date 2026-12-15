@@ -37,7 +37,7 @@ import {hasOpenModal, isEditingFocus} from '@/utils/focusGuard'
 import {useTabClose} from '@/composables/useTabClose'
 import {registerTarget} from '@/utils/transient'
 import {uid} from '@/utils/uid'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type Session = model.SessionConfig
 type Folder = model.SessionFolder

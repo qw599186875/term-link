@@ -8,7 +8,7 @@
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NInput, NModal, useMessage} from 'naive-ui'
 import {Folder, Shield, ShieldCheck, UserCog} from 'lucide-vue-next'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {ClipboardSetText, SftpChmodEx, SftpChownEx} from '@/bridge'
 import {useTabStore} from '@/stores/tab'
 import type {TabPane} from '@/stores/tab'

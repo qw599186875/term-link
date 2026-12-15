@@ -11,7 +11,7 @@ import {
   KeyGetPublic, KeyImport, KeyList
 } from '@/bridge'
 import {useUiStore} from '@/stores/ui'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type KeyMeta = model.KeyMeta
 type Mode = 'detail' | 'generate' | 'import' | 'deploy'

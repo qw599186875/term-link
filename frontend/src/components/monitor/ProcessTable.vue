@@ -2,7 +2,7 @@
 import {computed, ref} from 'vue'
 import {Pin, Search} from 'lucide-vue-next'
 import {fmtBytes} from '@/utils/monfmt'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type ProcessInfo = model.ProcessInfo
 

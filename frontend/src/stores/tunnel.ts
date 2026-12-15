@@ -4,7 +4,7 @@ import {
   TunnelAdd, TunnelDelete, TunnelList, TunnelStart, TunnelStartAll, TunnelStates,
   TunnelStop, TunnelStopAll, TunnelUpdate
 } from '@/bridge'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type TunnelConfig = model.TunnelConfig
 type TunnelRunState = model.TunnelRunState

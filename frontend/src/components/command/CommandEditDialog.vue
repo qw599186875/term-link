@@ -2,7 +2,7 @@
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NForm, NFormItem, NInput, NModal} from 'naive-ui'
 import FolderPickerDialog from '@/components/common/FolderPickerDialog.vue'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type Command = model.Command
 

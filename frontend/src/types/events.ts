@@ -14,7 +14,8 @@ export const EVT = {
   monitorData: 'monitor-data',
   serverLog: 'server-log',
   sftpEditStatus: 'sftp-edit-status',
-  editorCloseRequest: 'editor-close-request'
+  editorCloseRequest: 'editor-close-request',
+  filesDropped: 'tl-files-dropped'
 } as const
 
 export interface AuthPromptItem {

@@ -6,7 +6,7 @@
  *   portspec := "*" | num | num"-"num | "{" item ("," item)* "}"
  * 不写端口表示所有端口; 一条规则可含多段, 命中任一即生效。
  */
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {uid} from './uid'
 
 export interface RuleDraft {

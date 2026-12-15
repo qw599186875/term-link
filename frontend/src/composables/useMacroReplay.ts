@@ -4,7 +4,7 @@ import {h, ref} from 'vue'
 import {NRadioButton, NRadioGroup, useDialog, useMessage} from 'naive-ui'
 import {activePaneTarget, execRawOnPane, paneEngine} from '@/utils/exec'
 import {unescapeMacroKey} from '@/utils/macroKey'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type Macro = model.MacroRecord
 

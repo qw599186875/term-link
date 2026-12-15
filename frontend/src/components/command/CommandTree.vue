@@ -12,7 +12,7 @@ import {
   CommandUpdate
 } from '@/bridge'
 import {PickLocalFile, PickSaveFile} from '@/bridge'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type Command = model.Command
 const session = useSessionStore()

@@ -18,7 +18,7 @@ import {
   matchDirEntries, matchHistoryTips, parsePathToken, pathSuffix,
   type CompletionItem
 } from '@/utils/terminalCompletions'
-import type {model} from '../../wailsjs/go/models'
+import type {model} from '@/bridge/models'
 
 /** 输入停顿多久后触发补全(毫秒)。 */
 const DEBOUNCE_MS = 180

@@ -18,7 +18,7 @@ import {useTabStore} from '@/stores/tab'
 import {execOnPane, paneEngine, paneLive} from '@/utils/exec'
 import {replayMacroOnPane, useMacroReplay, type ReplayDelayMode} from '@/composables/useMacroReplay'
 import {NoteAdd, NoteUpdate, UpdateSessionQuick} from '@/bridge'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {nowISO, uid} from '@/utils/uid'
 import type {TabPane} from '@/stores/tab'
 

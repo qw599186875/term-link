@@ -1,7 +1,7 @@
 import {defineStore} from 'pinia'
 import {ref} from 'vue'
 import {CredentialAdd, CredentialDelete, CredentialList, CredentialUpdate} from '@/bridge'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type Credential = model.Credential
 

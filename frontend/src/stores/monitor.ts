@@ -2,7 +2,7 @@ import {defineStore} from 'pinia'
 import {reactive, ref} from 'vue'
 import {MonitorSample} from '@/bridge'
 import {useUiStore} from '@/stores/ui'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type Snap = model.MonitorSnapshot
 

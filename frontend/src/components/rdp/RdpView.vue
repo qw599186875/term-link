@@ -7,7 +7,7 @@ import {getTarget} from '@/utils/transient'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import type {TabPane} from '@/stores/tab'
-import {rdpx} from '../../../wailsjs/go/models'
+import {rdpx} from '@/bridge/models'
 
 const props = defineProps<{pane: TabPane}>()
 const sessionStore = useSessionStore()

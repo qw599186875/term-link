@@ -1,4 +1,4 @@
-import type {model} from '../../wailsjs/go/models'
+import type {model} from '@/bridge/models'
 import {joinRemotePath} from '@/utils/remotePath'
 import type {CommandTip} from '@/data/linuxCommands'
 import {COMMAND_ARGS, type ArgTip} from '@/data/commandArgs'

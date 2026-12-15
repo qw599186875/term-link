@@ -1,5 +1,5 @@
 import type {IDecoration, IMarker, Terminal} from '@xterm/xterm'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 export type HighlightRule = model.TerminalHighlightRule
 

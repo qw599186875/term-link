@@ -10,7 +10,7 @@ import {activePaneTarget, execOnPane, paneEngine} from '@/utils/exec'
 import {useMacroReplay} from '@/composables/useMacroReplay'
 import {protocolMeta} from '@/utils/protocol'
 import {NoteUpdate} from '@/bridge'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 
 type Favorite = model.Favorite
 type Session = model.SessionConfig

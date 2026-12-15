@@ -9,7 +9,7 @@ import (
 	"path"
 	"path/filepath"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"termlink/backend/model"
 	"termlink/backend/sshx"
@@ -204,19 +204,17 @@ func (a *App) TransferRemove(id string) error {
 
 // PickLocalFile 选择一个本地文件(返回绝对路径, 取消返回空串)。
 func (a *App) PickLocalFile(title string) (string, error) {
-	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: title})
+	return openFileDialog(title, nil)
 }
 
 // PickLocalDir 选择本地目录(整目录下载目标), 取消返回空串。
 func (a *App) PickLocalDir(title string) (string, error) {
-	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: title})
+	return openDirDialog(title)
 }
 
 // PickSaveFile 选择保存位置(取消返回空串)。
 func (a *App) PickSaveFile(title, defaultName string) (string, error) {
-	return runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title: title, DefaultFilename: defaultName,
-	})
+	return saveFileDialog(title, defaultName, []application.FileFilter{})
 }
 
 // OpenLocalPath 用系统默认方式打开文件/目录。

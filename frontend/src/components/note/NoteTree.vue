@@ -9,7 +9,7 @@ import {
   NoteAdd, NoteDelete, NoteFolderAdd, NoteFolderDelete, NoteFolderRename, NoteUpdate,
   PickLocalFile, PickSaveFile, ReadTextFile, SaveTextFile
 } from '@/bridge'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {uid} from '@/utils/uid'
 
 type NoteRecord = model.NoteRecord

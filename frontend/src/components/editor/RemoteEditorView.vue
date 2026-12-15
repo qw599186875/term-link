@@ -1,11 +1,11 @@
 <script lang="ts" setup>
 // 远程文本编辑器视图: 加载远端文本 → CodeMirror 编辑 → 防抖自动保存 / Ctrl+S。
-// 数据通道由 io 注入(独立编辑窗口经主进程 RPC 适配), 组件本身不依赖主窗口标签/Store。
+// 数据通道由 io 注入(独立编辑窗口经编辑器绑定适配), 组件本身不依赖主窗口标签/Store。
 // 保存前比对远端 mtime+size 基线, 冲突时暂停自动保存并给出覆盖/重新加载/取消。
 import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
 import {AlertTriangle, Loader2, RefreshCw, Save} from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {isSessionClosedError} from '@/utils/sshErrors'
 import {formatBytes} from '@/utils/textFile'
 import {normalizeErrorReason, showOpError} from '@/utils/opError'

@@ -1,16 +1,14 @@
 /**
  * 系统文件拖放桥(仅上传方向)。
  *
- * Wails v2 需要窗口选项 EnableFileDrop 才会把拖入文件的真实本地路径交给前端;
- * OnFileDrop 是全局单例(重复注册会被忽略), 因此由 App.vue 统一注册一次, 再按落点
- * 坐标定位具体面板并派发 tl-files-dropped 事件, 避免每个 SFTP 面板各自注册。
- *
- * 落点元素必须在 CSS 里声明 `--wails-drop-target: drop`(自定义属性会继承给子元素),
- * 这样 useDropTarget=true 时 Wails 只在落在该元素内才回调, 并自动加
- * `wails-drop-target-active` 类供界面做拖拽高亮。
+ * Wails v3 由运行时在页面监听系统文件拖入: 落点元素需要声明 `data-file-drop-target`
+ * (悬停时运行时自动加 `file-drop-target-active` 类), 松手后后端触发
+ * WindowFilesDropped 事件; main.go 把路径与落点坐标转发为自定义事件 tl-files-dropped。
+ * 这里由 App.vue 统一订阅一次, 再按落点坐标定位具体面板并派发同名 DOM 事件,
+ * 避免每个 SFTP 面板各自订阅后端事件。
  */
 import {onBeforeUnmount, onMounted} from 'vue'
-import {OnFileDrop, OnFileDropOff} from '@/bridge'
+import {on, EVT} from '@/bridge'
 
 export const FILES_DROPPED_EVENT = 'tl-files-dropped'
 
@@ -21,17 +19,37 @@ export interface FilesDroppedDetail {
   target: HTMLElement | null
 }
 
+/** 后端转发的拖放负载(与 main.go 发出的结构一致)。 */
+interface BackendFilesDroppedPayload {
+  paths?: string[]
+  x?: number
+  y?: number
+  elementId?: string
+}
+
 /** 在 App 根组件调用一次即可。 */
 export function useNativeFileDrop() {
+  let off: (() => void) | null = null
   onMounted(() => {
-    OnFileDrop((x: number, y: number, paths: string[]) => {
+    off = on<BackendFilesDroppedPayload>(EVT.filesDropped, (p) => {
+      const paths = p?.paths
       if (!paths?.length) return
-      const el = document.elementFromPoint(x, y) as HTMLElement | null
-      const target = el?.closest<HTMLElement>('[data-drop-zone]') || null
+      let target: HTMLElement | null = null
+      if (typeof p.x === 'number' && typeof p.y === 'number') {
+        const el = document.elementFromPoint(p.x, p.y) as HTMLElement | null
+        target = el?.closest<HTMLElement>('[data-drop-zone]') || null
+      }
+      if (!target && p.elementId) {
+        const byId = document.getElementById(p.elementId)
+        target = byId?.closest<HTMLElement>('[data-drop-zone]') || null
+      }
       window.dispatchEvent(new CustomEvent<FilesDroppedDetail>(FILES_DROPPED_EVENT, {
         detail: {paths, target}
       }))
-    }, true)
+    })
   })
-  onBeforeUnmount(() => OnFileDropOff())
+  onBeforeUnmount(() => {
+    off?.()
+    off = null
+  })
 }

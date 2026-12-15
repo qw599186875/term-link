@@ -1,12 +1,12 @@
 <script lang="ts" setup>
-// 独立编辑窗口根组件: 经编辑器 RPC 读取主窗口设置快照应用皮肤(不调用主窗口绑定),
+// 独立编辑窗口根组件: 读取共享设置快照应用皮肤(与主窗口同一进程/同一服务),
 // 并提供 Naive UI Provider 给内部编辑器与弹窗使用。
 import {computed, onMounted} from 'vue'
 import {
   darkTheme, lightTheme, NConfigProvider, NDialogProvider, NMessageProvider,
   zhCN, dateZhCN
 } from 'naive-ui'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {useUiStore} from '@/stores/ui'
 import {buildNaiveOverrides} from '@/theme'
 import {Settings} from '@/bridge/editorwin'

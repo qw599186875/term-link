@@ -1,5 +1,5 @@
 // 由会话配置构建 SSH 连接请求(SSH/SFTP 共用)。
-import {sshx} from '../../wailsjs/go/models'
+import {sshx} from '@/bridge/models'
 import {resolveClientVersion} from '@/utils/fingerprint'
 import {useUiStore} from '@/stores/ui'
 import {useCredentialStore} from '@/stores/credential'

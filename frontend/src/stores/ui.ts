@@ -1,7 +1,7 @@
 import {defineStore} from 'pinia'
 import {computed, ref} from 'vue'
 import {GetSettings, SaveSettings} from '@/bridge'
-import {model} from '../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {
   ALL_SKIN_PRESETS, applySkinCssVars, buildCustomPalette, buildPalette, namedSkinPalette, CUSTOM_SKIN_ID,
   type SkinMode, type SkinPalette, type ToneId

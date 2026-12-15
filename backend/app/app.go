@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/crypto/ssh"
 
 	"termlink/backend/crypto"
@@ -27,7 +27,6 @@ import (
 
 // App 主应用门面。
 type App struct {
-	ctx    context.Context
 	store  *store.Store
 	crypto *crypto.Manager
 
@@ -42,16 +41,17 @@ type App struct {
 	servers  *serversx.Manager
 	// sftpEdits 本机编辑器编辑会话(远端文件 ↔ 本地临时副本)。
 	sftpEdits *sftpEditManager
-	// editorWin 独立编辑窗口(子进程)管理与本机 RPC。
+	// editorWin 独立编辑窗口(同进程原生多窗口)管理。
 	editorWin *editorWindowManager
 }
 
 // New 创建应用实例(组装全部服务)。
 func New(st *store.Store, mgr *crypto.Manager) *App {
 	a := &App{store: st, crypto: mgr}
+	// Wails v3 事件经全局应用实例广播到所有窗口; 应用尚未创建时(如单元测试)静默忽略。
 	emit := events.Func(func(name string, data any) {
-		if a.ctx != nil {
-			runtime.EventsEmit(a.ctx, name, data)
+		if app := application.Get(); app != nil {
+			app.Event.Emit(name, data)
 		}
 	})
 	a.ssh = sshx.NewConnManager(emit, st.DataDir())
@@ -78,12 +78,8 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 		a.readSftpText,
 		a.saveSftpText,
 	)
-	// 独立编辑窗口: 子进程通过本机回环 RPC 复用同一套文本读写与全局设置。
-	a.editorWin = newEditorWindowManager(
-		st.Settings,
-		a.readSftpText,
-		a.saveSftpText,
-	)
+	// 独立编辑窗口: 单进程原生多窗口, 共享同一套连接/文本读写与全局设置。
+	a.editorWin = newEditorWindowManager()
 	if km, err := keysx.NewManager(st.ConfigDir(), filepath.Join(st.DataDir(), sshx.KnownHostsFile)); err == nil {
 		a.keys = km
 	}
@@ -91,13 +87,13 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	return a
 }
 
-// Startup Wails 启动回调, 保存上下文用于事件推送。
-func (a *App) Startup(ctx context.Context) {
-	a.ctx = ctx
+// ServiceStartup Wails v3 服务启动回调(应用启动完成前调用一次)。
+func (a *App) ServiceStartup(_ context.Context, _ application.ServiceOptions) error {
 	// 清理超过保留期的外部编辑临时副本(仍被编辑器占用的文件不会被删, 仅清 7 天前目录)。
 	if a.sftpEdits != nil {
 		a.sftpEdits.CleanupOld()
 	}
+	return nil
 }
 
 // Store 暴露存储(供其他服务使用)。

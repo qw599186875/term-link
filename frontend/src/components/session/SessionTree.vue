@@ -19,7 +19,7 @@ import {
 } from '@/bridge'
 import {setSessionConn} from '@/utils/sessionConn'
 import {buildSSHRequest} from '@/utils/sshreq'
-import {model} from '../../../wailsjs/go/models'
+import {model} from '@/bridge/models'
 import {
   collectSubtreeIds, deriveFolderPaths, reconcileFolderPaths, reconcileLeafPaths
 } from '@/utils/tree'
