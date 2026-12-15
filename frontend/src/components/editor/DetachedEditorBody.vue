@@ -138,7 +138,7 @@ onBeforeUnmount(() => {
       class="flex shrink-0 items-center gap-2 border-b border-danger/40 bg-danger/10 px-2 py-1 text-[11px] text-danger"
     >
       <WifiOff :size="12" class="shrink-0"/>
-      <span class="min-w-0 flex-1">主窗口已关闭或失联, 当前无法保存远端文件; 请勿关闭本窗口, 重新打开主程序后再试</span>
+      <span class="min-w-0 flex-1">主窗口已退出或失联, 当前无法保存远端文件; 主窗口退出后本窗口将自动关闭</span>
     </div>
 
     <!-- 初始化失败提示 -->

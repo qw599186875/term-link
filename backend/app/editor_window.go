@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -103,6 +104,8 @@ func (m *editorWindowManager) Open(connID, sessionID, remotePath, title string) 
 		"TL_EDITOR_SESSION="+sessionID,
 		"TL_EDITOR_PATH="+remotePath,
 		"TL_EDITOR_TITLE="+title,
+		// 主进程 pid: 子窗口据此监听主窗口退出并同步关闭。
+		"TL_EDITOR_PPID="+strconv.Itoa(os.Getpid()),
 	)
 	if err := cmd.Start(); err != nil {
 		m.mu.Unlock()

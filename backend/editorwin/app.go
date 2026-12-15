@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -40,6 +41,8 @@ type App struct {
 	sessionID  string
 	remotePath string
 	title      string
+	/** 主窗口进程 pid; 主窗口退出后子窗口需同步关闭。 */
+	parentPID int
 
 	client     *http.Client
 	pingClient *http.Client
@@ -51,6 +54,11 @@ type App struct {
 
 // New 从环境变量读取主窗口传递的上下文。
 func New() *App {
+	parentPID, err := strconv.Atoi(os.Getenv("TL_EDITOR_PPID"))
+	if err != nil || parentPID <= 0 {
+		// 兼容旧主进程或环境变量缺失: 回退到系统记录的父进程 pid。
+		parentPID = os.Getppid()
+	}
 	return &App{
 		rpcURL:     os.Getenv("TL_EDITOR_RPC"),
 		token:      os.Getenv("TL_EDITOR_TOKEN"),
@@ -58,6 +66,7 @@ func New() *App {
 		sessionID:  os.Getenv("TL_EDITOR_SESSION"),
 		remotePath: os.Getenv("TL_EDITOR_PATH"),
 		title:      os.Getenv("TL_EDITOR_TITLE"),
+		parentPID:  parentPID,
 		client:     &http.Client{Timeout: 60 * time.Second},
 		pingClient: &http.Client{Timeout: 1500 * time.Millisecond},
 	}
@@ -149,6 +158,26 @@ func (a *App) Ping() bool {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	// 主窗口退出(含异常退出)后, 监听父进程句柄并关闭当前编辑窗口。
+	go a.watchParent(ctx)
+}
+
+// watchParent 等待主窗口进程退出, 然后无条件关闭编辑窗口。
+// 即使有未保存修改也不弹确认(主窗口已不存在, 无法继续保存), 2 秒未退出则强制结束进程兜底。
+func (a *App) watchParent(ctx context.Context) {
+	if a.parentPID <= 0 {
+		return
+	}
+	waitProcessExit(a.parentPID)
+	a.mu.Lock()
+	a.dirty = false
+	a.forceClose = true
+	a.mu.Unlock()
+	slog.Info("editorwin: 主窗口已退出, 关闭编辑窗口", "parentPID", a.parentPID)
+	time.AfterFunc(2*time.Second, func() {
+		os.Exit(0)
+	})
+	runtime.Quit(ctx)
 }
 
 // beforeClose 窗口关闭前回调。
