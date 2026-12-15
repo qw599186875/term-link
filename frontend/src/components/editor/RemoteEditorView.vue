@@ -8,6 +8,7 @@ import {useDialog, useMessage} from 'naive-ui'
 import {model} from '../../../wailsjs/go/models'
 import {isSessionClosedError} from '@/utils/sshErrors'
 import {formatBytes} from '@/utils/textFile'
+import {normalizeErrorReason, showOpError} from '@/utils/opError'
 import {LANG_LABELS, languageIdForFile, type LangId} from '@/utils/editorLang'
 import CodeMirrorEditor from './CodeMirrorEditor.vue'
 import type {EditorIO} from './editorTypes'
@@ -111,7 +112,7 @@ async function load() {
     saveError.value = ''
     loaded.value = true
   } catch (e) {
-    loadError.value = String(e)
+    loadError.value = normalizeErrorReason(e)
     loaded.value = false
     if (isSessionClosedError(e)) {
       message.warning('SSH 连接已断开, 请在主窗口重新连接后重试(打开文件)…')
@@ -194,11 +195,11 @@ async function doSave(force: boolean): Promise<boolean> {
     if (res.message) message.warning(res.message)
   } catch (e) {
     saveState.value = 'error'
-    saveError.value = String(e)
+    saveError.value = normalizeErrorReason(e)
     if (isSessionClosedError(e)) {
       message.warning('SSH 连接已断开, 请在主窗口重新连接后重试(保存)…')
     } else {
-      message.error(`保存失败: ${String(e)}`)
+      showOpError('保存失败', e, {target: props.remotePath})
     }
   } finally {
     saving.value = false

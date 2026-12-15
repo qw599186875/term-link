@@ -10,6 +10,7 @@ import {model} from '../../../wailsjs/go/models'
 import {useUiStore} from '@/stores/ui'
 import {buildNaiveOverrides} from '@/theme'
 import {Settings} from '@/bridge/editorwin'
+import OperationErrorDialog from '@/components/common/OperationErrorDialog.vue'
 import DetachedEditorBody from './DetachedEditorBody.vue'
 
 const ui = useUiStore()
@@ -38,7 +39,9 @@ onMounted(async () => {
       colorScheme: isDark ? 'dark' : 'light'
     }"
   >
+    <!-- NConfigProvider 会渲染一层 div 容器; 必须补满高度, 否则内部 h-full 高度链断开, CodeMirror 无法滚动 -->
     <n-config-provider
+      class="h-full w-full"
       :theme="theme"
       :theme-overrides="overrides"
       :locale="zhCN"
@@ -49,6 +52,7 @@ onMounted(async () => {
         <n-dialog-provider>
           <DetachedEditorBody/>
         </n-dialog-provider>
+        <OperationErrorDialog/>
       </n-message-provider>
     </n-config-provider>
   </div>

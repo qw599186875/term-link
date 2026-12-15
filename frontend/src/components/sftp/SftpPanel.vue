@@ -381,6 +381,23 @@ async function refresh() {
   await load(path.value)
 }
 
+/** 远端路径标准化: 去掉末尾多余斜杠, 根目录保持 '/'。 */
+function normRemoteDir(p: string): string {
+  const t = (p || '').replace(/\/+$/, '')
+  return t || '/'
+}
+
+// 上传任务完成: 刷新当前目录列表(上传是异步任务, 提交时刷新还看不到新文件)。
+// 目标条目(文件或文件夹)的父目录即当前目录时刷新; 仅刷新对应会话的面板。
+watch(() => transfer.uploadDone, (v) => {
+  if (!v) return
+  if (v.sessionId && props.sessionId && v.sessionId !== props.sessionId) return
+  const parent = normRemoteDir(parentOf(normRemoteDir(v.remotePath)) || '/')
+  if (parent === normRemoteDir(path.value)) {
+    void load(normRemoteDir(path.value), true)
+  }
+})
+
 async function mkdir() {
   const name = await promptForInput({title: '新建文件夹', placeholder: '名称'})
   if (!name) return
@@ -408,7 +425,7 @@ async function upload() {
       }),
     '上传文件', false, name
   )
-  if (ok !== undefined) await refresh()
+  if (ok !== undefined) message.info(`已加入上传队列: ${name}`)
 }
 
 /** 批量上传本地路径: 文件走单文件任务, 目录由后端递归枚举为整目录任务。 */

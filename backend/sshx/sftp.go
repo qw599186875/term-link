@@ -456,16 +456,16 @@ func (m *ConnManager) SftpReadAt(connID, remotePath string, offset, length int64
 	}
 	f, err := sc.Open(remotePath)
 	if err != nil {
-		return nil, err
+		return nil, sftpFriendlyError(err)
 	}
 	defer f.Close()
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return nil, err
+		return nil, sftpFriendlyError(err)
 	}
 	buf := make([]byte, length)
 	n, err := io.ReadFull(f, buf)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return nil, err
+		return nil, sftpFriendlyError(err)
 	}
 	return buf[:n], nil
 }
@@ -489,16 +489,16 @@ func (m *ConnManager) SftpWriteAt(connID, remotePath string, offset int64, data 
 	flags := os.O_WRONLY | os.O_CREATE
 	f, err := sc.OpenFile(remotePath, flags)
 	if err != nil {
-		return err
+		return sftpFriendlyError(err)
 	}
 	defer f.Close()
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return err
+		return sftpFriendlyError(err)
 	}
 	if _, err := f.Write(data); err != nil {
-		return err
+		return sftpFriendlyError(err)
 	}
-	return f.Close()
+	return sftpFriendlyError(f.Close())
 }
 
 // SftpWriteAll 整文件覆盖写入(远程文本编辑保存用)。
@@ -510,18 +510,18 @@ func (m *ConnManager) SftpWriteAll(connID, remotePath string, data []byte) error
 	}
 	f, err := sc.OpenFile(remotePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
-		return err
+		return sftpFriendlyError(err)
 	}
 	n, werr := f.Write(data)
 	if werr != nil {
 		_ = f.Close()
-		return werr
+		return sftpFriendlyError(werr)
 	}
 	if n != len(data) {
 		_ = f.Close()
 		return fmt.Errorf("sshx: 写入不完整(%d/%d 字节)", n, len(data))
 	}
-	return f.Close()
+	return sftpFriendlyError(f.Close())
 }
 
 // SftpMkdir 新建目录; 已存在同名项时明确报重名错误。

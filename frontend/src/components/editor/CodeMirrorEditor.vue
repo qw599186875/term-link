@@ -43,7 +43,8 @@ function buildTheme() {
       '.cm-scroller': {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace',
         fontSize: '12px',
-        lineHeight: '1.55'
+        lineHeight: '1.55',
+        overflow: 'auto'
       },
       '.cm-content': {caretColor: p.primary, padding: '6px 0'},
       '.cm-cursor, .cm-dropCursor': {borderLeftColor: p.primary},

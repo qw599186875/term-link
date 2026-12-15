@@ -27,6 +27,15 @@ export interface TransferTask {
   currentFile?: string
 }
 
+/** 上传任务完成事件(供 SFTP 面板按目标目录刷新列表)。 */
+export interface UploadDoneInfo {
+  seq: number
+  sessionId: string
+  /** 远端目标完整路径(文件或目录); 其父目录即上传落入的目录。 */
+  remotePath: string
+  name: string
+}
+
 /** 传输历史条目(后端 transfer_history.json 的最新在前视图)。 */
 export interface TransferHistoryItem {
   id: string
@@ -59,6 +68,9 @@ export const useTransferStore = defineStore('transfer', () => {
   /** 传输历史(最多 200 条, 最新在前), 由后端落盘。 */
   const history = ref<TransferHistoryItem[]>([])
   const historyLoading = ref(false)
+  /** 最近一次完成的上传任务(每次完成更新 seq), SFTP 面板监听后刷新当前目录。 */
+  const uploadDone = ref<UploadDoneInfo | null>(null)
+  let uploadSeq = 0
   let un: (() => void) | null = null
 
   /** 速率估算缓存: 记录每个任务上次事件的时间戳与已传输字节。 */
@@ -106,6 +118,15 @@ export const useTransferStore = defineStore('transfer', () => {
     }
     if (i >= 0) tasks.value[i] = item
     else tasks.value.unshift(item)
+    // 上传完成: 通知监听中的 SFTP 面板刷新目标目录(任务提交时刷新过早, 远端还没有文件)
+    if (p.status === 'completed' && prevStatus !== 'completed' && p.direction === 'upload') {
+      uploadDone.value = {
+        seq: ++uploadSeq,
+        sessionId: p.sessionId || '',
+        remotePath: p.remotePath || '',
+        name: p.name
+      }
+    }
     // 异步传输失败: 弹窗展示具体失败原因(同一任务只提示一次)
     if (p.status === 'failed' && prevStatus !== 'failed') {
       const detail = `远端: ${p.remotePath}` + (p.localPath ? `\n本地: ${p.localPath}` : '')
@@ -182,5 +203,5 @@ export const useTransferStore = defineStore('transfer', () => {
     history.value = []
   }
 
-  return {tasks, history, historyLoading, init, remove, cancel, pause, resume, loadHistory, clearHistory}
+  return {tasks, history, historyLoading, uploadDone, init, remove, cancel, pause, resume, loadHistory, clearHistory}
 })

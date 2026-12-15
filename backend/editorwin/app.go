@@ -14,12 +14,14 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"termlink/backend/events"
@@ -149,16 +151,32 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 }
 
-// beforeClose 有未保存修改时阻止关闭并通知前端弹出确认条。
+// beforeClose 窗口关闭前回调。
+// 注意 Wails v2 语义: 返回 true 表示阻止关闭, 返回 false 才放行。
+// 有未保存修改时阻止关闭并通知前端弹出确认; 前端确认/保存后调用 ConfirmClose 放行。
 func (a *App) beforeClose(ctx context.Context) bool {
 	a.mu.Lock()
 	dirty, force := a.dirty, a.forceClose
 	a.mu.Unlock()
 	if dirty && !force {
 		runtime.EventsEmit(ctx, events.EditorCloseRequest)
-		return false
+		return true
 	}
-	return true
+	return false
+}
+
+// editorWebviewDataDir 独立编辑窗口专用的 WebView2 用户数据目录。
+// 主窗口与编辑窗口同程序启动, 默认都会使用 %APPDATA%\<exe名>; 两个进程共用同一
+// WebView2 数据目录会互相干扰(主窗口 Focus 失败时 Wails 会直接退出进程),
+// 因此编辑窗口使用独立目录, 与主窗口完全隔离。
+func editorWebviewDataDir() string {
+	base, err := os.UserCacheDir()
+	if err != nil || base == "" {
+		base = os.TempDir()
+	}
+	dir := filepath.Join(base, "TermLinkEditor", "WebView2")
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
 }
 
 // Run 启动独立编辑窗口(阻塞至窗口关闭)。
@@ -179,6 +197,9 @@ func Run(assets embed.FS) error {
 		OnStartup:        app.startup,
 		OnBeforeClose:    app.beforeClose,
 		Bind:             []interface{}{app},
+		Windows: &windows.Options{
+			WebviewUserDataPath: editorWebviewDataDir(),
+		},
 	})
 }
 
