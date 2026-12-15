@@ -18,6 +18,7 @@ frontend/.vite/
 
 # Wails
 build/bin/
+.task/
 
 # IDE
 .idea/
