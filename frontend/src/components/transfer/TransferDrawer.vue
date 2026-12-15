@@ -6,6 +6,7 @@ import {useDialog, useMessage} from 'naive-ui'
 import {useTransferStore} from '@/stores/transfer'
 import {useUiStore} from '@/stores/ui'
 import {formatLocalShort} from '@/utils/time'
+import {showOpError} from '@/utils/opError'
 
 const transfer = useTransferStore()
 const ui = useUiStore()
@@ -41,7 +42,7 @@ async function refreshHistory() {
   try {
     await transfer.loadHistory()
   } catch (e) {
-    message.error(`读取传输历史失败: ${String(e)}`)
+    showOpError('读取传输历史失败', e)
   }
 }
 
@@ -93,12 +94,13 @@ function onUp() {
   window.removeEventListener('pointermove', onMove)
 }
 
-/** 继续已暂停的传输任务(会话内断点续传), 失败时提示原因。 */
+/** 继续已暂停的传输任务(会话内断点续传), 失败时弹窗提示原因。 */
 async function resumeTask(id: string) {
+  const task = transfer.tasks.find((t) => t.id === id)
   try {
     await transfer.resume(id)
   } catch (e) {
-    message.error(String(e))
+    showOpError('继续传输失败', e, task ? {target: task.name} : undefined)
   }
 }
 
@@ -108,7 +110,7 @@ async function revealDownload(t: {localPath?: string}) {
   try {
     await RevealInFolder(t.localPath)
   } catch (e) {
-    message.error(String(e))
+    showOpError('打开文件位置失败', e, {target: t.localPath})
   }
 }
 
@@ -125,7 +127,7 @@ function confirmClearHistory() {
         await transfer.clearHistory()
         message.success('传输历史已清空')
       } catch (e) {
-        message.error(`清空失败: ${String(e)}`)
+        showOpError('清空传输历史失败', e)
       }
     }
   })

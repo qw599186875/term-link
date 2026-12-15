@@ -13,6 +13,7 @@ import {ClipboardSetText, SftpChmodEx, SftpChownEx} from '@/bridge'
 import {useTabStore} from '@/stores/tab'
 import type {TabPane} from '@/stores/tab'
 import {execRawOnPane, paneEngine} from '@/utils/exec'
+import {showOpError} from '@/utils/opError'
 
 type FileEntry = model.FileEntry
 type AttrTab = 'perm' | 'special' | 'owner'
@@ -204,7 +205,7 @@ async function copyCommand(text: string) {
     await ClipboardSetText(text)
     message.success('命令已复制')
   } catch (e) {
-    message.error(String(e))
+    showOpError('复制命令失败', e)
   }
 }
 
@@ -219,7 +220,7 @@ async function sendCommand(text: string) {
     await execRawOnPane(p, text)
     message.success('命令已发送到终端(未执行)')
   } catch (e) {
-    message.error(String(e))
+    showOpError('发送命令失败', e)
   }
 }
 
@@ -281,7 +282,8 @@ async function apply() {
     emit('applied')
     emit('update:show', false)
   } catch (err) {
-    message.error(String(err))
+    const failTitle = tab.value === 'perm' ? '修改权限失败' : tab.value === 'special' ? '设置特殊位失败' : '修改归属失败'
+    showOpError(failTitle, err, {target: e.path})
   } finally {
     applying.value = false
   }

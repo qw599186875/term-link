@@ -19,12 +19,13 @@ import {useSessionStore} from '@/stores/session'
 import {useEditorStore} from '@/stores/editor'
 import {joinRemotePath} from '@/utils/remotePath'
 import {isSessionClosedError, requestSshReconnect} from '@/utils/sshErrors'
+import {showOpError, showOperationError} from '@/utils/opError'
 import {checkEditable} from '@/utils/textFile'
 import type {SshStatusPayload} from '@/types/events'
 import {loadBookmarks, saveBookmarks, type PathBookmark} from '@/utils/bookmarks'
 import {promptForInput} from '@/utils/prompt'
 import {formatLocalShort} from '@/utils/time'
-import {useTransferStore} from '@/stores/transfer'
+import {useTransferStore, transferFailTitle} from '@/stores/transfer'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import SftpAttrDialog from './SftpAttrDialog.vue'
@@ -42,10 +43,10 @@ const connId = computed(() => props.connId || getSessionConn(props.sessionId) ||
 const entries = ref<FileEntry[]>([])
 const path = ref('/')
 
-/* ---- 错误归类: SSH 会话已断开类错误 → 触发自动重连 ---- */
-/** 包装 SFTP 操作: 失败时若是连接已断开则派发 tl-ssh-reconnect, 否则直接报错。
+/* ---- 错误归类: SSH 会话已断开类错误 → 触发自动重连; 其余失败弹窗展示具体原因 ---- */
+/** 包装 SFTP 操作: 失败时若是连接已断开则派发 tl-ssh-reconnect, 否则弹窗提示原因。
  *  silent 用于试探性调用(链接跳转、连接建立前的首次加载): 不弹提示也不触发重连。 */
-async function safeCall<T>(fn: () => Promise<T>, actionLabel: string, silent = false): Promise<T | undefined> {
+async function safeCall<T>(fn: () => Promise<T>, actionLabel: string, silent = false, target?: string): Promise<T | undefined> {
   try {
     return await fn()
   } catch (e) {
@@ -55,7 +56,7 @@ async function safeCall<T>(fn: () => Promise<T>, actionLabel: string, silent = f
         requestSshReconnect({sessionId: props.sessionId, connId: connId.value, action: actionLabel})
       }
     } else if (!silent) {
-      message.error(String(e))
+      showOpError(`${actionLabel}失败`, e, target ? {target} : undefined)
     }
     return undefined
   }
@@ -246,7 +247,7 @@ async function load(dir?: string, silent = false): Promise<boolean> {
   loading.value = true
   selected.value = null
   try {
-    const data = await safeCall(() => SftpListDir(connId.value, path.value), '列目录', silent)
+    const data = await safeCall(() => SftpListDir(connId.value, path.value), '列目录', silent, path.value)
     if (data) {
       entries.value = data
       return true
@@ -282,7 +283,7 @@ async function openEditorWindow(e: FileEntry) {
       message.warning('SSH 连接已断开, 正在尝试自动重连(打开编辑器)…')
       requestSshReconnect({sessionId: props.sessionId, connId: cid, action: '打开编辑器'})
     } else {
-      message.error(String(err))
+      showOpError('打开编辑器失败', err, {target: e.path})
     }
   }
 }
@@ -310,7 +311,7 @@ async function openExternalEditor(e: FileEntry) {
       message.warning('SSH 连接已断开, 正在尝试自动重连(打开本机编辑器)…')
       requestSshReconnect({sessionId: props.sessionId, connId: cid, action: '打开本机编辑器'})
     } else {
-      message.error(String(err))
+      showOpError('打开本机编辑器失败', err, {target: e.path})
     }
   }
 }
@@ -331,7 +332,11 @@ async function openEntry(e: FileEntry) {
     return
   }
   if (e.linkBroken) {
-    message.warning(`链接「${e.name}」的目标不存在: ${e.linkTarget || '未知'}`)
+    showOperationError({
+      title: '打开失败',
+      reason: `链接「${e.name}」的目标不存在: ${e.linkTarget || '未知'}`,
+      target: e.path
+    })
     return
   }
   if (!e.linkIsDir) {
@@ -349,7 +354,11 @@ async function openEntry(e: FileEntry) {
   }
   path.value = prev
   pathBuf.value = prev
-  message.error(`无法进入链接「${e.name}」: 目标不可访问或权限不足`)
+  showOperationError({
+    title: '进入目录失败',
+    reason: `无法进入链接「${e.name}」: 目标不可访问或权限不足`,
+    target: e.path
+  })
 }
 
 /** 从链接条目直接跳转到其解析后的目标目录。 */
@@ -375,7 +384,8 @@ async function refresh() {
 async function mkdir() {
   const name = await promptForInput({title: '新建文件夹', placeholder: '名称'})
   if (!name) return
-  const ok = await safeCall(() => SftpMkdir(connId.value, joinRemote(path.value, name)), '新建文件夹')
+  const target = joinRemote(path.value, name)
+  const ok = await safeCall(() => SftpMkdir(connId.value, target), '新建文件夹', false, target)
   if (ok !== undefined) await refresh()
 }
 
@@ -384,6 +394,7 @@ async function upload() {
   const local = await PickLocalFile('选择要上传的文件')
   if (!local) return
   const name = local.split(/[\\/]/).pop() || 'file'
+  const remote = joinRemote(path.value, name)
   const ok = await safeCall(
     () =>
       TransferStart({
@@ -393,9 +404,9 @@ async function upload() {
         direction: 'upload',
         name,
         localPath: local,
-        remotePath: joinRemote(path.value, name)
+        remotePath: remote
       }),
-    '上传文件'
+    '上传文件', false, name
   )
   if (ok !== undefined) await refresh()
 }
@@ -408,7 +419,7 @@ async function uploadLocalPaths(localPaths: string[]) {
   const dir = path.value
   const ids = await safeCall(
     () => TransferUploadPaths(connId.value, props.sessionId, paths, dir),
-    '上传'
+    '上传', false, dir
   )
   if (!ids?.length) return
   message.success(`已加入上传队列 ${ids.length} 项(目标 ${dir})`)
@@ -428,6 +439,7 @@ async function uploadFolderTar() {
   const dir = await PickLocalDir('选择要压缩上传的文件夹')
   if (!dir) return
   const name = dir.split(/[\\/]/).filter(Boolean).pop() || 'folder'
+  const remote = joinRemote(path.value, name)
   const ok = await safeCall(
     () =>
       TransferStartTarUpload({
@@ -436,9 +448,9 @@ async function uploadFolderTar() {
         serverIp: '',
         name,
         localPath: dir,
-        remotePath: joinRemote(path.value, name)
+        remotePath: remote
       }),
-    '压缩上传'
+    '压缩上传', false, name
   )
   if (ok) message.info(`已加入压缩上传队列: ${name}`)
 }
@@ -506,7 +518,11 @@ async function onZoneDrop(ev: DragEvent) {
   dragEntry.value = null
   if (!entry) return
   if (entry.isSymlink && entry.linkBroken) {
-    message.warning(`链接「${entry.name}」的目标不存在, 无法下载`)
+    showOperationError({
+      title: '下载失败',
+      reason: `链接「${entry.name}」的目标不存在, 无法下载`,
+      target: entry.path
+    })
     return
   }
   if (entryIsDir(entry)) await downloadFolder(entry)
@@ -517,7 +533,11 @@ async function downloadEntry(e: FileEntry) {
   if (!connId.value || entryIsDir(e)) return
   // 断链没有可读取的目标, 直接下载只会报服务端错误, 先给出明确提示
   if (e.isSymlink && e.linkBroken) {
-    message.warning(`链接「${e.name}」的目标不存在, 无法下载`)
+    showOperationError({
+      title: '下载失败',
+      reason: `链接「${e.name}」的目标不存在, 无法下载`,
+      target: e.path
+    })
     return
   }
   const target = await PickSaveFile('保存文件到…', e.name)
@@ -533,7 +553,7 @@ async function downloadEntry(e: FileEntry) {
         localPath: target,
         remotePath: e.path
       }),
-    '下载文件'
+    '下载文件', false, e.name
   )
 }
 
@@ -551,7 +571,7 @@ function removeEntry(e: FileEntry) {
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: () => {
-      void safeCall(() => SftpDelete(connId.value, e.path).then(() => refresh()), '删除文件')
+      void safeCall(() => SftpDelete(connId.value, e.path).then(() => refresh()), '删除文件', false, e.path)
     }
   })
 }
@@ -559,9 +579,10 @@ function removeEntry(e: FileEntry) {
 async function renameEntry(e: FileEntry) {
   const name = await promptForInput({title: '重命名', defaultValue: e.name})
   if (!name || name === e.name) return
+  const target = joinRemote(path.value, name)
   const ok = await safeCall(
-    () => SftpRename(connId.value, e.path, joinRemote(path.value, name)),
-    '重命名'
+    () => SftpRename(connId.value, e.path, target),
+    '重命名', false, target
   )
   if (ok !== undefined) await refresh()
 }
@@ -582,7 +603,11 @@ function remoteRootOf(e: FileEntry): string {
 async function downloadFolder(e: FileEntry) {
   if (!connId.value) return message.warning('连接尚未建立')
   if (e.isSymlink && e.linkBroken) {
-    message.warning(`链接「${e.name}」的目标不存在, 无法下载`)
+    showOperationError({
+      title: '下载失败',
+      reason: `链接「${e.name}」的目标不存在, 无法下载`,
+      target: e.path
+    })
     return
   }
   const dir = await PickLocalDir(`选择「${e.name}」的保存目录`)
@@ -597,7 +622,7 @@ async function downloadFolder(e: FileEntry) {
         localPath: localTargetDir(dir, e.name),
         remotePath: remoteRootOf(e)
       }),
-    '下载整个文件夹'
+    '下载整个文件夹', false, e.name
   )
   if (ok) message.info(`已加入传输队列: ${e.name}`)
 }
@@ -606,7 +631,11 @@ async function downloadFolder(e: FileEntry) {
 async function downloadFolderTar(e: FileEntry) {
   if (!connId.value) return message.warning('连接尚未建立')
   if (e.isSymlink && e.linkBroken) {
-    message.warning(`链接「${e.name}」的目标不存在, 无法下载`)
+    showOperationError({
+      title: '下载失败',
+      reason: `链接「${e.name}」的目标不存在, 无法下载`,
+      target: e.path
+    })
     return
   }
   const dir = await PickLocalDir(`选择「${e.name}」的保存目录(压缩下载)`)
@@ -621,7 +650,7 @@ async function downloadFolderTar(e: FileEntry) {
         localPath: localTargetDir(dir, e.name),
         remotePath: remoteRootOf(e)
       }),
-    '压缩下载'
+    '压缩下载', false, e.name
   )
   if (ok) message.info(`已加入压缩下载队列: ${e.name}`)
 }
@@ -676,7 +705,7 @@ async function doFastDelete(e: FileEntry, confirm: string) {
       message.warning('SSH 连接已断开, 正在尝试自动重连(快速删除)…')
       requestSshReconnect({sessionId: props.sessionId, connId: connId.value, action: '快速删除'})
     } else {
-      message.error(String(err))
+      showOpError('快速删除失败', err, {target: e.path})
     }
   }
 }
@@ -813,12 +842,22 @@ function queueOnUp() {
   window.removeEventListener('pointermove', queueOnMove)
 }
 
-/** 继续已暂停的传输任务(会话内断点续传), 失败时提示原因。 */
+/** 重新查看已失败传输任务的原因。 */
+function showTaskError(t: {kind?: string; direction: string; name: string; error?: string}) {
+  showOperationError({
+    title: transferFailTitle(t.kind, t.direction),
+    reason: t.error || '传输失败(未返回具体原因)',
+    target: t.name
+  })
+}
+
+/** 继续已暂停的传输任务(会话内断点续传), 失败时弹窗提示原因。 */
 async function resumeTask(id: string) {
+  const task = transfer.tasks.find((t) => t.id === id)
   try {
     await transfer.resume(id)
   } catch (e) {
-    message.error(String(e))
+    showOpError('继续传输失败', e, task ? {target: task.name} : undefined)
   }
 }
 
@@ -828,7 +867,7 @@ async function revealDownload(t: {localPath?: string}) {
   try {
     await RevealInFolder(t.localPath)
   } catch (e) {
-    message.error(String(e))
+    showOpError('打开文件位置失败', e, {target: t.localPath})
   }
 }
 
@@ -1228,6 +1267,13 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
             class="mt-0.5 truncate text-[10px] text-text-dim"
             :title="t.currentFile"
           >{{ t.currentFile }}</div>
+          <button
+            v-if="t.status === 'failed'"
+            type="button"
+            class="mt-0.5 block w-full truncate text-left text-[10px] text-danger hover:underline"
+            :title="t.error || '查看失败原因'"
+            @click="showTaskError(t)"
+          >失败原因: {{ t.error || '未知错误' }}</button>
         </div>
       </div>
     </div>

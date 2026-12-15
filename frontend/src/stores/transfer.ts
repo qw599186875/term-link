@@ -5,6 +5,7 @@ import {
   TransferResume, onTransferProgress
 } from '@/bridge'
 import type {TransferProgressPayload} from '@/types/events'
+import {showOperationError} from '@/utils/opError'
 
 export interface TransferTask {
   id: string
@@ -41,6 +42,18 @@ export interface TransferHistoryItem {
   createdAt: string
 }
 
+/** 根据传输任务类型/方向生成失败弹窗标题(失败提示与队列重看共用)。 */
+export function transferFailTitle(kind?: string, direction?: string): string {
+  const isUpload = direction === 'upload'
+  switch (kind) {
+    case 'dirDownload': return '下载文件夹失败'
+    case 'dirUpload': return '上传文件夹失败'
+    case 'tarDownload': return '压缩下载失败'
+    case 'tarUpload': return '压缩上传失败'
+    default: return isUpload ? '上传失败' : '下载失败'
+  }
+}
+
 export const useTransferStore = defineStore('transfer', () => {
   const tasks = ref<TransferTask[]>([])
   /** 传输历史(最多 200 条, 最新在前), 由后端落盘。 */
@@ -60,6 +73,7 @@ export const useTransferStore = defineStore('transfer', () => {
 
   function upsert(p: TransferProgressPayload) {
     const i = tasks.value.findIndex((t) => t.id === p.id)
+    const prevStatus = i >= 0 ? tasks.value[i].status : undefined
     // 相邻两次进度事件差分估算速率
     const now = Date.now()
     let speed = 0
@@ -92,6 +106,16 @@ export const useTransferStore = defineStore('transfer', () => {
     }
     if (i >= 0) tasks.value[i] = item
     else tasks.value.unshift(item)
+    // 异步传输失败: 弹窗展示具体失败原因(同一任务只提示一次)
+    if (p.status === 'failed' && prevStatus !== 'failed') {
+      const detail = `远端: ${p.remotePath}` + (p.localPath ? `\n本地: ${p.localPath}` : '')
+      showOperationError({
+        title: transferFailTitle(p.kind, p.direction),
+        reason: p.error || '传输失败(未返回具体原因)',
+        target: p.name,
+        detail
+      })
+    }
     if (['completed', 'failed', 'cancelled'].includes(p.status)) {
       // 3 秒后自动从栏中消失(completed 保留可点开路径, 保留在历史)
       if (p.status === 'completed') return

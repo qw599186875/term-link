@@ -176,22 +176,22 @@ func (m *ConnManager) SftpStreamCopy(ctx context.Context, connID, direction, loc
 	if direction == "upload" {
 		lf, err := os.Open(localPath)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("打开本地文件失败: %w", err)
 		}
 		defer lf.Close()
 		if offset > 0 {
 			if _, err := lf.Seek(offset, io.SeekStart); err != nil {
-				return 0, err
+				return 0, fmt.Errorf("定位本地文件失败: %w", err)
 			}
 		}
 		rf, err := sc.OpenFile(remotePath, streamOpenFlags(offset))
 		if err != nil {
-			return 0, err
+			return 0, sftpFriendlyError(err)
 		}
 		if offset > 0 {
 			if _, err := rf.Seek(offset, io.SeekStart); err != nil {
 				rf.Close()
-				return 0, err
+				return 0, sftpFriendlyError(err)
 			}
 		}
 		defer rf.Close()
@@ -202,7 +202,7 @@ func (m *ConnManager) SftpStreamCopy(ctx context.Context, connID, direction, loc
 			n, rerr := lf.Read(buf)
 			if n > 0 {
 				if _, werr := rf.Write(buf[:n]); werr != nil {
-					return total, werr
+					return total, sftpFriendlyError(werr)
 				}
 				total += int64(n)
 				if err := report(); err != nil {
@@ -213,34 +213,34 @@ func (m *ConnManager) SftpStreamCopy(ctx context.Context, connID, direction, loc
 				break
 			}
 			if rerr != nil {
-				return total, rerr
+				return total, fmt.Errorf("读取本地文件失败: %w", rerr)
 			}
 		}
-		return total, rf.Close()
+		return total, sftpFriendlyError(rf.Close())
 	}
 
 	// download
 	if err := os.MkdirAll(path.Dir(localPath), 0o755); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("创建本地目录失败: %w", err)
 	}
 	lf, err := os.OpenFile(localPath, streamOpenFlags(offset), 0o644)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("创建本地文件失败: %w", err)
 	}
 	defer lf.Close()
 	if offset > 0 {
 		if _, err := lf.Seek(offset, io.SeekStart); err != nil {
-			return 0, err
+			return 0, fmt.Errorf("定位本地文件失败: %w", err)
 		}
 	}
 	rf, err := sc.Open(remotePath)
 	if err != nil {
-		return 0, err
+		return 0, sftpFriendlyError(err)
 	}
 	defer rf.Close()
 	if offset > 0 {
 		if _, err := rf.Seek(offset, io.SeekStart); err != nil {
-			return 0, err
+			return 0, sftpFriendlyError(err)
 		}
 	}
 	for {
@@ -250,7 +250,7 @@ func (m *ConnManager) SftpStreamCopy(ctx context.Context, connID, direction, loc
 		n, rerr := rf.Read(buf)
 		if n > 0 {
 			if _, werr := lf.Write(buf[:n]); werr != nil {
-				return total, werr
+				return total, fmt.Errorf("写入本地文件失败: %w", werr)
 			}
 			total += int64(n)
 			if err := report(); err != nil {
@@ -263,7 +263,7 @@ func (m *ConnManager) SftpStreamCopy(ctx context.Context, connID, direction, loc
 		if rerr != nil {
 			// sftp 读可能返回 io.EOF 之外的正常结尾; 有数据则继续
 			if n == 0 {
-				return total, rerr
+				return total, sftpFriendlyError(rerr)
 			}
 		}
 	}
@@ -427,7 +427,7 @@ func (m *ConnManager) SftpListDir(connID, remotePath string) ([]model.FileEntry,
 	}
 	info, err := sc.ReadDir(remotePath)
 	if err != nil {
-		return nil, err
+		return nil, sftpFriendlyError(err)
 	}
 	out := make([]model.FileEntry, 0, len(info))
 	for _, fi := range info {
@@ -524,13 +524,20 @@ func (m *ConnManager) SftpWriteAll(connID, remotePath string, data []byte) error
 	return f.Close()
 }
 
-// SftpMkdir 新建目录。
+// SftpMkdir 新建目录; 已存在同名项时明确报重名错误。
 func (m *ConnManager) SftpMkdir(connID, remotePath string) error {
 	sc, err := m.GetSFTP(connID)
 	if err != nil {
 		return err
 	}
-	return sc.Mkdir(remotePath)
+	// 先检查同名项, 避免服务端只返回笼统的 Failure; 断链/无权限等由后续 Mkdir 统一报错。
+	if _, lerr := sc.Lstat(remotePath); lerr == nil {
+		return errors.New("目标已存在同名文件或目录: " + path.Base(remotePath))
+	}
+	if err := sc.Mkdir(remotePath); err != nil {
+		return sftpFriendlyError(err)
+	}
+	return nil
 }
 
 // SftpMkdirAll 递归创建远端目录(已存在不报错), 供目录上传重建层级使用。
@@ -542,13 +549,22 @@ func (m *ConnManager) SftpMkdirAll(connID, remotePath string) error {
 	return sc.MkdirAll(remotePath)
 }
 
-// SftpRename 重命名/移动。
+// SftpRename 重命名/移动; 目标已存在同名项时拦截并报重名错误, 避免静默覆盖原文件。
 func (m *ConnManager) SftpRename(connID, oldPath, newPath string) error {
 	sc, err := m.GetSFTP(connID)
 	if err != nil {
 		return err
 	}
-	return sc.Rename(oldPath, newPath)
+	if oldPath == newPath {
+		return nil
+	}
+	if _, lerr := sc.Lstat(newPath); lerr == nil {
+		return errors.New("目标已存在同名文件或目录: " + path.Base(newPath))
+	}
+	if err := sc.Rename(oldPath, newPath); err != nil {
+		return sftpFriendlyError(err)
+	}
+	return nil
 }
 
 // SftpChmod 修改权限(mode 八进制)。
@@ -569,21 +585,21 @@ func (m *ConnManager) SftpDelete(connID, remotePath string) error {
 	}
 	fi, err := sc.Lstat(remotePath)
 	if err != nil {
-		return err
+		return sftpFriendlyError(err)
 	}
 	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return sc.Remove(remotePath)
+		return sftpFriendlyError(sc.Remove(remotePath))
 	}
 	entries, err := sc.ReadDir(remotePath)
 	if err != nil {
-		return err
+		return sftpFriendlyError(err)
 	}
 	for _, e := range entries {
 		if err := m.SftpDelete(connID, path.Join(remotePath, e.Name())); err != nil {
 			return err
 		}
 	}
-	return sc.RemoveDirectory(remotePath)
+	return sftpFriendlyError(sc.RemoveDirectory(remotePath))
 }
 
 // SftpRemoveQuiet 删除远端文件, 不存在或删除失败都不影响主流程, 用于清理临时压缩包。
@@ -603,7 +619,7 @@ func (m *ConnManager) SftpStat(connID, remotePath string) (*model.FileEntry, err
 	}
 	fi, err := sc.Lstat(remotePath)
 	if err != nil {
-		return nil, err
+		return nil, sftpFriendlyError(err)
 	}
 	e := entryFromInfo(sc, remotePath, path.Base(remotePath), fi)
 	if h := m.get(connID); h != nil {
@@ -629,7 +645,7 @@ func (m *ConnManager) SftpWalkFiles(connID, remoteRoot string) ([]model.RemoteFi
 		}
 		entries, err := sc.ReadDir(abs)
 		if err != nil {
-			return err
+			return sftpFriendlyError(err)
 		}
 		for _, fi := range entries {
 			name := fi.Name()
@@ -689,7 +705,7 @@ func (m *ConnManager) SftpChmodEx(connID, remotePath, mode string, recursive, in
 	}
 	cmd += mode + " -- " + shellQuote(clean)
 	if _, err := m.RunRemote(connID, cmd, elevated); err != nil {
-		return fmt.Errorf("修改权限失败: %w", err)
+		return errors.New(remoteCommandReason(err))
 	}
 	if inherit {
 		if err := m.setDirSetgid(connID, clean, recursive, elevated); err != nil {
@@ -734,7 +750,7 @@ func (m *ConnManager) SftpChownEx(connID, remotePath, user, group string, recurs
 	}
 	cmd += "-- " + shellQuote(spec) + " " + shellQuote(clean)
 	if _, err := m.RunRemote(connID, cmd, elevated); err != nil {
-		return fmt.Errorf("修改归属失败: %w", err)
+		return errors.New(remoteCommandReason(err))
 	}
 	if inherit {
 		if err := m.setDirSetgid(connID, clean, recursive, elevated); err != nil {
@@ -753,7 +769,7 @@ func (m *ConnManager) setDirSetgid(connID, clean string, recursive, elevated boo
 		cmd = "chmod g+s -- " + shellQuote(clean)
 	}
 	if _, err := m.RunRemote(connID, cmd, elevated); err != nil {
-		return fmt.Errorf("设置目录组继承失败: %w", err)
+		return fmt.Errorf("设置目录组继承失败: %s", remoteCommandReason(err))
 	}
 	return nil
 }
@@ -785,7 +801,7 @@ func (m *ConnManager) SftpDeleteFast(connID, remotePath, confirm string) error {
 	}
 	elevated := h.elevSftp && h.elevMode == modeSudo
 	if _, err := m.RunRemote(connID, "rm -rf -- "+shellQuote(clean), elevated); err != nil {
-		return fmt.Errorf("快速删除失败: %w", err)
+		return errors.New(remoteCommandReason(err))
 	}
 	return nil
 }

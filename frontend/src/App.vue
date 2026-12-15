@@ -6,6 +6,7 @@ import {
 } from 'naive-ui'
 import AppShell from '@/components/layout/AppShell.vue'
 import PromptDialog from '@/components/common/PromptDialog.vue'
+import OperationErrorDialog from '@/components/common/OperationErrorDialog.vue'
 import {useUiStore} from '@/stores/ui'
 import {useEditorStore} from '@/stores/editor'
 import {buildNaiveOverrides} from '@/theme'
@@ -54,6 +55,7 @@ useNativeFileDrop()
           <AppShell/>
         </n-dialog-provider>
         <PromptDialog ref="promptRef"/>
+        <OperationErrorDialog/>
       </n-message-provider>
     </n-config-provider>
   </div>
