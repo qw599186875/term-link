@@ -406,21 +406,35 @@ async function onDropInto(folderId: string, ev: Event) {
   if (!id) return
   const kind = payload.type === 'session' ? 'session' : payload.type === 'session-folder' ? 'folder' : ''
   if (!kind) return
-  if (kind === 'session') {
-    const list = (sessionStore.sessions as Session[]).map((s) =>
-      s.id === id ? model.SessionConfig.createFrom({...s, parentFolderId: folderId || undefined}) : s
-    )
-    const paths = deriveFolderPaths(sessionStore.folders as Folder[])
-    await SaveSessions(reconcileLeafPaths(list, paths))
-    void sessionStore.refreshSessions()
-  } else {
-    if (id === folderId || collectSubtreeIds(sessionStore.folders as Folder[], id).has(folderId)) return
-    const list = (sessionStore.folders as Folder[]).map((f) =>
-      f.id === id ? {...f, parentFolderId: folderId || undefined} : f
-    )
-    const reconciled = reconcileFolderPaths(list)
-    await SaveFolders(reconciled)
-    void sessionStore.refreshFolders()
+  try {
+    if (kind === 'session') {
+      const moved = sessionStore.sessionById(id)
+      if (!moved || (moved.parentFolderId || '') === (folderId || '')) return
+      const list = (sessionStore.sessions as Session[]).map((s) =>
+        s.id === id ? model.SessionConfig.createFrom({...s, parentFolderId: folderId || undefined}) : s
+      )
+      const paths = deriveFolderPaths(sessionStore.folders as Folder[])
+      await SaveSessions(reconcileLeafPaths(list, paths))
+      await sessionStore.refreshSessions()
+      message.success(`已移动会话「${moved.name}」`)
+    } else {
+      if (id === folderId) return
+      if (collectSubtreeIds(sessionStore.folders as Folder[], id).has(folderId)) {
+        message.warning('不能移动到自身或子文件夹下')
+        return
+      }
+      const moved = sessionStore.folderById(id)
+      if (!moved || (moved.parentFolderId || '') === (folderId || '')) return
+      const list = (sessionStore.folders as Folder[]).map((f) =>
+        f.id === id ? {...f, parentFolderId: folderId || undefined} : f
+      )
+      const reconciled = reconcileFolderPaths(list)
+      await SaveFolders(reconciled)
+      await sessionStore.refreshFolders()
+      message.success(`已移动文件夹「${moved.name}」`)
+    }
+  } catch (e) {
+    message.error(`移动失败: ${e instanceof Error ? e.message : String(e)}`)
   }
 }
 </script>

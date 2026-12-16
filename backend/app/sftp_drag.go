@@ -5,6 +5,8 @@ import (
 	"io"
 	"strings"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
 	"termlink/backend/model"
 	"termlink/backend/sftpdrag"
 	"termlink/backend/sshx"
@@ -45,5 +47,6 @@ func (a *App) SftpBeginDragOut(connID, remotePath, name string) error {
 		ConnID:     connID,
 		RemotePath: remotePath,
 		Name:       name,
+		RunOnUI:    func(fn func()) { application.InvokeSync(fn) },
 	})
 }

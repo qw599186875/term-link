@@ -62,6 +62,9 @@ type Request struct {
 	ConnID     string
 	RemotePath string
 	Name       string
+	// RunOnUI 把回调派发到拥有窗口与消息循环的 UI 主线程执行(Windows OLE 拖放要求)。
+	// 为空时退化为在独立锁定的 OS 线程上执行(仅用于非 Wails 环境/测试)。
+	RunOnUI func(func())
 }
 
 // BuildManifest 根据远端路径生成拖出清单。

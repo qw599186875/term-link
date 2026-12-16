@@ -16,7 +16,7 @@ func DragOut(req Request) error {
 	slog.Info("sftpdrag: 拖出清单就绪",
 		"conn", req.ConnID, "root", m.RootRemotePath, "name", m.RootName,
 		"files", m.FileCount, "dirs", m.DirCount, "bytes", m.TotalBytes)
-	if err := startNativeDrag(m, req.FS, req.ConnID); err != nil {
+	if err := startNativeDrag(m, req.FS, req.ConnID, req.RunOnUI); err != nil {
 		slog.Error("sftpdrag: 原生拖放失败", "root", m.RootRemotePath, "err", err)
 		return fmt.Errorf("拖拽下载失败: %w", err)
 	}
