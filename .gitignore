@@ -44,5 +44,6 @@ Thumbs.db
 # AI temp docs
 ai-temp/
 
-# 源码静态数据(避免被上面的运行时 data/ 规则忽略)
+# 源码静态数据/数据工作台组件(避免被上面的运行时 data/ 规则忽略)
 !frontend/src/data/
+!frontend/src/components/data/

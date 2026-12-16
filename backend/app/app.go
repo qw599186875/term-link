@@ -18,6 +18,7 @@ import (
 	"termlink/backend/model"
 	"termlink/backend/serialx"
 	"termlink/backend/serversx"
+	"termlink/backend/sqlx"
 	"termlink/backend/sshx"
 	"termlink/backend/store"
 	"termlink/backend/telnetx"
@@ -45,6 +46,8 @@ type App struct {
 	editorWin *editorWindowManager
 	// forwards 网络工具中的本机端口转发管理。
 	forwards *netForwardManager
+	// sql 数据库(SQL)大类连接管理。
+	sql *sqlx.Manager
 }
 
 // New 创建应用实例(组装全部服务)。
@@ -86,6 +89,7 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	// 独立编辑窗口: 单进程原生多窗口, 共享同一套连接/文本读写与全局设置。
 	a.editorWin = newEditorWindowManager()
 	a.forwards = newNetForwardManager()
+	a.sql = sqlx.NewManager()
 	if km, err := keysx.NewManager(st.ConfigDir(), filepath.Join(st.DataDir(), sshx.KnownHostsFile)); err == nil {
 		a.keys = km
 	}
@@ -113,3 +117,10 @@ func (a *App) SSH() *sshx.ConnManager { return a.ssh }
 
 // Keys 暴露密钥管理器。
 func (a *App) Keys() *keysx.Manager { return a.keys }
+
+// ShutdownDataServices 关闭数据库/NoSQL/消息队列等长连接资源(应用退出时调用)。
+func (a *App) ShutdownDataServices() {
+	if a.sql != nil {
+		a.sql.CloseAll()
+	}
+}

@@ -6,12 +6,14 @@ import FtpView from '@/components/ftp/FtpView.vue'
 import RdpView from '@/components/rdp/RdpView.vue'
 import ExternalEditPane from '@/components/editor/ExternalEditPane.vue'
 import ExternalPaneView from '@/components/tab/ExternalPaneView.vue'
+import DatabaseWorkbench from '@/components/data/DatabaseWorkbench.vue'
+import {dataFamilyOf} from '@/utils/dataProtocols'
 import type {TabPane} from '@/stores/tab'
 
 const props = defineProps<{pane: TabPane; active: boolean; hideSidePanel?: boolean}>()
 
-/** 窗格视图类型: term=终端族 | sftp/ftp/rdp=专有视图 | editor=远程编辑器 | ext=外部/待接入 */
-const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'editor' | 'ext'>(() => {
+/** 窗格视图类型: term=终端族 | sftp/ftp/rdp=专有视图 | editor=远程编辑器 | data=数据工作台 | ext=外部/待接入 */
+const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'editor' | 'data' | 'ext'>(() => {
   const p = props.pane
   if (p.kind === 'editor') return 'editor'
   if (p.kind === 'sftp') return 'sftp'
@@ -21,7 +23,8 @@ const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'editor' | 'ext'>(() => 
     if (pr === 'ssh' || pr === 'telnet' || pr === 'serial') return 'term'
     if (pr === 'ftp') return 'ftp'
     if (pr === 'rdp') return 'rdp'
-    return 'ext' // vnc/sftp/mosh/…
+    if (dataFamilyOf(pr) === 'sql') return 'data'
+    return 'ext' // vnc/mosh/nosql/mq/…
   }
   return 'ext'
 })
@@ -33,5 +36,6 @@ const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'editor' | 'ext'>(() => 
   <ExternalEditPane v-else-if="view === 'editor'" :pane="pane"/>
   <FtpView v-else-if="view === 'ftp'" :pane="pane"/>
   <RdpView v-else-if="view === 'rdp'" :pane="pane"/>
+  <DatabaseWorkbench v-else-if="view === 'data'" :pane="pane" :active="active"/>
   <ExternalPaneView v-else :pane="pane"/>
 </template>

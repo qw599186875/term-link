@@ -154,6 +154,22 @@ func (a *App) encryptSensitive(s *model.SessionConfig) error {
 			return err
 		}
 	}
+	// ExtraSecrets 逐值加密并生成新 map, 避免修改 store 内部共享的 map。
+	if len(s.ExtraSecrets) > 0 {
+		out := make(map[string]string, len(s.ExtraSecrets))
+		for k, v := range s.ExtraSecrets {
+			if v == "" {
+				out[k] = ""
+				continue
+			}
+			enc, err := a.crypto.EncryptField(v)
+			if err != nil {
+				return err
+			}
+			out[k] = enc
+		}
+		s.ExtraSecrets = out
+	}
 	return nil
 }
 
@@ -178,6 +194,22 @@ func (a *App) decryptSensitive(s *model.SessionConfig) error {
 		if s.ElevatePassword, err = a.crypto.DecryptField(s.ElevatePassword); err != nil {
 			return err
 		}
+	}
+	// ExtraSecrets 逐值解密并生成新 map, 避免把明文写回 store 内部共享的 map。
+	if len(s.ExtraSecrets) > 0 {
+		out := make(map[string]string, len(s.ExtraSecrets))
+		for k, v := range s.ExtraSecrets {
+			if v == "" {
+				out[k] = ""
+				continue
+			}
+			plain, err := a.crypto.DecryptField(v)
+			if err != nil {
+				return err
+			}
+			out[k] = plain
+		}
+		s.ExtraSecrets = out
 	}
 	return nil
 }

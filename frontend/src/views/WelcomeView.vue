@@ -8,6 +8,7 @@ import {useMessage} from 'naive-ui'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {uid} from '@/utils/uid'
+import {protocolMeta} from '@/utils/protocol'
 
 const session = useSessionStore()
 const tabStore = useTabStore()
@@ -22,13 +23,8 @@ function startLocal(shell: string) {
   })
 }
 
-const protoColor: Record<string, string> = {
-  ssh: '#2DD4BF',
-  telnet: '#60A5FA',
-  rdp: '#F87171',
-  vnc: '#FBBF24',
-  serial: '#7C5CFF',
-  ftp: '#34D399'
+function protoColor(protocol: string): string {
+  return protocolMeta(protocol).color
 }
 
 const recent = computed(() =>
@@ -127,7 +123,7 @@ function tip(name: string) {
         >
           <span
             class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
-            :style="{background: (protoColor[r.protocol] || '#3D8BFF') + '22', color: protoColor[r.protocol] || '#3D8BFF'}"
+            :style="{background: protoColor(r.protocol) + '22', color: protoColor(r.protocol)}"
           >
             <Terminal :size="15"/>
           </span>

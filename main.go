@@ -55,6 +55,7 @@ func main() {
 		},
 		OnShutdown: func() {
 			core.ShutdownExternalEdits()
+			core.ShutdownDataServices()
 		},
 	})
 

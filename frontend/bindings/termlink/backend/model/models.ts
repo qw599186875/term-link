@@ -2123,9 +2123,14 @@ export class SessionConfig {
     "proxySessionId"?: string;
 
     /**
-     * Extra 协议专属扩展参数(串口参数等), 任意 string→string, 原样往返持久化。
+     * Extra 协议专属扩展参数(串口参数、数据库/NoSQL/MQ 连接参数等), 任意 string→string, 原样往返持久化。
      */
     "extra"?: { [_ in string]?: string };
+
+    /**
+     * ExtraSecrets 高级属性中的敏感键值(Token/API Secret/管理密码等), 加解密规则与 Password 一致。
+     */
+    "extraSecrets"?: { [_ in string]?: string };
     "createdAt": string;
     "updatedAt": string;
 
@@ -2255,33 +2260,37 @@ export class SessionConfig {
      */
     static createFrom($$source: any = {}): SessionConfig {
         const $$createField17_0 = $$createType30;
-        const $$createField24_0 = $$createType32;
-        const $$createField33_0 = $$createType29;
-        const $$createField34_0 = $$createType34;
-        const $$createField35_0 = $$createType29;
+        const $$createField18_0 = $$createType30;
+        const $$createField25_0 = $$createType32;
+        const $$createField34_0 = $$createType29;
+        const $$createField35_0 = $$createType34;
         const $$createField36_0 = $$createType29;
-        const $$createField37_0 = $$createType35;
+        const $$createField37_0 = $$createType29;
+        const $$createField38_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("extra" in $$parsedSource) {
             $$parsedSource["extra"] = $$createField17_0($$parsedSource["extra"]);
         }
+        if ("extraSecrets" in $$parsedSource) {
+            $$parsedSource["extraSecrets"] = $$createField18_0($$parsedSource["extraSecrets"]);
+        }
         if ("loginScripts" in $$parsedSource) {
-            $$parsedSource["loginScripts"] = $$createField24_0($$parsedSource["loginScripts"]);
+            $$parsedSource["loginScripts"] = $$createField25_0($$parsedSource["loginScripts"]);
         }
         if ("quickFolders" in $$parsedSource) {
-            $$parsedSource["quickFolders"] = $$createField33_0($$parsedSource["quickFolders"]);
+            $$parsedSource["quickFolders"] = $$createField34_0($$parsedSource["quickFolders"]);
         }
         if ("quickItems" in $$parsedSource) {
-            $$parsedSource["quickItems"] = $$createField34_0($$parsedSource["quickItems"]);
+            $$parsedSource["quickItems"] = $$createField35_0($$parsedSource["quickItems"]);
         }
         if ("monitorPinnedProcesses" in $$parsedSource) {
-            $$parsedSource["monitorPinnedProcesses"] = $$createField35_0($$parsedSource["monitorPinnedProcesses"]);
+            $$parsedSource["monitorPinnedProcesses"] = $$createField36_0($$parsedSource["monitorPinnedProcesses"]);
         }
         if ("monitorPinnedServices" in $$parsedSource) {
-            $$parsedSource["monitorPinnedServices"] = $$createField36_0($$parsedSource["monitorPinnedServices"]);
+            $$parsedSource["monitorPinnedServices"] = $$createField37_0($$parsedSource["monitorPinnedServices"]);
         }
         if ("monitorTablePins" in $$parsedSource) {
-            $$parsedSource["monitorTablePins"] = $$createField37_0($$parsedSource["monitorTablePins"]);
+            $$parsedSource["monitorTablePins"] = $$createField38_0($$parsedSource["monitorTablePins"]);
         }
         return new SessionConfig($$parsedSource as Partial<SessionConfig>);
     }
@@ -2563,6 +2572,807 @@ export class SftpTextFile {
 }
 
 /**
+ * SqlCell 结果单元格; IsNull 表示 SQL NULL, IsBinary 表示二进制以 base64 展示。
+ */
+export class SqlCell {
+    "value": string;
+    "isNull"?: boolean;
+    "isBinary"?: boolean;
+    "truncated"?: boolean;
+
+    /** Creates a new SqlCell instance. */
+    constructor($$source: Partial<SqlCell> = {}) {
+        if (!("value" in $$source)) {
+            this["value"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlCell instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlCell {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlCell($$parsedSource as Partial<SqlCell>);
+    }
+}
+
+/**
+ * SqlColumn 表/视图列元数据。
+ */
+export class SqlColumn {
+    "name": string;
+    "dataType": string;
+    "nullable": boolean;
+    "defaultValue"?: string;
+    "isPrimaryKey"?: boolean;
+    "autoIncrement"?: boolean;
+    "comment"?: string;
+    "extra"?: string;
+    "ordinal": number;
+
+    /** Creates a new SqlColumn instance. */
+    constructor($$source: Partial<SqlColumn> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("dataType" in $$source)) {
+            this["dataType"] = "";
+        }
+        if (!("nullable" in $$source)) {
+            this["nullable"] = false;
+        }
+        if (!("ordinal" in $$source)) {
+            this["ordinal"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlColumn instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlColumn {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlColumn($$parsedSource as Partial<SqlColumn>);
+    }
+}
+
+/**
+ * SqlConnectRequest 数据库连接/测试请求。
+ * SessionID 非空时(实际连接)由后端按会话解析凭据; 测试连接(草稿)由前端传入完整参数。
+ */
+export class SqlConnectRequest {
+    "sessionId"?: string;
+    "protocol": string;
+    "host": string;
+    "port": number;
+    "username": string;
+    "password"?: string;
+    "extra"?: { [_ in string]?: string };
+    "extraSecrets"?: { [_ in string]?: string };
+    "timeoutSecs"?: number;
+
+    /** Creates a new SqlConnectRequest instance. */
+    constructor($$source: Partial<SqlConnectRequest> = {}) {
+        if (!("protocol" in $$source)) {
+            this["protocol"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("username" in $$source)) {
+            this["username"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlConnectRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlConnectRequest {
+        const $$createField6_0 = $$createType30;
+        const $$createField7_0 = $$createType30;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("extra" in $$parsedSource) {
+            $$parsedSource["extra"] = $$createField6_0($$parsedSource["extra"]);
+        }
+        if ("extraSecrets" in $$parsedSource) {
+            $$parsedSource["extraSecrets"] = $$createField7_0($$parsedSource["extraSecrets"]);
+        }
+        return new SqlConnectRequest($$parsedSource as Partial<SqlConnectRequest>);
+    }
+}
+
+/**
+ * SqlDatabase 数据库(或实例内的数据库列表项)。
+ */
+export class SqlDatabase {
+    "name": string;
+    "charset"?: string;
+    "collation"?: string;
+    "comment"?: string;
+
+    /** Creates a new SqlDatabase instance. */
+    constructor($$source: Partial<SqlDatabase> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlDatabase instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlDatabase {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlDatabase($$parsedSource as Partial<SqlDatabase>);
+    }
+}
+
+/**
+ * SqlIndex 索引元数据。
+ */
+export class SqlIndex {
+    "name": string;
+    "columns": string[];
+    "unique"?: boolean;
+    "primary"?: boolean;
+    "type"?: string;
+
+    /** Creates a new SqlIndex instance. */
+    constructor($$source: Partial<SqlIndex> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlIndex instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlIndex {
+        const $$createField1_0 = $$createType29;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField1_0($$parsedSource["columns"]);
+        }
+        return new SqlIndex($$parsedSource as Partial<SqlIndex>);
+    }
+}
+
+/**
+ * SqlObject 数据库对象(table/view/function/procedure/trigger/event)。
+ */
+export class SqlObject {
+    "name": string;
+    "type": string;
+    "schema"?: string;
+    "database"?: string;
+    "comment"?: string;
+    "extra"?: string;
+
+    /** Creates a new SqlObject instance. */
+    constructor($$source: Partial<SqlObject> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlObject instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlObject {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlObject($$parsedSource as Partial<SqlObject>);
+    }
+}
+
+/**
+ * SqlObjectDefinition 视图/函数/存储过程/触发器/事件的定义文本。
+ */
+export class SqlObjectDefinition {
+    "database"?: string;
+    "schema"?: string;
+    "name": string;
+    "type": string;
+    "definition"?: string;
+    "supported": boolean;
+    "message"?: string;
+
+    /** Creates a new SqlObjectDefinition instance. */
+    constructor($$source: Partial<SqlObjectDefinition> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+        if (!("supported" in $$source)) {
+            this["supported"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlObjectDefinition instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlObjectDefinition {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlObjectDefinition($$parsedSource as Partial<SqlObjectDefinition>);
+    }
+}
+
+/**
+ * SqlObjectList 对象列表结果; Supported=false 表示当前数据库不支持该对象类型。
+ */
+export class SqlObjectList {
+    "objects": SqlObject[];
+    "supported": boolean;
+    "message"?: string;
+
+    /** Creates a new SqlObjectList instance. */
+    constructor($$source: Partial<SqlObjectList> = {}) {
+        if (!("objects" in $$source)) {
+            this["objects"] = [];
+        }
+        if (!("supported" in $$source)) {
+            this["supported"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlObjectList instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlObjectList {
+        const $$createField0_0 = $$createType37;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("objects" in $$parsedSource) {
+            $$parsedSource["objects"] = $$createField0_0($$parsedSource["objects"]);
+        }
+        return new SqlObjectList($$parsedSource as Partial<SqlObjectList>);
+    }
+}
+
+/**
+ * SqlPreviewStatement 预览/执行的单条 SQL 与参数展示值。
+ */
+export class SqlPreviewStatement {
+    "action": string;
+    "sql": string;
+    "args"?: string[];
+
+    /** Creates a new SqlPreviewStatement instance. */
+    constructor($$source: Partial<SqlPreviewStatement> = {}) {
+        if (!("action" in $$source)) {
+            this["action"] = "";
+        }
+        if (!("sql" in $$source)) {
+            this["sql"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlPreviewStatement instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlPreviewStatement {
+        const $$createField2_0 = $$createType29;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("args" in $$parsedSource) {
+            $$parsedSource["args"] = $$createField2_0($$parsedSource["args"]);
+        }
+        return new SqlPreviewStatement($$parsedSource as Partial<SqlPreviewStatement>);
+    }
+}
+
+/**
+ * SqlQueryRequest SQL 编辑器执行请求。
+ */
+export class SqlQueryRequest {
+    "database"?: string;
+    "sql": string;
+    "maxRows"?: number;
+    "confirmWrite"?: boolean;
+    "timeoutSecs"?: number;
+
+    /** Creates a new SqlQueryRequest instance. */
+    constructor($$source: Partial<SqlQueryRequest> = {}) {
+        if (!("sql" in $$source)) {
+            this["sql"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlQueryRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlQueryRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlQueryRequest($$parsedSource as Partial<SqlQueryRequest>);
+    }
+}
+
+/**
+ * SqlQueryResult 多语句执行结果; NeedsConfirm=true 时未执行, Preview 为待确认的写/DDL 语句。
+ */
+export class SqlQueryResult {
+    "results"?: SqlStatementResult[];
+    "needsConfirm"?: boolean;
+    "preview"?: string;
+    "elapsedMs": number;
+
+    /** Creates a new SqlQueryResult instance. */
+    constructor($$source: Partial<SqlQueryResult> = {}) {
+        if (!("elapsedMs" in $$source)) {
+            this["elapsedMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlQueryResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlQueryResult {
+        const $$createField0_0 = $$createType39;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("results" in $$parsedSource) {
+            $$parsedSource["results"] = $$createField0_0($$parsedSource["results"]);
+        }
+        return new SqlQueryResult($$parsedSource as Partial<SqlQueryResult>);
+    }
+}
+
+/**
+ * SqlResultColumn 结果集列信息。
+ */
+export class SqlResultColumn {
+    "name": string;
+    "dataType"?: string;
+    "isPrimaryKey"?: boolean;
+    "autoIncrement"?: boolean;
+    "editable"?: boolean;
+    "nullable"?: boolean;
+
+    /** Creates a new SqlResultColumn instance. */
+    constructor($$source: Partial<SqlResultColumn> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlResultColumn instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlResultColumn {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlResultColumn($$parsedSource as Partial<SqlResultColumn>);
+    }
+}
+
+/**
+ * SqlRowChange 表格可视化编辑的单行变更(insert/update/delete)。
+ */
+export class SqlRowChange {
+    "action": string;
+    "key"?: { [_ in string]?: SqlCell };
+    "values"?: { [_ in string]?: SqlCell };
+
+    /** Creates a new SqlRowChange instance. */
+    constructor($$source: Partial<SqlRowChange> = {}) {
+        if (!("action" in $$source)) {
+            this["action"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlRowChange instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlRowChange {
+        const $$createField1_0 = $$createType41;
+        const $$createField2_0 = $$createType41;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("key" in $$parsedSource) {
+            $$parsedSource["key"] = $$createField1_0($$parsedSource["key"]);
+        }
+        if ("values" in $$parsedSource) {
+            $$parsedSource["values"] = $$createField2_0($$parsedSource["values"]);
+        }
+        return new SqlRowChange($$parsedSource as Partial<SqlRowChange>);
+    }
+}
+
+/**
+ * SqlSchema 模式(schema / owner)。
+ */
+export class SqlSchema {
+    "name": string;
+
+    /** Creates a new SqlSchema instance. */
+    constructor($$source: Partial<SqlSchema> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlSchema instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlSchema {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlSchema($$parsedSource as Partial<SqlSchema>);
+    }
+}
+
+/**
+ * SqlStatementResult 单条语句执行结果。
+ */
+export class SqlStatementResult {
+    "statement": string;
+
+    /**
+     * query|write|ddl|other
+     */
+    "kind": string;
+    "columns"?: SqlResultColumn[];
+    "rows"?: SqlCell[][];
+    "rowCount": number;
+    "truncated"?: boolean;
+    "affectedRows"?: number;
+    "elapsedMs": number;
+    "message"?: string;
+
+    /** Creates a new SqlStatementResult instance. */
+    constructor($$source: Partial<SqlStatementResult> = {}) {
+        if (!("statement" in $$source)) {
+            this["statement"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("rowCount" in $$source)) {
+            this["rowCount"] = 0;
+        }
+        if (!("elapsedMs" in $$source)) {
+            this["elapsedMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlStatementResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlStatementResult {
+        const $$createField2_0 = $$createType43;
+        const $$createField3_0 = $$createType45;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField2_0($$parsedSource["columns"]);
+        }
+        if ("rows" in $$parsedSource) {
+            $$parsedSource["rows"] = $$createField3_0($$parsedSource["rows"]);
+        }
+        return new SqlStatementResult($$parsedSource as Partial<SqlStatementResult>);
+    }
+}
+
+/**
+ * SqlTableChangeRequest 表格数据提交请求(需先预览确认, 再以 Apply=确认提交时由前端重新发送 Changes)。
+ */
+export class SqlTableChangeRequest {
+    "database"?: string;
+    "schema"?: string;
+    "table": string;
+    "changes": SqlRowChange[];
+    "timeoutSecs"?: number;
+
+    /** Creates a new SqlTableChangeRequest instance. */
+    constructor($$source: Partial<SqlTableChangeRequest> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("changes" in $$source)) {
+            this["changes"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlTableChangeRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlTableChangeRequest {
+        const $$createField3_0 = $$createType47;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("changes" in $$parsedSource) {
+            $$parsedSource["changes"] = $$createField3_0($$parsedSource["changes"]);
+        }
+        return new SqlTableChangeRequest($$parsedSource as Partial<SqlTableChangeRequest>);
+    }
+}
+
+/**
+ * SqlTableChangeResult 表格数据变更预览或应用结果。
+ */
+export class SqlTableChangeResult {
+    "preview": string;
+    "statements": SqlPreviewStatement[];
+    "affectedRows"?: number;
+    "applied"?: boolean;
+    "message"?: string;
+
+    /** Creates a new SqlTableChangeResult instance. */
+    constructor($$source: Partial<SqlTableChangeResult> = {}) {
+        if (!("preview" in $$source)) {
+            this["preview"] = "";
+        }
+        if (!("statements" in $$source)) {
+            this["statements"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlTableChangeResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlTableChangeResult {
+        const $$createField1_0 = $$createType49;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("statements" in $$parsedSource) {
+            $$parsedSource["statements"] = $$createField1_0($$parsedSource["statements"]);
+        }
+        return new SqlTableChangeResult($$parsedSource as Partial<SqlTableChangeResult>);
+    }
+}
+
+/**
+ * SqlTableDataRequest 表数据分页浏览请求。
+ */
+export class SqlTableDataRequest {
+    "database"?: string;
+    "schema"?: string;
+    "table": string;
+    "page"?: number;
+    "pageSize"?: number;
+    "where"?: string;
+    "orderBy"?: string;
+    "orderDir"?: string;
+    "timeoutSecs"?: number;
+
+    /** Creates a new SqlTableDataRequest instance. */
+    constructor($$source: Partial<SqlTableDataRequest> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlTableDataRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlTableDataRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlTableDataRequest($$parsedSource as Partial<SqlTableDataRequest>);
+    }
+}
+
+/**
+ * SqlTableDataResult 表数据分页结果。
+ */
+export class SqlTableDataResult {
+    "database"?: string;
+    "schema"?: string;
+    "table": string;
+    "columns": SqlResultColumn[];
+    "rows": SqlCell[][];
+    "primaryKeys"?: string[];
+    "keyColumns"?: string[];
+    "editable": boolean;
+    "readonlyReason"?: string;
+    "total": number;
+    "page": number;
+    "pageSize": number;
+    "elapsedMs": number;
+
+    /** Creates a new SqlTableDataResult instance. */
+    constructor($$source: Partial<SqlTableDataResult> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+        if (!("rows" in $$source)) {
+            this["rows"] = [];
+        }
+        if (!("editable" in $$source)) {
+            this["editable"] = false;
+        }
+        if (!("total" in $$source)) {
+            this["total"] = 0;
+        }
+        if (!("page" in $$source)) {
+            this["page"] = 0;
+        }
+        if (!("pageSize" in $$source)) {
+            this["pageSize"] = 0;
+        }
+        if (!("elapsedMs" in $$source)) {
+            this["elapsedMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlTableDataResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlTableDataResult {
+        const $$createField3_0 = $$createType43;
+        const $$createField4_0 = $$createType45;
+        const $$createField5_0 = $$createType29;
+        const $$createField6_0 = $$createType29;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField3_0($$parsedSource["columns"]);
+        }
+        if ("rows" in $$parsedSource) {
+            $$parsedSource["rows"] = $$createField4_0($$parsedSource["rows"]);
+        }
+        if ("primaryKeys" in $$parsedSource) {
+            $$parsedSource["primaryKeys"] = $$createField5_0($$parsedSource["primaryKeys"]);
+        }
+        if ("keyColumns" in $$parsedSource) {
+            $$parsedSource["keyColumns"] = $$createField6_0($$parsedSource["keyColumns"]);
+        }
+        return new SqlTableDataResult($$parsedSource as Partial<SqlTableDataResult>);
+    }
+}
+
+/**
+ * SqlTableMeta 表结构详情。
+ */
+export class SqlTableMeta {
+    "database"?: string;
+    "schema"?: string;
+    "table": string;
+    "comment"?: string;
+    "columns": SqlColumn[];
+    "primaryKeys"?: string[];
+    "indexes"?: SqlIndex[];
+    "triggers"?: SqlTrigger[];
+    "ddl"?: string;
+
+    /** Creates a new SqlTableMeta instance. */
+    constructor($$source: Partial<SqlTableMeta> = {}) {
+        if (!("table" in $$source)) {
+            this["table"] = "";
+        }
+        if (!("columns" in $$source)) {
+            this["columns"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlTableMeta instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlTableMeta {
+        const $$createField4_0 = $$createType51;
+        const $$createField5_0 = $$createType29;
+        const $$createField6_0 = $$createType53;
+        const $$createField7_0 = $$createType55;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("columns" in $$parsedSource) {
+            $$parsedSource["columns"] = $$createField4_0($$parsedSource["columns"]);
+        }
+        if ("primaryKeys" in $$parsedSource) {
+            $$parsedSource["primaryKeys"] = $$createField5_0($$parsedSource["primaryKeys"]);
+        }
+        if ("indexes" in $$parsedSource) {
+            $$parsedSource["indexes"] = $$createField6_0($$parsedSource["indexes"]);
+        }
+        if ("triggers" in $$parsedSource) {
+            $$parsedSource["triggers"] = $$createField7_0($$parsedSource["triggers"]);
+        }
+        return new SqlTableMeta($$parsedSource as Partial<SqlTableMeta>);
+    }
+}
+
+/**
+ * SqlTestResult 数据库连接测试结果(步骤与 SSH 测试保持同一展示结构)。
+ */
+export class SqlTestResult {
+    "ok": boolean;
+    "steps"?: TestConnStep[];
+    "serverVersion"?: string;
+    "durationMs": number;
+    "message"?: string;
+
+    /** Creates a new SqlTestResult instance. */
+    constructor($$source: Partial<SqlTestResult> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlTestResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlTestResult {
+        const $$createField1_0 = $$createType57;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("steps" in $$parsedSource) {
+            $$parsedSource["steps"] = $$createField1_0($$parsedSource["steps"]);
+        }
+        return new SqlTestResult($$parsedSource as Partial<SqlTestResult>);
+    }
+}
+
+/**
+ * SqlTrigger 触发器元数据。
+ */
+export class SqlTrigger {
+    "name": string;
+    "event"?: string;
+    "timing"?: string;
+    "table"?: string;
+
+    /** Creates a new SqlTrigger instance. */
+    constructor($$source: Partial<SqlTrigger> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SqlTrigger instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SqlTrigger {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SqlTrigger($$parsedSource as Partial<SqlTrigger>);
+    }
+}
+
+/**
  * SystemInfo 系统基本信息。
  */
 export class SystemInfo {
@@ -2729,7 +3539,7 @@ export class TestConnReport {
      * Creates a new TestConnReport instance from a string or object.
      */
     static createFrom($$source: any = {}): TestConnReport {
-        const $$createField1_0 = $$createType37;
+        const $$createField1_0 = $$createType57;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("steps" in $$parsedSource) {
             $$parsedSource["steps"] = $$createField1_0($$parsedSource["steps"]);
@@ -2911,16 +3721,16 @@ export class TrashEntry {
      * Creates a new TrashEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): TrashEntry {
-        const $$createField5_0 = $$createType39;
-        const $$createField6_0 = $$createType41;
-        const $$createField7_0 = $$createType43;
-        const $$createField8_0 = $$createType45;
-        const $$createField9_0 = $$createType47;
-        const $$createField10_0 = $$createType48;
+        const $$createField5_0 = $$createType59;
+        const $$createField6_0 = $$createType61;
+        const $$createField7_0 = $$createType63;
+        const $$createField8_0 = $$createType65;
+        const $$createField9_0 = $$createType67;
+        const $$createField10_0 = $$createType68;
         const $$createField11_0 = $$createType29;
-        const $$createField12_0 = $$createType49;
-        const $$createField13_0 = $$createType50;
-        const $$createField14_0 = $$createType51;
+        const $$createField12_0 = $$createType69;
+        const $$createField13_0 = $$createType70;
+        const $$createField14_0 = $$createType71;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("session" in $$parsedSource) {
             $$parsedSource["session"] = $$createField5_0($$parsedSource["session"]);
@@ -3039,7 +3849,7 @@ export class TunnelConfig {
      * Creates a new TunnelConfig instance from a string or object.
      */
     static createFrom($$source: any = {}): TunnelConfig {
-        const $$createField12_0 = $$createType53;
+        const $$createField12_0 = $$createType73;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyRules" in $$parsedSource) {
             $$parsedSource["proxyRules"] = $$createField12_0($$parsedSource["proxyRules"]);
@@ -3190,21 +4000,41 @@ const $$createType32 = $Create.Array($$createType31);
 const $$createType33 = QuickItem.createFrom;
 const $$createType34 = $Create.Array($$createType33);
 const $$createType35 = $Create.Map($Create.Any, $$createType29);
-const $$createType36 = TestConnStep.createFrom;
+const $$createType36 = SqlObject.createFrom;
 const $$createType37 = $Create.Array($$createType36);
-const $$createType38 = SessionConfig.createFrom;
-const $$createType39 = $Create.Nullable($$createType38);
-const $$createType40 = Command.createFrom;
-const $$createType41 = $Create.Nullable($$createType40);
-const $$createType42 = MacroRecord.createFrom;
-const $$createType43 = $Create.Nullable($$createType42);
-const $$createType44 = NoteRecord.createFrom;
-const $$createType45 = $Create.Nullable($$createType44);
-const $$createType46 = SessionFolder.createFrom;
+const $$createType38 = SqlStatementResult.createFrom;
+const $$createType39 = $Create.Array($$createType38);
+const $$createType40 = SqlCell.createFrom;
+const $$createType41 = $Create.Map($Create.Any, $$createType40);
+const $$createType42 = SqlResultColumn.createFrom;
+const $$createType43 = $Create.Array($$createType42);
+const $$createType44 = $Create.Array($$createType40);
+const $$createType45 = $Create.Array($$createType44);
+const $$createType46 = SqlRowChange.createFrom;
 const $$createType47 = $Create.Array($$createType46);
-const $$createType48 = $Create.Array($$createType38);
-const $$createType49 = $Create.Array($$createType40);
-const $$createType50 = $Create.Array($$createType42);
-const $$createType51 = $Create.Array($$createType44);
-const $$createType52 = ProxyRule.createFrom;
+const $$createType48 = SqlPreviewStatement.createFrom;
+const $$createType49 = $Create.Array($$createType48);
+const $$createType50 = SqlColumn.createFrom;
+const $$createType51 = $Create.Array($$createType50);
+const $$createType52 = SqlIndex.createFrom;
 const $$createType53 = $Create.Array($$createType52);
+const $$createType54 = SqlTrigger.createFrom;
+const $$createType55 = $Create.Array($$createType54);
+const $$createType56 = TestConnStep.createFrom;
+const $$createType57 = $Create.Array($$createType56);
+const $$createType58 = SessionConfig.createFrom;
+const $$createType59 = $Create.Nullable($$createType58);
+const $$createType60 = Command.createFrom;
+const $$createType61 = $Create.Nullable($$createType60);
+const $$createType62 = MacroRecord.createFrom;
+const $$createType63 = $Create.Nullable($$createType62);
+const $$createType64 = NoteRecord.createFrom;
+const $$createType65 = $Create.Nullable($$createType64);
+const $$createType66 = SessionFolder.createFrom;
+const $$createType67 = $Create.Array($$createType66);
+const $$createType68 = $Create.Array($$createType58);
+const $$createType69 = $Create.Array($$createType60);
+const $$createType70 = $Create.Array($$createType62);
+const $$createType71 = $Create.Array($$createType64);
+const $$createType72 = ProxyRule.createFrom;
+const $$createType73 = $Create.Array($$createType72);

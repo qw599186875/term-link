@@ -25,7 +25,14 @@ const props = defineProps<{
   /** 字号(px) */
   fontSize?: number
 }>()
-const emit = defineEmits<{change: [v: string]; save: []}>()
+const emit = defineEmits<{
+  change: [v: string]
+  save: []
+  /** Ctrl/Cmd+Enter 执行: 携带当前选区文本(空串表示未选中)。 */
+  run: [selected: string]
+  /** 光标位置(1 起行列), 供状态栏展示。 */
+  cursor: [line: number, col: number]
+}>()
 
 const ui = useUiStore()
 const host = ref<HTMLDivElement | null>(null)
@@ -120,6 +127,15 @@ onMounted(() => {
         highlightSelectionMatches(),
         keymap.of([
           {key: 'Mod-s', run: () => { emit('save'); return true }},
+          {
+            key: 'Mod-Enter',
+            run: () => {
+              const sel = view?.state.selection.main
+              const text = sel && view ? view.state.sliceDoc(sel.from, sel.to) : ''
+              emit('run', text)
+              return true
+            }
+          },
           ...defaultKeymap,
           ...historyKeymap,
           ...searchKeymap,
@@ -131,6 +147,11 @@ onMounted(() => {
         langComp.of([]),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) emit('change', u.state.doc.toString())
+          if (u.selectionSet || u.docChanged) {
+            const head = u.state.selection.main.head
+            const line = u.state.doc.lineAt(head)
+            emit('cursor', line.number, head - line.from + 1)
+          }
         })
       ]
     })
@@ -164,7 +185,7 @@ watch(() => props.fontSize, () => {
   view?.dispatch({effects: themeComp.reconfigure(buildTheme())})
 })
 
-/** 供外层工具条调用: 聚焦编辑器 / 跳转到指定行(1 起)。 */
+/** 供外层工具条调用: 聚焦编辑器 / 跳转到指定行(1 起) / 读取选区。 */
 function focus() {
   view?.focus()
 }
@@ -176,7 +197,12 @@ function goToLine(line: number) {
   view.dispatch({selection: {anchor: info.from}, effects: EditorView.scrollIntoView(info.from, {y: 'center'})})
   view.focus()
 }
-defineExpose({focus, goToLine})
+function getSelection(): string {
+  if (!view) return ''
+  const sel = view.state.selection.main
+  return view.state.sliceDoc(sel.from, sel.to)
+}
+defineExpose({focus, goToLine, getSelection})
 
 watch(() => ui.activePalette, () => {
   view?.dispatch({effects: themeComp.reconfigure(buildTheme())})

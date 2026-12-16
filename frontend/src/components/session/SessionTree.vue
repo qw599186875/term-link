@@ -23,6 +23,7 @@ import {
 } from '@/utils/tree'
 import {nowISO, uid} from '@/utils/uid'
 import {protocolMeta} from '@/utils/protocol'
+import {dataFamilyOf} from '@/utils/dataProtocols'
 
 type Session = model.SessionConfig
 type Folder = model.SessionFolder
@@ -148,6 +149,12 @@ function leafHoverInfoOf(leaf: LeafLike) {
       const p = sessionStore.sessionById(s.proxySessionId)
       rows.push({label: '代理', value: p ? `经 ${p.name}` : '已配置'})
     }
+  }
+  if (dataFamilyOf(s.protocol) === 'sql') {
+    const db = s.extra?.['database']
+    const schema = s.extra?.['schema']
+    if (db) rows.push({label: '数据库', value: db})
+    if (schema && schema !== db) rows.push({label: '模式', value: schema})
   }
   if (s.tagColor) rows.push({label: '标签色', value: s.tagColor})
   const folder = folders.value.find((f) => f.id === (s.parentFolderId || ''))

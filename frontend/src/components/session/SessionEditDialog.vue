@@ -8,11 +8,18 @@ import {useSessionStore} from '@/stores/session'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
 import SessionAdvancedPanel from './SessionAdvancedPanel.vue'
+import SqlConnFields from './config/SqlConnFields.vue'
+import PropsEditor from './config/PropsEditor.vue'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
 import {sessionPickerData} from '@/utils/sessionPicker'
-import {AddSession, ClipboardSetText, SaveFolders, SaveSessions, SshTestConnection, UpdateSession} from '@/bridge'
+import {AddSession, ClipboardSetText, SaveFolders, SaveSessions, SqlTestConnection, SshTestConnection, UpdateSession} from '@/bridge'
 import {buildSSHRequest} from '@/utils/sshreq'
+import {buildSqlConnectDraft} from '@/utils/datareq'
+import {
+  buildPropPayload, buildSqlManagedExtra, compactStringMap, dataFamilyOf, loadSqlFields, parsePropRows,
+  preserveUnknownExtra, resetSqlFields, validateSqlDraft, type PropRow
+} from '@/utils/dataProtocols'
 import {model} from '@/bridge/models'
 import {nowISO, uid} from '@/utils/uid'
 
@@ -51,10 +58,18 @@ function isDirty(): boolean {
   return formSnapshot() !== baseline.value
 }
 
-/** 连接测试(不落盘): 逐步诊断报告与弹窗状态。 */
+/** 连接测试(不落盘): 逐步诊断报告与弹窗状态(SSH 与数据库共用展示结构)。 */
 const testing = ref(false)
 const testOpen = ref(false)
-const testReport = ref<model.TestConnReport | null>(null)
+interface TestReportView {
+  ok: boolean
+  steps: model.TestConnStep[]
+  serverVersion?: string
+  clientVersion?: string
+  hostKeyType?: string
+  hostKeyFingerprint?: string
+}
+const testReport = ref<TestReportView | null>(null)
 
 const categories = PROTOCOL_CATEGORIES
 const activeCategory = ref(categoryKeyOf('ssh'))
@@ -138,6 +153,22 @@ interface FormState {
   parity: string
   stopBits: string
   flowControl: string
+  // 数据库(SQL)专属字段(写入 Extra 受管键)
+  sqlDatabase: string
+  sqlSchema: string
+  sqlCharset: string
+  sqlTlsMode: string
+  sqlSslMode: string
+  sqlAppName: string
+  sqlInstance: string
+  sqlEncrypt: string
+  sqlTrustCert: boolean
+  sqlConnectType: string
+  sqlServiceName: string
+  sqlSid: string
+  sqlSsl: boolean
+  /** 扩展属性键值行(普通项→Extra.props JSON, 敏感项→ExtraSecrets) */
+  propRows: PropRow[]
 }
 
 const form = reactive<FormState>({
@@ -174,11 +205,29 @@ const form = reactive<FormState>({
   dataBits: '8',
   parity: 'none',
   stopBits: '1',
-  flowControl: 'none'
+  flowControl: 'none',
+  sqlDatabase: '',
+  sqlSchema: '',
+  sqlCharset: 'utf8mb4',
+  sqlTlsMode: 'prefer',
+  sqlSslMode: 'prefer',
+  sqlAppName: '',
+  sqlInstance: '',
+  sqlEncrypt: 'disable',
+  sqlTrustCert: true,
+  sqlConnectType: 'service',
+  sqlServiceName: '',
+  sqlSid: '',
+  sqlSsl: false,
+  propRows: []
 })
 
 const isSerial = computed(() => form.protocol === 'serial')
 const needProxy = computed(() => form.protocol === 'ssh')
+const isSQL = computed(() => dataFamilyOf(form.protocol) === 'sql')
+const canTest = computed(() => form.protocol === 'ssh' || isSQL.value)
+/** 会话 Extra 中不属于当前数据协议受管键的其他键(编辑时原样保留)。 */
+let extraKeep: Record<string, string> = {}
 
 watch(
   () => props.show,
@@ -191,7 +240,7 @@ watch(
       form.protocol = defProto
       form.name = s.name || ''
       form.host = s.host || ''
-      form.port = s.port || 22
+      form.port = s.port || protocolMeta(defProto).defaultPort || 22
       form.username = s.username || ''
       form.authMethod = s.authMethod || 'password'
       form.password = s.password || ''
@@ -228,6 +277,10 @@ watch(
       form.parity = s.extra?.['parity'] || 'none'
       form.stopBits = s.extra?.['stopBits'] || '1'
       form.flowControl = s.extra?.['flowControl'] || 'none'
+      resetSqlFields(form)
+      loadSqlFields(form, form.protocol, s.extra)
+      form.propRows = parsePropRows(s.extra, s.extraSecrets)
+      extraKeep = preserveUnknownExtra(s.extra)
     } else {
       const proto = protocolMeta(defProto)
       form.protocol = proto.key
@@ -258,6 +311,9 @@ watch(
       form.elevateTerminal = true
       form.elevateMonitor = true
       form.elevateSftp = true
+      resetSqlFields(form)
+      form.propRows = []
+      extraKeep = {}
     }
     activeCategory.value = categoryKeyOf(form.protocol)
     // 等联动 watch(authMethod/elevateMode)执行完再记快照, 避免刚打开就判为已修改
@@ -299,8 +355,35 @@ function onProtocolChange(key: string) {
 
 function buildSession(): Session {
   const now = nowISO()
-  const auth = form.protocol === 'ssh' ? form.authMethod : ''
+  const ssh = form.protocol === 'ssh'
+  const sql = isSQL.value
+  const auth = ssh ? form.authMethod : (sql ? 'password' : '')
   const useGlobal = form.credentialSource === 'global'
+  // 数据库会话沿用密码/全局凭据逻辑; 其他非 SSH 协议保持原有行为(不保存密码)。
+  const passwordEnabled = ssh ? auth === 'password' : sql
+
+  // 扩展属性: 串口保持固定键; SQL 表单受管键 + 保留的未知键 + 高级属性; 其余协议保留原值。
+  let extra: Record<string, string> | undefined
+  let extraSecrets: Record<string, string> | undefined
+  if (isSerial.value) {
+    extra = {
+      portName: form.portName,
+      baudRate: String(form.baudRate),
+      dataBits: form.dataBits,
+      parity: form.parity,
+      stopBits: form.stopBits,
+      flowControl: form.flowControl
+    }
+  } else if (sql) {
+    const payload = buildPropPayload(form.propRows)
+    extra = {...extraKeep, ...buildSqlManagedExtra(form)}
+    if (payload.props) extra['props'] = payload.props
+    extraSecrets = payload.secrets
+  } else {
+    extra = compactStringMap(props.session?.extra)
+    extraSecrets = compactStringMap(props.session?.extraSecrets)
+  }
+
   const base = new model.SessionConfig({
     id: props.session?.id || uid(),
     name: form.name,
@@ -308,11 +391,11 @@ function buildSession(): Session {
     host: isSerial.value ? '' : form.host,
     port: isSerial.value ? 0 : form.port,
     username: form.username,
-    authMethod: form.authMethod,
+    authMethod: sql ? 'password' : form.authMethod,
     // 凭据按认证方式写入: 密码认证只留密码, 公钥认证只留私钥/口令; 全局凭据时不写明文。
-    password: auth === 'password' && !useGlobal ? form.password : '',
-    privateKey: auth === 'publickey' && !useGlobal ? form.privateKey : '',
-    passphrase: auth === 'publickey' && !useGlobal ? form.passphrase : '',
+    password: passwordEnabled && !useGlobal ? form.password : '',
+    privateKey: ssh && auth === 'publickey' && !useGlobal ? form.privateKey : '',
+    passphrase: ssh && auth === 'publickey' && !useGlobal ? form.passphrase : '',
     parentFolderId: props.session?.parentFolderId ?? props.parentFolderId ?? '',
     folderPath: props.session?.folderPath ?? '',
     sortOrder: props.session?.sortOrder ?? 0,
@@ -321,8 +404,8 @@ function buildSession(): Session {
     keepAliveInterval: form.keepAliveInterval,
     keepAliveMode: form.keepAliveMode || undefined,
     keepAliveMethod: form.keepAliveMethod || undefined,
-    passwordCredentialId: auth === 'password' && useGlobal ? (form.passwordCredentialId || undefined) : undefined,
-    privateKeyCredentialId: auth === 'publickey' && useGlobal ? (form.privateKeyCredentialId || undefined) : undefined,
+    passwordCredentialId: passwordEnabled && useGlobal ? (form.passwordCredentialId || undefined) : undefined,
+    privateKeyCredentialId: ssh && auth === 'publickey' && useGlobal ? (form.privateKeyCredentialId || undefined) : undefined,
     loginScripts: form.protocol === 'ssh'
       ? form.loginScripts
           .filter((x) => x.type === 'inline' ? Boolean((x.content || '').trim()) : Boolean(x.refId))
@@ -353,16 +436,8 @@ function buildSession(): Session {
     monitorPinnedProcesses: props.session?.monitorPinnedProcesses,
     monitorPinnedServices: props.session?.monitorPinnedServices,
     monitorTablePins: props.session?.monitorTablePins,
-    extra: isSerial.value
-      ? {
-          portName: form.portName,
-          baudRate: String(form.baudRate),
-          dataBits: form.dataBits,
-          parity: form.parity,
-          stopBits: form.stopBits,
-          flowControl: form.flowControl
-        }
-      : undefined,
+    extra,
+    extraSecrets,
     createdAt: props.session?.createdAt || now,
     updatedAt: now
   })
@@ -373,6 +448,19 @@ function validate(): string {
   if (!form.name.trim()) return '请输入会话名称'
   if (!isSerial.value && !form.host.trim()) return '请输入主机地址'
   if (isSerial.value && !form.portName.trim()) return '请输入串口号'
+  if (isSQL.value) {
+    const sqlErr = validateSqlDraft(form)
+    if (sqlErr) return sqlErr
+    if (!form.port || form.port < 1 || form.port > 65535) return '请输入有效端口(1-65535)'
+    const payload = buildPropPayload(form.propRows)
+    if (payload.error) return payload.error
+    if (form.credentialSource === 'global') {
+      if (!form.passwordCredentialId) return '请选择全局密码凭据'
+      if (!passwordOptions.value.some((o) => o.value === form.passwordCredentialId)) {
+        return '所选的全局密码凭据已不存在, 请重新选择或删除该引用'
+      }
+    }
+  }
   if (form.protocol === 'ssh' && form.authMethod === 'publickey' && form.credentialSource === 'manual') {
     if (!form.privateKey.trim()) return '请填写私钥(PEM 文本或路径), 或改用全局私钥'
   }
@@ -479,16 +567,52 @@ function onQuickConnect() {
   emit('update:show', false)
 }
 
-/** 测试连接: 用当前表单(未保存)构造请求, 逐步展示 TCP/握手/认证/命令执行结果。 */
+/** 测试连接: 用当前表单(未保存)构造草稿请求, 逐步展示诊断结果(SSH / 数据库)。 */
 async function onTest() {
-  if (form.protocol !== 'ssh') return message.warning('仅 SSH 会话支持测试连接')
   if (!form.host.trim()) return message.warning('请先填写主机地址')
+  if (isSQL.value) {
+    const sqlErr = validateSqlDraft(form)
+    if (sqlErr) return message.warning(sqlErr)
+    testing.value = true
+    testReport.value = null
+    testOpen.value = true
+    try {
+      const s = buildSession()
+      const res = await SqlTestConnection(buildSqlConnectDraft(s))
+      testReport.value = res
+        ? {
+            ok: res.ok,
+            steps: res.steps || [],
+            serverVersion: res.serverVersion || '',
+            hostKeyType: '',
+            hostKeyFingerprint: ''
+          }
+        : null
+    } catch (e) {
+      message.error(String(e))
+      testOpen.value = false
+    } finally {
+      testing.value = false
+    }
+    return
+  }
+  if (form.protocol !== 'ssh') return message.warning('仅 SSH 与数据库会话支持测试连接')
   testing.value = true
   testReport.value = null
   testOpen.value = true
   try {
     const s = buildSession()
-    testReport.value = await SshTestConnection(buildSSHRequest(s))
+    const rep = await SshTestConnection(buildSSHRequest(s))
+    testReport.value = rep
+      ? {
+          ok: rep.ok,
+          steps: rep.steps || [],
+          serverVersion: rep.serverVersion,
+          clientVersion: rep.clientVersion,
+          hostKeyType: rep.hostKeyType,
+          hostKeyFingerprint: rep.hostKeyFingerprint
+        }
+      : null
   } catch (e) {
     message.error(String(e))
     testOpen.value = false
@@ -597,16 +721,52 @@ async function copyTestReport() {
           </div>
           <div class="flex gap-2.5">
             <label class="flex-1">
-              <span class="text-text-dim">用户名</span>
-              <n-input v-model:value="form.username" size="small" placeholder="root"/>
+              <span class="text-text-dim">{{ isSQL ? '用户名' : '用户名' }}</span>
+              <n-input v-model:value="form.username" size="small" :placeholder="isSQL ? '数据库用户名' : 'root'"/>
             </label>
-            <label class="w-[150px]">
+            <label v-if="form.protocol === 'ssh'" class="w-[150px]">
               <span class="text-text-dim">认证方式(SSH)</span>
-              <n-select v-if="form.protocol === 'ssh'" v-model:value="form.authMethod" :options="authOptions" size="small"/>
-              <span v-else class="text-xs text-text-dim">连接参数</span>
+              <n-select v-model:value="form.authMethod" :options="authOptions" size="small"/>
             </label>
+            <span v-else-if="!isSQL" class="w-[150px] self-end pb-1.5 text-xs text-text-dim">连接参数</span>
           </div>
-          <template v-if="form.protocol === 'ssh'">
+          <!-- 数据库(SQL): 协议专属字段 + 密码/全局凭据 + 高级属性 -->
+          <template v-if="isSQL">
+            <SqlConnFields :form="form"/>
+            <div class="space-y-1.5">
+              <div class="flex items-center gap-2">
+                <n-radio-group v-model:value="form.credentialSource" size="small">
+                  <n-radio-button value="manual">手动输入</n-radio-button>
+                  <n-radio-button value="global">全局密码</n-radio-button>
+                </n-radio-group>
+                <n-select
+                  v-if="form.credentialSource === 'global'"
+                  v-model:value="form.passwordCredentialId"
+                  :options="passwordOptions"
+                  size="small"
+                  clearable
+                  placeholder="选择密码凭据"
+                  class="min-w-0 flex-1"
+                />
+              </div>
+              <n-input
+                v-if="form.credentialSource === 'manual'"
+                v-model:value="form.password"
+                type="password"
+                show-password-on="click"
+                size="small"
+                placeholder="数据库密码(可留空)"
+              />
+              <div v-else class="text-[10px] text-text-dim">
+                {{ passwordOptions.length ? '密码取自全局凭据库, 不再保存到会话中。' : '凭据库暂无密码凭据, 可在 工具 → 凭据管理 中新增。' }}
+              </div>
+            </div>
+            <PropsEditor v-model="form.propRows" :protocol-label="protocolMeta(form.protocol).label"/>
+            <div class="text-[10px] leading-relaxed text-text-dim">
+              保存后双击会话打开数据库工作台; 支持对象树浏览、SQL 编辑器、表数据分页筛选与可视化增删改(写/DDL 均需二次确认, 无主键/唯一键的表只读)。
+            </div>
+          </template>
+          <template v-else-if="form.protocol === 'ssh'">
             <!-- 密码认证: 手动填写或选择全局密码凭据 -->
             <div v-if="form.authMethod === 'password'" class="space-y-1.5">
               <div class="flex items-center gap-2">
@@ -848,7 +1008,7 @@ async function copyTestReport() {
     <template #footer>
       <div class="flex items-center justify-end gap-2">
         <n-button
-          v-if="form.protocol === 'ssh'"
+          v-if="canTest"
           size="small"
           class="mr-auto"
           :loading="testing"

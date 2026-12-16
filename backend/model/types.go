@@ -11,6 +11,25 @@ const (
 	ProtoTelnet = "telnet"
 	ProtoSerial = "serial"
 	ProtoFTP    = "ftp"
+
+	// 数据库(SQL)大类。
+	ProtoMySQL      = "mysql"
+	ProtoPostgreSQL = "postgresql"
+	ProtoSQLServer  = "sqlserver"
+	ProtoOracle     = "oracle"
+
+	// NoSQL 大类。
+	ProtoRedis         = "redis"
+	ProtoMongoDB       = "mongodb"
+	ProtoElasticsearch = "elasticsearch"
+
+	// 消息队列大类。
+	ProtoEMQX     = "emqx"
+	ProtoRabbitMQ = "rabbitmq"
+	ProtoKafka    = "kafka"
+	ProtoRocketMQ = "rocketmq"
+	ProtoActiveMQ = "activemq"
+	ProtoZeroMQ   = "zeromq"
 )
 
 // AuthMethod 认证方式。
@@ -70,10 +89,12 @@ type SessionConfig struct {
 	EnableX11         bool   `json:"enableX11"`
 	KeepAliveInterval uint32 `json:"keepAliveInterval"`
 	ProxySessionID    string `json:"proxySessionId,omitempty"`
-	// Extra 协议专属扩展参数(串口参数等), 任意 string→string, 原样往返持久化。
-	Extra     map[string]string `json:"extra,omitempty"`
-	CreatedAt string            `json:"createdAt"`
-	UpdatedAt string            `json:"updatedAt"`
+	// Extra 协议专属扩展参数(串口参数、数据库/NoSQL/MQ 连接参数等), 任意 string→string, 原样往返持久化。
+	Extra map[string]string `json:"extra,omitempty"`
+	// ExtraSecrets 高级属性中的敏感键值(Token/API Secret/管理密码等), 加解密规则与 Password 一致。
+	ExtraSecrets map[string]string `json:"extraSecrets,omitempty"`
+	CreatedAt    string            `json:"createdAt"`
+	UpdatedAt    string            `json:"updatedAt"`
 
 	// KeepAliveMode 保活模式: 空/inherit=跟随全局, custom=用本会话 keepAliveInterval, off=关闭。
 	KeepAliveMode string `json:"keepAliveMode,omitempty"`
