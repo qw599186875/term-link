@@ -10,17 +10,18 @@ import {useUiStore} from '@/stores/ui'
 import SessionAdvancedPanel from './SessionAdvancedPanel.vue'
 import SqlConnFields from './config/SqlConnFields.vue'
 import NosqlConnFields from './config/NosqlConnFields.vue'
+import MqConnFields from './config/MqConnFields.vue'
 import PropsEditor from './config/PropsEditor.vue'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
 import {sessionPickerData} from '@/utils/sessionPicker'
-import {AddSession, ClipboardSetText, NosqlTestConnection, SaveFolders, SaveSessions, SqlTestConnection, SshTestConnection, UpdateSession} from '@/bridge'
+import {AddSession, ClipboardSetText, MqTestConnection, NosqlTestConnection, SaveFolders, SaveSessions, SqlTestConnection, SshTestConnection, UpdateSession} from '@/bridge'
 import {buildSSHRequest} from '@/utils/sshreq'
-import {buildNosqlConnectDraft, buildSqlConnectDraft} from '@/utils/datareq'
+import {buildMqConnectDraft, buildNosqlConnectDraft, buildSqlConnectDraft} from '@/utils/datareq'
 import {
-  buildNosqlManagedExtra, buildPropPayload, buildSqlManagedExtra, compactStringMap, dataFamilyOf, loadNosqlFields,
-  loadSqlFields, parsePropRows, preserveUnknownExtra, resetNosqlFields, resetSqlFields, validateNosqlDraft,
-  validateSqlDraft, type PropRow
+  buildMqManagedExtra, buildNosqlManagedExtra, buildPropPayload, buildSqlManagedExtra, compactStringMap, dataFamilyOf,
+  loadMqFields, loadNosqlFields, loadSqlFields, parsePropRows, preserveUnknownExtra, resetMqFields, resetNosqlFields,
+  resetSqlFields, validateMqDraft, validateNosqlDraft, validateSqlDraft, type PropRow
 } from '@/utils/dataProtocols'
 import {model} from '@/bridge/models'
 import {nowISO, uid} from '@/utils/uid'
@@ -186,6 +187,25 @@ interface FormState {
   esScheme: string
   esPathPrefix: string
   esInsecureTLS: boolean
+  // 消息队列(MQ)专属字段(写入 Extra 受管键)
+  mqTimeout: number
+  mqClientId: string
+  emqxCleanStart: boolean
+  emqxKeepAlive: number
+  emqxQoS: number
+  emqxVersion: string
+  mqTLS: boolean
+  mqInsecureTLS: boolean
+  mqEnableMgmt: boolean
+  mqMgmtPort: number
+  mqMgmtScheme: string
+  mqVhost: string
+  mqHeartbeat: number
+  mqSaslMechanism: string
+  rmqProducerGroup: string
+  activeMqVirtualHost: string
+  zmqMode: string
+  zmqBind: boolean
   /** 扩展属性键值行(普通项→Extra.props JSON, 敏感项→ExtraSecrets) */
   propRows: PropRow[]
 }
@@ -254,6 +274,24 @@ const form = reactive<FormState>({
   esScheme: 'http',
   esPathPrefix: '',
   esInsecureTLS: false,
+  mqTimeout: 10,
+  mqClientId: '',
+  emqxCleanStart: true,
+  emqxKeepAlive: 60,
+  emqxQoS: 0,
+  emqxVersion: '3.1.1',
+  mqTLS: false,
+  mqInsecureTLS: false,
+  mqEnableMgmt: false,
+  mqMgmtPort: 0,
+  mqMgmtScheme: 'http',
+  mqVhost: '/',
+  mqHeartbeat: 0,
+  mqSaslMechanism: 'none',
+  rmqProducerGroup: '',
+  activeMqVirtualHost: '',
+  zmqMode: 'pub',
+  zmqBind: false,
   propRows: []
 })
 
@@ -261,7 +299,8 @@ const isSerial = computed(() => form.protocol === 'serial')
 const needProxy = computed(() => form.protocol === 'ssh')
 const isSQL = computed(() => dataFamilyOf(form.protocol) === 'sql')
 const isNosql = computed(() => dataFamilyOf(form.protocol) === 'nosql')
-const isData = computed(() => isSQL.value || isNosql.value)
+const isMq = computed(() => dataFamilyOf(form.protocol) === 'mq')
+const isData = computed(() => isSQL.value || isNosql.value || isMq.value)
 const canTest = computed(() => form.protocol === 'ssh' || isData.value)
 /** 会话 Extra 中不属于当前数据协议受管键的其他键(编辑时原样保留)。 */
 let extraKeep: Record<string, string> = {}
@@ -318,6 +357,8 @@ watch(
       loadSqlFields(form, form.protocol, s.extra)
       resetNosqlFields(form)
       loadNosqlFields(form, form.protocol, s.extra)
+      resetMqFields(form)
+      loadMqFields(form, form.protocol, s.extra)
       form.propRows = parsePropRows(s.extra, s.extraSecrets)
       extraKeep = preserveUnknownExtra(s.extra)
     } else {
@@ -352,6 +393,7 @@ watch(
       form.elevateSftp = true
       resetSqlFields(form)
       resetNosqlFields(form)
+      resetMqFields(form)
       form.propRows = []
       extraKeep = {}
     }
@@ -398,7 +440,8 @@ function buildSession(): Session {
   const ssh = form.protocol === 'ssh'
   const sql = isSQL.value
   const nosql = isNosql.value
-  const data = sql || nosql
+  const mq = isMq.value
+  const data = sql || nosql || mq
   const auth = ssh ? form.authMethod : (data ? 'password' : '')
   const useGlobal = form.credentialSource === 'global'
   // 数据库/NoSQL 会话沿用密码/全局凭据逻辑; 其他非 SSH 协议保持原有行为(不保存密码)。
@@ -424,6 +467,11 @@ function buildSession(): Session {
   } else if (nosql) {
     const payload = buildPropPayload(form.propRows)
     extra = {...extraKeep, ...buildNosqlManagedExtra(form)}
+    if (payload.props) extra['props'] = payload.props
+    extraSecrets = payload.secrets
+  } else if (mq) {
+    const payload = buildPropPayload(form.propRows)
+    extra = {...extraKeep, ...buildMqManagedExtra(form)}
     if (payload.props) extra['props'] = payload.props
     extraSecrets = payload.secrets
   } else {
@@ -495,8 +543,8 @@ function validate(): string {
   if (!form.name.trim()) return '请输入会话名称'
   if (!isSerial.value && !form.host.trim()) return '请输入主机地址'
   if (isSerial.value && !form.portName.trim()) return '请输入串口号'
-  if (isSQL.value || isNosql.value) {
-    const draftErr = isSQL.value ? validateSqlDraft(form) : validateNosqlDraft(form)
+  if (isSQL.value || isNosql.value || isMq.value) {
+    const draftErr = isSQL.value ? validateSqlDraft(form) : (isNosql.value ? validateNosqlDraft(form) : validateMqDraft(form))
     if (draftErr) return draftErr
     if (!form.port || form.port < 1 || form.port > 65535) return '请输入有效端口(1-65535)'
     const payload = buildPropPayload(form.propRows)
@@ -669,6 +717,32 @@ async function onTest() {
     }
     return
   }
+  if (isMq.value) {
+    const mqErr = validateMqDraft(form)
+    if (mqErr) return message.warning(mqErr)
+    testing.value = true
+    testReport.value = null
+    testOpen.value = true
+    try {
+      const s = buildSession()
+      const res = await MqTestConnection(buildMqConnectDraft(s))
+      testReport.value = res
+        ? {
+            ok: res.ok,
+            steps: res.steps || [],
+            serverVersion: res.serverVersion || '',
+            hostKeyType: '',
+            hostKeyFingerprint: ''
+          }
+        : null
+    } catch (e) {
+      message.error(String(e))
+      testOpen.value = false
+    } finally {
+      testing.value = false
+    }
+    return
+  }
   if (form.protocol !== 'ssh') return message.warning('仅 SSH 与数据库会话支持测试连接')
   testing.value = true
   testReport.value = null
@@ -795,7 +869,7 @@ async function copyTestReport() {
           <div class="flex gap-2.5">
             <label class="flex-1">
               <span class="text-text-dim">用户名</span>
-              <n-input v-model:value="form.username" size="small" :placeholder="isSQL ? '数据库用户名' : (isNosql ? '数据库/NoSQL 用户名(可留空)' : 'root')"/>
+              <n-input v-model:value="form.username" size="small" :placeholder="isSQL ? '数据库用户名' : (isNosql ? '数据库/NoSQL 用户名(可留空)' : (isMq ? 'MQ 用户名/访问密钥(可留空)' : 'root'))"/>
             </label>
             <label v-if="form.protocol === 'ssh'" class="w-[150px]">
               <span class="text-text-dim">认证方式(SSH)</span>
@@ -803,10 +877,11 @@ async function copyTestReport() {
             </label>
             <span v-else-if="!isData" class="w-[150px] self-end pb-1.5 text-xs text-text-dim">连接参数</span>
           </div>
-          <!-- 数据库(SQL/NoSQL): 协议专属字段 + 密码/全局凭据 + 高级属性 -->
+          <!-- 数据库(SQL/NoSQL)/消息队列(MQ): 协议专属字段 + 密码/全局凭据 + 高级属性 -->
           <template v-if="isData">
             <SqlConnFields v-if="isSQL" :form="form"/>
-            <NosqlConnFields v-else :form="form"/>
+            <NosqlConnFields v-else-if="isNosql" :form="form"/>
+            <MqConnFields v-else :form="form"/>
             <div class="space-y-1.5">
               <div class="flex items-center gap-2">
                 <n-radio-group v-model:value="form.credentialSource" size="small">
@@ -839,8 +914,11 @@ async function copyTestReport() {
             <div v-if="isSQL" class="text-[10px] leading-relaxed text-text-dim">
               保存后双击会话打开数据库工作台; 支持对象树浏览、SQL 编辑器、表数据分页筛选与可视化增删改(写/DDL 均需二次确认, 无主键/唯一键的表只读)。
             </div>
-            <div v-else class="text-[10px] leading-relaxed text-text-dim">
+            <div v-else-if="isNosql" class="text-[10px] leading-relaxed text-text-dim">
               保存后双击会话打开 NoSQL 工作台; 支持 Redis 键浏览/编辑/控制台、MongoDB 文档查询/增删改/聚合、Elasticsearch 索引/搜索/文档管理(写/删除均需二次确认)。
+            </div>
+            <div v-else class="text-[10px] leading-relaxed text-text-dim">
+              保存后双击会话打开消息队列工作台; 支持 EMQX/RabbitMQ/Kafka/RocketMQ/ActiveMQ 目标管理、消息发布、订阅消费(实时消息流/手动确认)与 ZeroMQ 端点管理、多帧发送/请求应答、订阅接收(发布/删除/清空/停止订阅等均需二次确认)。
             </div>
           </template>
           <template v-else-if="form.protocol === 'ssh'">

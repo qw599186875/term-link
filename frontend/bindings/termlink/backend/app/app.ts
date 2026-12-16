@@ -865,6 +865,164 @@ export function MonitorServiceStatus(connectionID: string, unit: string): $Cance
 }
 
 /**
+ * MqAck 手动确认/拒绝消息(仅 RabbitMQ / ActiveMQ 手动确认订阅可用)。
+ */
+export function MqAck(connectionID: string, subscriptionID: string, messageID: string, ack: boolean): $CancellablePromise<void> {
+    return $Call.ByID(670634708, connectionID, subscriptionID, messageID, ack);
+}
+
+/**
+ * MqClearMessages 清空订阅内存缓冲(不影响服务端消息)。
+ */
+export function MqClearMessages(connectionID: string, subscriptionID: string): $CancellablePromise<void> {
+    return $Call.ByID(2457431888, connectionID, subscriptionID);
+}
+
+/**
+ * MqConnect 按会话配置建立消息队列连接(后端解析凭据, 前端不传明文密码)。
+ */
+export function MqConnect(connectionID: string, sessionID: string): $CancellablePromise<void> {
+    return $Call.ByID(3960143183, connectionID, sessionID);
+}
+
+/**
+ * MqCreateDestination 创建目标。
+ */
+export function MqCreateDestination(connectionID: string, req: model$0.MqDestinationRequest): $CancellablePromise<void> {
+    return $Call.ByID(3883185665, connectionID, req);
+}
+
+/**
+ * MqDeleteDestination 删除目标。
+ */
+export function MqDeleteDestination(connectionID: string, req: model$0.MqDestinationRequest): $CancellablePromise<void> {
+    return $Call.ByID(555509544, connectionID, req);
+}
+
+/**
+ * MqDisconnect 断开消息队列连接。
+ */
+export function MqDisconnect(connectionID: string): $CancellablePromise<void> {
+    return $Call.ByID(3955568193, connectionID);
+}
+
+/**
+ * MqEmqxOverview 读取 EMQX Management API 概览(未配置 apiKey/apiSecret 时返回 Available=false)。
+ */
+export function MqEmqxOverview(connectionID: string): $CancellablePromise<model$0.MqEmqxOverview | null> {
+    return $Call.ByID(3817752543, connectionID).then(($result: any) => {
+        return $$createType59($result);
+    });
+}
+
+/**
+ * MqListDestinations 列出目标(队列/主题/交换机/端点)。
+ */
+export function MqListDestinations(connectionID: string): $CancellablePromise<model$0.MqDestination[]> {
+    return $Call.ByID(1159890718, connectionID).then(($result: any) => {
+        return $$createType61($result);
+    });
+}
+
+/**
+ * MqMessages 读取订阅内存缓冲中的消息列表。
+ */
+export function MqMessages(connectionID: string, subscriptionID: string): $CancellablePromise<model$0.MqMessage[]> {
+    return $Call.ByID(532698019, connectionID, subscriptionID).then(($result: any) => {
+        return $$createType63($result);
+    });
+}
+
+/**
+ * MqPublish 发布消息。
+ */
+export function MqPublish(connectionID: string, req: model$0.MqPublishRequest): $CancellablePromise<model$0.MqPublishResult | null> {
+    return $Call.ByID(3279480026, connectionID, req).then(($result: any) => {
+        return $$createType65($result);
+    });
+}
+
+/**
+ * MqPurgeDestination 清空目标消息。
+ */
+export function MqPurgeDestination(connectionID: string, req: model$0.MqDestinationRequest): $CancellablePromise<void> {
+    return $Call.ByID(2440028394, connectionID, req);
+}
+
+/**
+ * MqStartSubscribe 启动订阅/消费。
+ */
+export function MqStartSubscribe(connectionID: string, req: model$0.MqSubscribeRequest): $CancellablePromise<model$0.MqSubscribeHandle | null> {
+    return $Call.ByID(407203999, connectionID, req).then(($result: any) => {
+        return $$createType67($result);
+    });
+}
+
+/**
+ * MqStopSubscription 停止订阅。
+ */
+export function MqStopSubscription(connectionID: string, subscriptionID: string): $CancellablePromise<void> {
+    return $Call.ByID(2443952598, connectionID, subscriptionID);
+}
+
+/**
+ * MqSubscriptions 列出当前连接的活跃订阅。
+ */
+export function MqSubscriptions(connectionID: string): $CancellablePromise<model$0.MqSubscriptionInfo[]> {
+    return $Call.ByID(2438422967, connectionID).then(($result: any) => {
+        return $$createType69($result);
+    });
+}
+
+/**
+ * MqTestConnection 测试消息队列连接(使用表单草稿, 不注册连接)。
+ */
+export function MqTestConnection(req: model$0.MqConnectRequest): $CancellablePromise<model$0.MqTestResult | null> {
+    return $Call.ByID(3018918439, req).then(($result: any) => {
+        return $$createType71($result);
+    });
+}
+
+/**
+ * MqUpdateDestination 修改目标。
+ */
+export function MqUpdateDestination(connectionID: string, req: model$0.MqDestinationRequest): $CancellablePromise<void> {
+    return $Call.ByID(3115369086, connectionID, req);
+}
+
+/**
+ * MqZmqDeleteEndpoint 删除 ZeroMQ 本地端点配置(传入 sessionID 时同步写回会话 Extra)。
+ */
+export function MqZmqDeleteEndpoint(connectionID: string, sessionID: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(2144890251, connectionID, sessionID, name);
+}
+
+/**
+ * MqZmqEndpoints 列出 ZeroMQ 本地端点配置。
+ */
+export function MqZmqEndpoints(connectionID: string): $CancellablePromise<model$0.MqZmqEndpoint[]> {
+    return $Call.ByID(1144573249, connectionID).then(($result: any) => {
+        return $$createType73($result);
+    });
+}
+
+/**
+ * MqZmqSaveEndpoint 新增/修改 ZeroMQ 本地端点配置(传入 sessionID 时同步写回会话 Extra)。
+ */
+export function MqZmqSaveEndpoint(connectionID: string, sessionID: string, ep: model$0.MqZmqEndpoint): $CancellablePromise<void> {
+    return $Call.ByID(3220683477, connectionID, sessionID, ep);
+}
+
+/**
+ * MqZmqSend 执行 ZeroMQ 单次发送/请求应答。
+ */
+export function MqZmqSend(connectionID: string, req: model$0.MqZmqSendRequest): $CancellablePromise<model$0.MqZmqSendResult | null> {
+    return $Call.ByID(2724481379, connectionID, req).then(($result: any) => {
+        return $$createType75($result);
+    });
+}
+
+/**
  * NetDNS 使用系统解析器查询指定域名记录, 支持 A/AAAA/CNAME/MX/NS/TXT/SRV/PTR/ALL。
  */
 export function NetDNS(host: string, recordType: string): $CancellablePromise<string> {
@@ -911,7 +1069,7 @@ export function NetPortCheck(host: string, port: number): $CancellablePromise<st
  */
 export function NetPortForwardList(): $CancellablePromise<model$0.NetPortForwardStatus[]> {
     return $Call.ByID(4106095520).then(($result: any) => {
-        return $$createType59($result);
+        return $$createType77($result);
     });
 }
 
@@ -920,7 +1078,7 @@ export function NetPortForwardList(): $CancellablePromise<model$0.NetPortForward
  */
 export function NetPortForwardStart(localHost: string, localPort: number, targetHost: string, targetPort: number): $CancellablePromise<model$0.NetPortForwardStatus> {
     return $Call.ByID(2158825572, localHost, localPort, targetHost, targetPort).then(($result: any) => {
-        return $$createType58($result);
+        return $$createType76($result);
     });
 }
 
@@ -971,7 +1129,7 @@ export function NosqlDisconnect(connectionID: string): $CancellablePromise<void>
  */
 export function NosqlTestConnection(req: model$0.NosqlConnectRequest): $CancellablePromise<model$0.NosqlTestResult | null> {
     return $Call.ByID(173352922, req).then(($result: any) => {
-        return $$createType61($result);
+        return $$createType79($result);
     });
 }
 
@@ -1010,7 +1168,7 @@ export function NoteFolders(): $CancellablePromise<string[]> {
 
 export function NoteList(): $CancellablePromise<model$0.NoteRecord[]> {
     return $Call.ByID(1725036521).then(($result: any) => {
-        return $$createType63($result);
+        return $$createType81($result);
     });
 }
 
@@ -1104,7 +1262,7 @@ export function RedisExpireKey(connectionID: string, key: string, ttl: number): 
  */
 export function RedisGetKey(connectionID: string, key: string): $CancellablePromise<model$0.RedisKeyValue | null> {
     return $Call.ByID(1717437215, connectionID, key).then(($result: any) => {
-        return $$createType65($result);
+        return $$createType83($result);
     });
 }
 
@@ -1127,7 +1285,7 @@ export function RedisHashSet(connectionID: string, key: string, field: string, v
  */
 export function RedisInfo(connectionID: string): $CancellablePromise<model$0.RedisInfoResult | null> {
     return $Call.ByID(1326364088, connectionID).then(($result: any) => {
-        return $$createType67($result);
+        return $$createType85($result);
     });
 }
 
@@ -1171,7 +1329,7 @@ export function RedisPersistKey(connectionID: string, key: string): $Cancellable
  */
 export function RedisRawCommand(connectionID: string, args: string[]): $CancellablePromise<model$0.RedisRawResult | null> {
     return $Call.ByID(724032859, connectionID, args).then(($result: any) => {
-        return $$createType69($result);
+        return $$createType87($result);
     });
 }
 
@@ -1187,7 +1345,7 @@ export function RedisRenameKey(connectionID: string, key: string, newKey: string
  */
 export function RedisScan(connectionID: string, req: model$0.RedisScanRequest): $CancellablePromise<model$0.RedisScanResult | null> {
     return $Call.ByID(3147473013, connectionID, req).then(($result: any) => {
-        return $$createType71($result);
+        return $$createType89($result);
     });
 }
 
@@ -1259,7 +1417,7 @@ export function RevealInFolder(path: string): $CancellablePromise<void> {
  */
 export function SSH(): $CancellablePromise<sshx$0.ConnManager | null> {
     return $Call.ByID(27801793).then(($result: any) => {
-        return $$createType73($result);
+        return $$createType91($result);
     });
 }
 
@@ -1295,7 +1453,7 @@ export function SerialConnect(sessionID: string, opt: serialx$0.PortOption): $Ca
 
 export function SerialListPorts(): $CancellablePromise<serialx$0.ListItem[]> {
     return $Call.ByID(962333567).then(($result: any) => {
-        return $$createType75($result);
+        return $$createType93($result);
     });
 }
 
@@ -1305,7 +1463,7 @@ export function SerialWrite(sessionID: string, data: string): $CancellablePromis
 
 export function ServerList(): $CancellablePromise<model$0.ServerConfig[]> {
     return $Call.ByID(4188963774).then(($result: any) => {
-        return $$createType77($result);
+        return $$createType95($result);
     });
 }
 
@@ -1371,7 +1529,7 @@ export function SessionToTrash(id: string): $CancellablePromise<void> {
  */
 export function SetDataDir(newDir: string): $CancellablePromise<model$0.SetDataDirResult> {
     return $Call.ByID(1040359418, newDir).then(($result: any) => {
-        return $$createType78($result);
+        return $$createType96($result);
     });
 }
 
@@ -1420,7 +1578,7 @@ export function SftpDeleteFast(connectionID: string, remotePath: string, confirm
  */
 export function SftpEditBegin(connectionID: string, sessionID: string, remotePath: string): $CancellablePromise<model$0.SftpEditSession> {
     return $Call.ByID(2920922545, connectionID, sessionID, remotePath).then(($result: any) => {
-        return $$createType79($result);
+        return $$createType97($result);
     });
 }
 
@@ -1436,7 +1594,7 @@ export function SftpEditClose(id: string): $CancellablePromise<void> {
  */
 export function SftpEditList(): $CancellablePromise<model$0.SftpEditSession[]> {
     return $Call.ByID(277704532).then(($result: any) => {
-        return $$createType80($result);
+        return $$createType98($result);
     });
 }
 
@@ -1445,7 +1603,7 @@ export function SftpEditList(): $CancellablePromise<model$0.SftpEditSession[]> {
  */
 export function SftpEditReload(id: string): $CancellablePromise<model$0.SftpEditSession> {
     return $Call.ByID(3841125457, id).then(($result: any) => {
-        return $$createType79($result);
+        return $$createType97($result);
     });
 }
 
@@ -1461,7 +1619,7 @@ export function SftpEditReopen(id: string): $CancellablePromise<void> {
  */
 export function SftpEditSync(id: string, force: boolean): $CancellablePromise<model$0.SftpEditSession> {
     return $Call.ByID(1435035087, id, force).then(($result: any) => {
-        return $$createType79($result);
+        return $$createType97($result);
     });
 }
 
@@ -1537,7 +1695,7 @@ export function SftpSessionConnect(connectionID: string, sessionID: string, req:
 
 export function SftpStat(connectionID: string, remotePath: string): $CancellablePromise<model$0.FileEntry | null> {
     return $Call.ByID(1250486474, connectionID, remotePath).then(($result: any) => {
-        return $$createType81($result);
+        return $$createType99($result);
     });
 }
 
@@ -1564,7 +1722,7 @@ export function ShutdownExternalEdits(): $CancellablePromise<void> {
  */
 export function SqlApplyTableChanges(connectionID: string, req: model$0.SqlTableChangeRequest): $CancellablePromise<model$0.SqlTableChangeResult | null> {
     return $Call.ByID(3043368932, connectionID, req).then(($result: any) => {
-        return $$createType83($result);
+        return $$createType101($result);
     });
 }
 
@@ -1594,7 +1752,7 @@ export function SqlDisconnect(connectionID: string): $CancellablePromise<void> {
  */
 export function SqlGetObjectDefinition(connectionID: string, database: string, schema: string, objectType: string, name: string): $CancellablePromise<model$0.SqlObjectDefinition> {
     return $Call.ByID(3014721023, connectionID, database, schema, objectType, name).then(($result: any) => {
-        return $$createType84($result);
+        return $$createType102($result);
     });
 }
 
@@ -1603,7 +1761,7 @@ export function SqlGetObjectDefinition(connectionID: string, database: string, s
  */
 export function SqlGetTableMeta(connectionID: string, database: string, schema: string, table: string): $CancellablePromise<model$0.SqlTableMeta> {
     return $Call.ByID(878276798, connectionID, database, schema, table).then(($result: any) => {
-        return $$createType85($result);
+        return $$createType103($result);
     });
 }
 
@@ -1612,7 +1770,7 @@ export function SqlGetTableMeta(connectionID: string, database: string, schema: 
  */
 export function SqlListDatabases(connectionID: string): $CancellablePromise<model$0.SqlDatabase[]> {
     return $Call.ByID(2691440099, connectionID).then(($result: any) => {
-        return $$createType87($result);
+        return $$createType105($result);
     });
 }
 
@@ -1621,7 +1779,7 @@ export function SqlListDatabases(connectionID: string): $CancellablePromise<mode
  */
 export function SqlListObjects(connectionID: string, database: string, schema: string, objectType: string): $CancellablePromise<model$0.SqlObjectList> {
     return $Call.ByID(135879045, connectionID, database, schema, objectType).then(($result: any) => {
-        return $$createType88($result);
+        return $$createType106($result);
     });
 }
 
@@ -1630,7 +1788,7 @@ export function SqlListObjects(connectionID: string, database: string, schema: s
  */
 export function SqlListSchemas(connectionID: string, database: string): $CancellablePromise<model$0.SqlSchema[]> {
     return $Call.ByID(2173139665, connectionID, database).then(($result: any) => {
-        return $$createType90($result);
+        return $$createType108($result);
     });
 }
 
@@ -1639,7 +1797,7 @@ export function SqlListSchemas(connectionID: string, database: string): $Cancell
  */
 export function SqlPreviewTableChanges(connectionID: string, req: model$0.SqlTableChangeRequest): $CancellablePromise<model$0.SqlTableChangeResult | null> {
     return $Call.ByID(1877980716, connectionID, req).then(($result: any) => {
-        return $$createType83($result);
+        return $$createType101($result);
     });
 }
 
@@ -1648,7 +1806,7 @@ export function SqlPreviewTableChanges(connectionID: string, req: model$0.SqlTab
  */
 export function SqlQuery(connectionID: string, req: model$0.SqlQueryRequest): $CancellablePromise<model$0.SqlQueryResult | null> {
     return $Call.ByID(3135141269, connectionID, req).then(($result: any) => {
-        return $$createType92($result);
+        return $$createType110($result);
     });
 }
 
@@ -1657,7 +1815,7 @@ export function SqlQuery(connectionID: string, req: model$0.SqlQueryRequest): $C
  */
 export function SqlTableBrowse(connectionID: string, req: model$0.SqlTableDataRequest): $CancellablePromise<model$0.SqlTableDataResult | null> {
     return $Call.ByID(3635050443, connectionID, req).then(($result: any) => {
-        return $$createType94($result);
+        return $$createType112($result);
     });
 }
 
@@ -1666,7 +1824,7 @@ export function SqlTableBrowse(connectionID: string, req: model$0.SqlTableDataRe
  */
 export function SqlTestConnection(req: model$0.SqlConnectRequest): $CancellablePromise<model$0.SqlTestResult | null> {
     return $Call.ByID(432362379, req).then(($result: any) => {
-        return $$createType96($result);
+        return $$createType114($result);
     });
 }
 
@@ -1698,7 +1856,7 @@ export function SshDeployKey(connectionID: string, keyID: string, overwrite: boo
  */
 export function SshDeployKeyCheck(connectionID: string, keyID: string): $CancellablePromise<model$0.KeyDeployCheck | null> {
     return $Call.ByID(428460867, connectionID, keyID).then(($result: any) => {
-        return $$createType98($result);
+        return $$createType116($result);
     });
 }
 
@@ -1714,7 +1872,7 @@ export function SshDisconnect(connectionID: string): $CancellablePromise<void> {
  */
 export function SshElevate(connectionID: string): $CancellablePromise<model$0.ElevateResult> {
     return $Call.ByID(3626630113, connectionID).then(($result: any) => {
-        return $$createType99($result);
+        return $$createType117($result);
     });
 }
 
@@ -1730,7 +1888,7 @@ export function SshOpenShell(connectionID: string, cols: number, rows: number): 
  */
 export function SshPendingHostKey(connectionID: string): $CancellablePromise<sshx$0.HostKeyInfo> {
     return $Call.ByID(246770817, connectionID).then(($result: any) => {
-        return $$createType100($result);
+        return $$createType118($result);
     });
 }
 
@@ -1747,7 +1905,7 @@ export function SshResize(connectionID: string, cols: number, rows: number): $Ca
  */
 export function SshRzUpload(connectionID: string, remoteDir: string): $CancellablePromise<model$0.ZmodemTransferResult | null> {
     return $Call.ByID(3480353840, connectionID, remoteDir).then(($result: any) => {
-        return $$createType102($result);
+        return $$createType120($result);
     });
 }
 
@@ -1757,7 +1915,7 @@ export function SshRzUpload(connectionID: string, remoteDir: string): $Cancellab
  */
 export function SshSzDownload(connectionID: string, remoteFile: string): $CancellablePromise<model$0.ZmodemTransferResult | null> {
     return $Call.ByID(4230844844, connectionID, remoteFile).then(($result: any) => {
-        return $$createType102($result);
+        return $$createType120($result);
     });
 }
 
@@ -1766,7 +1924,7 @@ export function SshSzDownload(connectionID: string, remoteFile: string): $Cancel
  */
 export function SshTestConnection(req: sshx$0.ConnectRequest): $CancellablePromise<model$0.TestConnReport | null> {
     return $Call.ByID(1635999285, req).then(($result: any) => {
-        return $$createType104($result);
+        return $$createType122($result);
     });
 }
 
@@ -1789,7 +1947,7 @@ export function SshWrite(connectionID: string, data: string): $CancellablePromis
  */
 export function SshZmodemCheck(connectionID: string): $CancellablePromise<model$0.ZmodemCheck | null> {
     return $Call.ByID(1102146619, connectionID).then(($result: any) => {
-        return $$createType106($result);
+        return $$createType124($result);
     });
 }
 
@@ -1805,7 +1963,7 @@ export function StartWindowDrag(): $CancellablePromise<void> {
  */
 export function Store(): $CancellablePromise<store$0.Store | null> {
     return $Call.ByID(489947134).then(($result: any) => {
-        return $$createType108($result);
+        return $$createType126($result);
     });
 }
 
@@ -1834,7 +1992,7 @@ export function TransferHistoryClear(): $CancellablePromise<void> {
 
 export function TransferHistoryList(): $CancellablePromise<model$0.TransferHistoryEntry[]> {
     return $Call.ByID(1750540522).then(($result: any) => {
-        return $$createType110($result);
+        return $$createType128($result);
     });
 }
 
@@ -1843,7 +2001,7 @@ export function TransferHistoryList(): $CancellablePromise<model$0.TransferHisto
  */
 export function TransferList(): $CancellablePromise<transfer$0.Snapshot[]> {
     return $Call.ByID(1994325570).then(($result: any) => {
-        return $$createType112($result);
+        return $$createType130($result);
     });
 }
 
@@ -1919,7 +2077,7 @@ export function TrashEmpty(): $CancellablePromise<void> {
  */
 export function TrashList(): $CancellablePromise<model$0.TrashEntry[]> {
     return $Call.ByID(136472241).then(($result: any) => {
-        return $$createType114($result);
+        return $$createType132($result);
     });
 }
 
@@ -1950,13 +2108,13 @@ export function TunnelDelete(id: string): $CancellablePromise<void> {
  */
 export function TunnelDuplicate(id: string): $CancellablePromise<model$0.TunnelConfig> {
     return $Call.ByID(610179352, id).then(($result: any) => {
-        return $$createType115($result);
+        return $$createType133($result);
     });
 }
 
 export function TunnelList(): $CancellablePromise<model$0.TunnelConfig[]> {
     return $Call.ByID(2843462031).then(($result: any) => {
-        return $$createType116($result);
+        return $$createType134($result);
     });
 }
 
@@ -1983,7 +2141,7 @@ export function TunnelStartAll(): $CancellablePromise<void> {
  */
 export function TunnelStates(): $CancellablePromise<model$0.TunnelRunState[]> {
     return $Call.ByID(3845114913).then(($result: any) => {
-        return $$createType118($result);
+        return $$createType136($result);
     });
 }
 
@@ -2096,64 +2254,82 @@ const $$createType54 = $Create.Array($$createType53);
 const $$createType55 = $Create.Array($$createType45);
 const $$createType56 = model$0.MonitorSnapshot.createFrom;
 const $$createType57 = $Create.Nullable($$createType56);
-const $$createType58 = model$0.NetPortForwardStatus.createFrom;
-const $$createType59 = $Create.Array($$createType58);
-const $$createType60 = model$0.NosqlTestResult.createFrom;
-const $$createType61 = $Create.Nullable($$createType60);
-const $$createType62 = model$0.NoteRecord.createFrom;
+const $$createType58 = model$0.MqEmqxOverview.createFrom;
+const $$createType59 = $Create.Nullable($$createType58);
+const $$createType60 = model$0.MqDestination.createFrom;
+const $$createType61 = $Create.Array($$createType60);
+const $$createType62 = model$0.MqMessage.createFrom;
 const $$createType63 = $Create.Array($$createType62);
-const $$createType64 = model$0.RedisKeyValue.createFrom;
+const $$createType64 = model$0.MqPublishResult.createFrom;
 const $$createType65 = $Create.Nullable($$createType64);
-const $$createType66 = model$0.RedisInfoResult.createFrom;
+const $$createType66 = model$0.MqSubscribeHandle.createFrom;
 const $$createType67 = $Create.Nullable($$createType66);
-const $$createType68 = model$0.RedisRawResult.createFrom;
-const $$createType69 = $Create.Nullable($$createType68);
-const $$createType70 = model$0.RedisScanResult.createFrom;
+const $$createType68 = model$0.MqSubscriptionInfo.createFrom;
+const $$createType69 = $Create.Array($$createType68);
+const $$createType70 = model$0.MqTestResult.createFrom;
 const $$createType71 = $Create.Nullable($$createType70);
-const $$createType72 = sshx$0.ConnManager.createFrom;
-const $$createType73 = $Create.Nullable($$createType72);
-const $$createType74 = serialx$0.ListItem.createFrom;
-const $$createType75 = $Create.Array($$createType74);
-const $$createType76 = model$0.ServerConfig.createFrom;
+const $$createType72 = model$0.MqZmqEndpoint.createFrom;
+const $$createType73 = $Create.Array($$createType72);
+const $$createType74 = model$0.MqZmqSendResult.createFrom;
+const $$createType75 = $Create.Nullable($$createType74);
+const $$createType76 = model$0.NetPortForwardStatus.createFrom;
 const $$createType77 = $Create.Array($$createType76);
-const $$createType78 = model$0.SetDataDirResult.createFrom;
-const $$createType79 = model$0.SftpEditSession.createFrom;
-const $$createType80 = $Create.Array($$createType79);
-const $$createType81 = $Create.Nullable($$createType26);
-const $$createType82 = model$0.SqlTableChangeResult.createFrom;
+const $$createType78 = model$0.NosqlTestResult.createFrom;
+const $$createType79 = $Create.Nullable($$createType78);
+const $$createType80 = model$0.NoteRecord.createFrom;
+const $$createType81 = $Create.Array($$createType80);
+const $$createType82 = model$0.RedisKeyValue.createFrom;
 const $$createType83 = $Create.Nullable($$createType82);
-const $$createType84 = model$0.SqlObjectDefinition.createFrom;
-const $$createType85 = model$0.SqlTableMeta.createFrom;
-const $$createType86 = model$0.SqlDatabase.createFrom;
-const $$createType87 = $Create.Array($$createType86);
-const $$createType88 = model$0.SqlObjectList.createFrom;
-const $$createType89 = model$0.SqlSchema.createFrom;
-const $$createType90 = $Create.Array($$createType89);
-const $$createType91 = model$0.SqlQueryResult.createFrom;
-const $$createType92 = $Create.Nullable($$createType91);
-const $$createType93 = model$0.SqlTableDataResult.createFrom;
-const $$createType94 = $Create.Nullable($$createType93);
-const $$createType95 = model$0.SqlTestResult.createFrom;
-const $$createType96 = $Create.Nullable($$createType95);
-const $$createType97 = model$0.KeyDeployCheck.createFrom;
-const $$createType98 = $Create.Nullable($$createType97);
-const $$createType99 = model$0.ElevateResult.createFrom;
-const $$createType100 = sshx$0.HostKeyInfo.createFrom;
-const $$createType101 = model$0.ZmodemTransferResult.createFrom;
-const $$createType102 = $Create.Nullable($$createType101);
-const $$createType103 = model$0.TestConnReport.createFrom;
-const $$createType104 = $Create.Nullable($$createType103);
-const $$createType105 = model$0.ZmodemCheck.createFrom;
-const $$createType106 = $Create.Nullable($$createType105);
-const $$createType107 = store$0.Store.createFrom;
-const $$createType108 = $Create.Nullable($$createType107);
-const $$createType109 = model$0.TransferHistoryEntry.createFrom;
-const $$createType110 = $Create.Array($$createType109);
-const $$createType111 = transfer$0.Snapshot.createFrom;
-const $$createType112 = $Create.Array($$createType111);
-const $$createType113 = model$0.TrashEntry.createFrom;
-const $$createType114 = $Create.Array($$createType113);
-const $$createType115 = model$0.TunnelConfig.createFrom;
-const $$createType116 = $Create.Array($$createType115);
-const $$createType117 = model$0.TunnelRunState.createFrom;
-const $$createType118 = $Create.Array($$createType117);
+const $$createType84 = model$0.RedisInfoResult.createFrom;
+const $$createType85 = $Create.Nullable($$createType84);
+const $$createType86 = model$0.RedisRawResult.createFrom;
+const $$createType87 = $Create.Nullable($$createType86);
+const $$createType88 = model$0.RedisScanResult.createFrom;
+const $$createType89 = $Create.Nullable($$createType88);
+const $$createType90 = sshx$0.ConnManager.createFrom;
+const $$createType91 = $Create.Nullable($$createType90);
+const $$createType92 = serialx$0.ListItem.createFrom;
+const $$createType93 = $Create.Array($$createType92);
+const $$createType94 = model$0.ServerConfig.createFrom;
+const $$createType95 = $Create.Array($$createType94);
+const $$createType96 = model$0.SetDataDirResult.createFrom;
+const $$createType97 = model$0.SftpEditSession.createFrom;
+const $$createType98 = $Create.Array($$createType97);
+const $$createType99 = $Create.Nullable($$createType26);
+const $$createType100 = model$0.SqlTableChangeResult.createFrom;
+const $$createType101 = $Create.Nullable($$createType100);
+const $$createType102 = model$0.SqlObjectDefinition.createFrom;
+const $$createType103 = model$0.SqlTableMeta.createFrom;
+const $$createType104 = model$0.SqlDatabase.createFrom;
+const $$createType105 = $Create.Array($$createType104);
+const $$createType106 = model$0.SqlObjectList.createFrom;
+const $$createType107 = model$0.SqlSchema.createFrom;
+const $$createType108 = $Create.Array($$createType107);
+const $$createType109 = model$0.SqlQueryResult.createFrom;
+const $$createType110 = $Create.Nullable($$createType109);
+const $$createType111 = model$0.SqlTableDataResult.createFrom;
+const $$createType112 = $Create.Nullable($$createType111);
+const $$createType113 = model$0.SqlTestResult.createFrom;
+const $$createType114 = $Create.Nullable($$createType113);
+const $$createType115 = model$0.KeyDeployCheck.createFrom;
+const $$createType116 = $Create.Nullable($$createType115);
+const $$createType117 = model$0.ElevateResult.createFrom;
+const $$createType118 = sshx$0.HostKeyInfo.createFrom;
+const $$createType119 = model$0.ZmodemTransferResult.createFrom;
+const $$createType120 = $Create.Nullable($$createType119);
+const $$createType121 = model$0.TestConnReport.createFrom;
+const $$createType122 = $Create.Nullable($$createType121);
+const $$createType123 = model$0.ZmodemCheck.createFrom;
+const $$createType124 = $Create.Nullable($$createType123);
+const $$createType125 = store$0.Store.createFrom;
+const $$createType126 = $Create.Nullable($$createType125);
+const $$createType127 = model$0.TransferHistoryEntry.createFrom;
+const $$createType128 = $Create.Array($$createType127);
+const $$createType129 = transfer$0.Snapshot.createFrom;
+const $$createType130 = $Create.Array($$createType129);
+const $$createType131 = model$0.TrashEntry.createFrom;
+const $$createType132 = $Create.Array($$createType131);
+const $$createType133 = model$0.TunnelConfig.createFrom;
+const $$createType134 = $Create.Array($$createType133);
+const $$createType135 = model$0.TunnelRunState.createFrom;
+const $$createType136 = $Create.Array($$createType135);

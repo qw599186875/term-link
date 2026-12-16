@@ -2020,6 +2020,633 @@ export class MonitorSnapshot {
 }
 
 /**
+ * MqConnectRequest 消息队列连接测试草稿请求(SessionID 非空时由后端按会话解析)。
+ */
+export class MqConnectRequest {
+    "sessionId"?: string;
+    "protocol": string;
+    "host": string;
+    "port": number;
+    "username": string;
+    "password"?: string;
+    "extra"?: { [_ in string]?: string };
+    "extraSecrets"?: { [_ in string]?: string };
+    "timeoutSecs"?: number;
+
+    /** Creates a new MqConnectRequest instance. */
+    constructor($$source: Partial<MqConnectRequest> = {}) {
+        if (!("protocol" in $$source)) {
+            this["protocol"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("username" in $$source)) {
+            this["username"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqConnectRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqConnectRequest {
+        const $$createField6_0 = $$createType32;
+        const $$createField7_0 = $$createType32;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("extra" in $$parsedSource) {
+            $$parsedSource["extra"] = $$createField6_0($$parsedSource["extra"]);
+        }
+        if ("extraSecrets" in $$parsedSource) {
+            $$parsedSource["extraSecrets"] = $$createField7_0($$parsedSource["extraSecrets"]);
+        }
+        return new MqConnectRequest($$parsedSource as Partial<MqConnectRequest>);
+    }
+}
+
+/**
+ * MqDestination 统一目标(queue/topic/exchange/endpoint)。
+ */
+export class MqDestination {
+    "name": string;
+    "type": string;
+    "attrs"?: string;
+    "durable"?: boolean;
+    "messageCount"?: number;
+    "consumerCount"?: number;
+    "supportedOps": MqDestinationOps;
+    "note"?: string;
+
+    /** Creates a new MqDestination instance. */
+    constructor($$source: Partial<MqDestination> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+        if (!("supportedOps" in $$source)) {
+            this["supportedOps"] = (new MqDestinationOps());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqDestination instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqDestination {
+        const $$createField6_0 = $$createType33;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("supportedOps" in $$parsedSource) {
+            $$parsedSource["supportedOps"] = $$createField6_0($$parsedSource["supportedOps"]);
+        }
+        return new MqDestination($$parsedSource as Partial<MqDestination>);
+    }
+}
+
+/**
+ * MqDestinationOps 目标支持的操作集合(按协议真实能力声明, UI 据此禁用/提示)。
+ */
+export class MqDestinationOps {
+    "create"?: boolean;
+    "update"?: boolean;
+    "delete"?: boolean;
+    "purge"?: boolean;
+    "publish"?: boolean;
+    "subscribe"?: boolean;
+
+    /** Creates a new MqDestinationOps instance. */
+    constructor($$source: Partial<MqDestinationOps> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqDestinationOps instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqDestinationOps {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MqDestinationOps($$parsedSource as Partial<MqDestinationOps>);
+    }
+}
+
+/**
+ * MqDestinationRequest 目标创建/修改/删除/清空请求。
+ */
+export class MqDestinationRequest {
+    "name": string;
+    "type"?: string;
+    "vhost"?: string;
+    "durable": boolean;
+    "autoDelete": boolean;
+    "arguments"?: string;
+    "exchangeType"?: string;
+    "partitions"?: number;
+    "replicationFactor"?: number;
+    "configs"?: { [_ in string]?: string };
+    "order"?: boolean;
+
+    /** Creates a new MqDestinationRequest instance. */
+    constructor($$source: Partial<MqDestinationRequest> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("durable" in $$source)) {
+            this["durable"] = false;
+        }
+        if (!("autoDelete" in $$source)) {
+            this["autoDelete"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqDestinationRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqDestinationRequest {
+        const $$createField9_0 = $$createType32;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("configs" in $$parsedSource) {
+            $$parsedSource["configs"] = $$createField9_0($$parsedSource["configs"]);
+        }
+        return new MqDestinationRequest($$parsedSource as Partial<MqDestinationRequest>);
+    }
+}
+
+/**
+ * MqEmqxOverview EMQX Management API 概览(未配置/不可用时 Available=false)。
+ */
+export class MqEmqxOverview {
+    "available": boolean;
+    "nodeStatus"?: string;
+    "version"?: string;
+    "connections": number;
+    "subscriptions": number;
+    "topics": number;
+    "error"?: string;
+
+    /** Creates a new MqEmqxOverview instance. */
+    constructor($$source: Partial<MqEmqxOverview> = {}) {
+        if (!("available" in $$source)) {
+            this["available"] = false;
+        }
+        if (!("connections" in $$source)) {
+            this["connections"] = 0;
+        }
+        if (!("subscriptions" in $$source)) {
+            this["subscriptions"] = 0;
+        }
+        if (!("topics" in $$source)) {
+            this["topics"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqEmqxOverview instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqEmqxOverview {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MqEmqxOverview($$parsedSource as Partial<MqEmqxOverview>);
+    }
+}
+
+/**
+ * MqMessage 统一消息模型(订阅消息同时通过 mq-message 事件推送)。
+ */
+export class MqMessage {
+    "id": string;
+    "connectionId"?: string;
+    "subscriptionId"?: string;
+    "protocol"?: string;
+    "destination": string;
+    "body": string;
+    "bodyEncoding"?: string;
+    "size": number;
+    "truncated"?: boolean;
+    "contentType"?: string;
+    "headers"?: { [_ in string]?: string };
+    "properties"?: { [_ in string]?: string };
+    "timestamp"?: string;
+    "partition"?: number;
+    "offset"?: number;
+    "qos"?: number;
+    "retain"?: boolean;
+    "deliveryTag"?: number;
+    "frames"?: string[];
+    "redelivered"?: boolean;
+
+    /** Creates a new MqMessage instance. */
+    constructor($$source: Partial<MqMessage> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("destination" in $$source)) {
+            this["destination"] = "";
+        }
+        if (!("body" in $$source)) {
+            this["body"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqMessage instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqMessage {
+        const $$createField10_0 = $$createType32;
+        const $$createField11_0 = $$createType32;
+        const $$createField18_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("headers" in $$parsedSource) {
+            $$parsedSource["headers"] = $$createField10_0($$parsedSource["headers"]);
+        }
+        if ("properties" in $$parsedSource) {
+            $$parsedSource["properties"] = $$createField11_0($$parsedSource["properties"]);
+        }
+        if ("frames" in $$parsedSource) {
+            $$parsedSource["frames"] = $$createField18_0($$parsedSource["frames"]);
+        }
+        return new MqMessage($$parsedSource as Partial<MqMessage>);
+    }
+}
+
+/**
+ * MqPublishRequest 发布消息请求(各协议按字段语义取用)。
+ */
+export class MqPublishRequest {
+    "target": string;
+    "body": string;
+    "encoding"?: string;
+    "contentType"?: string;
+    "headers"?: { [_ in string]?: string };
+    "properties"?: { [_ in string]?: string };
+    "key"?: string;
+    "partition": number;
+    "qos"?: number;
+    "retain"?: boolean;
+    "tags"?: string;
+    "keys"?: string[];
+    "delayLevel"?: number;
+    "exchange"?: string;
+    "routingKey"?: string;
+    "timeoutMs"?: number;
+
+    /** Creates a new MqPublishRequest instance. */
+    constructor($$source: Partial<MqPublishRequest> = {}) {
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+        if (!("body" in $$source)) {
+            this["body"] = "";
+        }
+        if (!("partition" in $$source)) {
+            this["partition"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqPublishRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqPublishRequest {
+        const $$createField4_0 = $$createType32;
+        const $$createField5_0 = $$createType32;
+        const $$createField11_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("headers" in $$parsedSource) {
+            $$parsedSource["headers"] = $$createField4_0($$parsedSource["headers"]);
+        }
+        if ("properties" in $$parsedSource) {
+            $$parsedSource["properties"] = $$createField5_0($$parsedSource["properties"]);
+        }
+        if ("keys" in $$parsedSource) {
+            $$parsedSource["keys"] = $$createField11_0($$parsedSource["keys"]);
+        }
+        return new MqPublishRequest($$parsedSource as Partial<MqPublishRequest>);
+    }
+}
+
+/**
+ * MqPublishResult 发布结果。
+ */
+export class MqPublishResult {
+    "ok": boolean;
+    "target"?: string;
+    "id"?: string;
+    "partition": number;
+    "offset"?: number;
+    "elapsedMs": number;
+    "detail"?: string;
+
+    /** Creates a new MqPublishResult instance. */
+    constructor($$source: Partial<MqPublishResult> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+        if (!("partition" in $$source)) {
+            this["partition"] = 0;
+        }
+        if (!("elapsedMs" in $$source)) {
+            this["elapsedMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqPublishResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqPublishResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MqPublishResult($$parsedSource as Partial<MqPublishResult>);
+    }
+}
+
+/**
+ * MqSubscribeHandle 订阅启动结果。
+ */
+export class MqSubscribeHandle {
+    "subscriptionId": string;
+    "connectionId": string;
+    "protocol": string;
+    "target": string;
+    "mode"?: string;
+    "group"?: string;
+    "startedAt": string;
+
+    /** Creates a new MqSubscribeHandle instance. */
+    constructor($$source: Partial<MqSubscribeHandle> = {}) {
+        if (!("subscriptionId" in $$source)) {
+            this["subscriptionId"] = "";
+        }
+        if (!("connectionId" in $$source)) {
+            this["connectionId"] = "";
+        }
+        if (!("protocol" in $$source)) {
+            this["protocol"] = "";
+        }
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+        if (!("startedAt" in $$source)) {
+            this["startedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqSubscribeHandle instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqSubscribeHandle {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MqSubscribeHandle($$parsedSource as Partial<MqSubscribeHandle>);
+    }
+}
+
+/**
+ * MqSubscribeRequest 订阅/消费请求。
+ */
+export class MqSubscribeRequest {
+    "target": string;
+    "mode"?: string;
+    "group"?: string;
+    "offset"?: string;
+    "autoAck": boolean;
+    "qos"?: number;
+    "filter"?: string;
+    "partition": number;
+    "maxBuffer"?: number;
+
+    /** Creates a new MqSubscribeRequest instance. */
+    constructor($$source: Partial<MqSubscribeRequest> = {}) {
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+        if (!("autoAck" in $$source)) {
+            this["autoAck"] = false;
+        }
+        if (!("partition" in $$source)) {
+            this["partition"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqSubscribeRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqSubscribeRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MqSubscribeRequest($$parsedSource as Partial<MqSubscribeRequest>);
+    }
+}
+
+/**
+ * MqSubscriptionInfo 订阅状态摘要(不含消息内容)。
+ */
+export class MqSubscriptionInfo {
+    "subscriptionId": string;
+    "target": string;
+    "mode"?: string;
+    "group"?: string;
+    "active": boolean;
+    "received": number;
+    "buffered": number;
+    "maxBuffer"?: number;
+    "autoAck"?: boolean;
+    "canAck"?: boolean;
+    "lastError"?: string;
+    "startedAt": string;
+
+    /** Creates a new MqSubscriptionInfo instance. */
+    constructor($$source: Partial<MqSubscriptionInfo> = {}) {
+        if (!("subscriptionId" in $$source)) {
+            this["subscriptionId"] = "";
+        }
+        if (!("target" in $$source)) {
+            this["target"] = "";
+        }
+        if (!("active" in $$source)) {
+            this["active"] = false;
+        }
+        if (!("received" in $$source)) {
+            this["received"] = 0;
+        }
+        if (!("buffered" in $$source)) {
+            this["buffered"] = 0;
+        }
+        if (!("startedAt" in $$source)) {
+            this["startedAt"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqSubscriptionInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqSubscriptionInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MqSubscriptionInfo($$parsedSource as Partial<MqSubscriptionInfo>);
+    }
+}
+
+/**
+ * MqTestResult 消息队列连接测试结果。
+ */
+export class MqTestResult {
+    "ok": boolean;
+    "steps"?: TestConnStep[];
+    "serverVersion"?: string;
+    "durationMs": number;
+    "message"?: string;
+
+    /** Creates a new MqTestResult instance. */
+    constructor($$source: Partial<MqTestResult> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+        if (!("durationMs" in $$source)) {
+            this["durationMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqTestResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqTestResult {
+        const $$createField1_0 = $$createType35;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("steps" in $$parsedSource) {
+            $$parsedSource["steps"] = $$createField1_0($$parsedSource["steps"]);
+        }
+        return new MqTestResult($$parsedSource as Partial<MqTestResult>);
+    }
+}
+
+/**
+ * MqZmqEndpoint ZeroMQ 本地端点配置。
+ */
+export class MqZmqEndpoint {
+    "name": string;
+    "endpoint": string;
+    "mode": string;
+    "bind": boolean;
+
+    /** Creates a new MqZmqEndpoint instance. */
+    constructor($$source: Partial<MqZmqEndpoint> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("endpoint" in $$source)) {
+            this["endpoint"] = "";
+        }
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("bind" in $$source)) {
+            this["bind"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqZmqEndpoint instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqZmqEndpoint {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MqZmqEndpoint($$parsedSource as Partial<MqZmqEndpoint>);
+    }
+}
+
+/**
+ * MqZmqSendRequest ZeroMQ 单次发送/请求/应答请求。
+ */
+export class MqZmqSendRequest {
+    "endpoint": string;
+    "frames"?: string[];
+    "body"?: string;
+    "timeoutMs"?: number;
+
+    /** Creates a new MqZmqSendRequest instance. */
+    constructor($$source: Partial<MqZmqSendRequest> = {}) {
+        if (!("endpoint" in $$source)) {
+            this["endpoint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqZmqSendRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqZmqSendRequest {
+        const $$createField1_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("frames" in $$parsedSource) {
+            $$parsedSource["frames"] = $$createField1_0($$parsedSource["frames"]);
+        }
+        return new MqZmqSendRequest($$parsedSource as Partial<MqZmqSendRequest>);
+    }
+}
+
+/**
+ * MqZmqSendResult ZeroMQ 单次操作结果。
+ */
+export class MqZmqSendResult {
+    "ok": boolean;
+    "replyFrames"?: string[];
+    "receivedFrames"?: string[];
+    "elapsedMs": number;
+    "detail"?: string;
+
+    /** Creates a new MqZmqSendResult instance. */
+    constructor($$source: Partial<MqZmqSendResult> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+        if (!("elapsedMs" in $$source)) {
+            this["elapsedMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MqZmqSendResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MqZmqSendResult {
+        const $$createField1_0 = $$createType16;
+        const $$createField2_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("replyFrames" in $$parsedSource) {
+            $$parsedSource["replyFrames"] = $$createField1_0($$parsedSource["replyFrames"]);
+        }
+        if ("receivedFrames" in $$parsedSource) {
+            $$parsedSource["receivedFrames"] = $$createField2_0($$parsedSource["receivedFrames"]);
+        }
+        return new MqZmqSendResult($$parsedSource as Partial<MqZmqSendResult>);
+    }
+}
+
+/**
  * NetPortForwardStatus 网络工具中的本机端口转发状态。
  */
 export class NetPortForwardStatus {
@@ -2207,7 +2834,7 @@ export class NosqlTestResult {
      * Creates a new NosqlTestResult instance from a string or object.
      */
     static createFrom($$source: any = {}): NosqlTestResult {
-        const $$createField1_0 = $$createType34;
+        const $$createField1_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("steps" in $$parsedSource) {
             $$parsedSource["steps"] = $$createField1_0($$parsedSource["steps"]);
@@ -2600,7 +3227,7 @@ export class RedisInfoResult {
      * Creates a new RedisInfoResult instance from a string or object.
      */
     static createFrom($$source: any = {}): RedisInfoResult {
-        const $$createField3_0 = $$createType36;
+        const $$createField3_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("keyspace" in $$parsedSource) {
             $$parsedSource["keyspace"] = $$createField3_0($$parsedSource["keyspace"]);
@@ -2676,11 +3303,11 @@ export class RedisKeyValue {
      * Creates a new RedisKeyValue instance from a string or object.
      */
     static createFrom($$source: any = {}): RedisKeyValue {
-        const $$createField4_0 = $$createType38;
+        const $$createField4_0 = $$createType39;
         const $$createField5_0 = $$createType16;
         const $$createField6_0 = $$createType16;
-        const $$createField7_0 = $$createType40;
-        const $$createField8_0 = $$createType42;
+        const $$createField7_0 = $$createType41;
+        const $$createField8_0 = $$createType43;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("hash" in $$parsedSource) {
             $$parsedSource["hash"] = $$createField4_0($$parsedSource["hash"]);
@@ -2776,7 +3403,7 @@ export class RedisScanResult {
      * Creates a new RedisScanResult instance from a string or object.
      */
     static createFrom($$source: any = {}): RedisScanResult {
-        const $$createField0_0 = $$createType44;
+        const $$createField0_0 = $$createType45;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("keys" in $$parsedSource) {
             $$parsedSource["keys"] = $$createField0_0($$parsedSource["keys"]);
@@ -2808,7 +3435,7 @@ export class RedisStreamEntry {
      * Creates a new RedisStreamEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): RedisStreamEntry {
-        const $$createField1_0 = $$createType38;
+        const $$createField1_0 = $$createType39;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("fields" in $$parsedSource) {
             $$parsedSource["fields"] = $$createField1_0($$parsedSource["fields"]);
@@ -3219,12 +3846,12 @@ export class SessionConfig {
     static createFrom($$source: any = {}): SessionConfig {
         const $$createField17_0 = $$createType32;
         const $$createField18_0 = $$createType32;
-        const $$createField25_0 = $$createType46;
+        const $$createField25_0 = $$createType47;
         const $$createField34_0 = $$createType16;
-        const $$createField35_0 = $$createType48;
+        const $$createField35_0 = $$createType49;
         const $$createField36_0 = $$createType16;
         const $$createField37_0 = $$createType16;
-        const $$createField38_0 = $$createType49;
+        const $$createField38_0 = $$createType50;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("extra" in $$parsedSource) {
             $$parsedSource["extra"] = $$createField17_0($$parsedSource["extra"]);
@@ -3801,7 +4428,7 @@ export class SqlObjectList {
      * Creates a new SqlObjectList instance from a string or object.
      */
     static createFrom($$source: any = {}): SqlObjectList {
-        const $$createField0_0 = $$createType51;
+        const $$createField0_0 = $$createType52;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("objects" in $$parsedSource) {
             $$parsedSource["objects"] = $$createField0_0($$parsedSource["objects"]);
@@ -3893,7 +4520,7 @@ export class SqlQueryResult {
      * Creates a new SqlQueryResult instance from a string or object.
      */
     static createFrom($$source: any = {}): SqlQueryResult {
-        const $$createField0_0 = $$createType53;
+        const $$createField0_0 = $$createType54;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("results" in $$parsedSource) {
             $$parsedSource["results"] = $$createField0_0($$parsedSource["results"]);
@@ -3952,8 +4579,8 @@ export class SqlRowChange {
      * Creates a new SqlRowChange instance from a string or object.
      */
     static createFrom($$source: any = {}): SqlRowChange {
-        const $$createField1_0 = $$createType55;
-        const $$createField2_0 = $$createType55;
+        const $$createField1_0 = $$createType56;
+        const $$createField2_0 = $$createType56;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("key" in $$parsedSource) {
             $$parsedSource["key"] = $$createField1_0($$parsedSource["key"]);
@@ -4029,8 +4656,8 @@ export class SqlStatementResult {
      * Creates a new SqlStatementResult instance from a string or object.
      */
     static createFrom($$source: any = {}): SqlStatementResult {
-        const $$createField2_0 = $$createType57;
-        const $$createField3_0 = $$createType59;
+        const $$createField2_0 = $$createType58;
+        const $$createField3_0 = $$createType60;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField2_0($$parsedSource["columns"]);
@@ -4068,7 +4695,7 @@ export class SqlTableChangeRequest {
      * Creates a new SqlTableChangeRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): SqlTableChangeRequest {
-        const $$createField3_0 = $$createType61;
+        const $$createField3_0 = $$createType62;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changes" in $$parsedSource) {
             $$parsedSource["changes"] = $$createField3_0($$parsedSource["changes"]);
@@ -4103,7 +4730,7 @@ export class SqlTableChangeResult {
      * Creates a new SqlTableChangeResult instance from a string or object.
      */
     static createFrom($$source: any = {}): SqlTableChangeResult {
-        const $$createField1_0 = $$createType63;
+        const $$createField1_0 = $$createType64;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("statements" in $$parsedSource) {
             $$parsedSource["statements"] = $$createField1_0($$parsedSource["statements"]);
@@ -4196,8 +4823,8 @@ export class SqlTableDataResult {
      * Creates a new SqlTableDataResult instance from a string or object.
      */
     static createFrom($$source: any = {}): SqlTableDataResult {
-        const $$createField3_0 = $$createType57;
-        const $$createField4_0 = $$createType59;
+        const $$createField3_0 = $$createType58;
+        const $$createField4_0 = $$createType60;
         const $$createField5_0 = $$createType16;
         const $$createField6_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -4247,10 +4874,10 @@ export class SqlTableMeta {
      * Creates a new SqlTableMeta instance from a string or object.
      */
     static createFrom($$source: any = {}): SqlTableMeta {
-        const $$createField4_0 = $$createType65;
+        const $$createField4_0 = $$createType66;
         const $$createField5_0 = $$createType16;
-        const $$createField6_0 = $$createType67;
-        const $$createField7_0 = $$createType69;
+        const $$createField6_0 = $$createType68;
+        const $$createField7_0 = $$createType70;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("columns" in $$parsedSource) {
             $$parsedSource["columns"] = $$createField4_0($$parsedSource["columns"]);
@@ -4294,7 +4921,7 @@ export class SqlTestResult {
      * Creates a new SqlTestResult instance from a string or object.
      */
     static createFrom($$source: any = {}): SqlTestResult {
-        const $$createField1_0 = $$createType34;
+        const $$createField1_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("steps" in $$parsedSource) {
             $$parsedSource["steps"] = $$createField1_0($$parsedSource["steps"]);
@@ -4497,7 +5124,7 @@ export class TestConnReport {
      * Creates a new TestConnReport instance from a string or object.
      */
     static createFrom($$source: any = {}): TestConnReport {
-        const $$createField1_0 = $$createType34;
+        const $$createField1_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("steps" in $$parsedSource) {
             $$parsedSource["steps"] = $$createField1_0($$parsedSource["steps"]);
@@ -4679,16 +5306,16 @@ export class TrashEntry {
      * Creates a new TrashEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): TrashEntry {
-        const $$createField5_0 = $$createType71;
-        const $$createField6_0 = $$createType73;
-        const $$createField7_0 = $$createType75;
-        const $$createField8_0 = $$createType77;
-        const $$createField9_0 = $$createType79;
-        const $$createField10_0 = $$createType80;
+        const $$createField5_0 = $$createType72;
+        const $$createField6_0 = $$createType74;
+        const $$createField7_0 = $$createType76;
+        const $$createField8_0 = $$createType78;
+        const $$createField9_0 = $$createType80;
+        const $$createField10_0 = $$createType81;
         const $$createField11_0 = $$createType16;
-        const $$createField12_0 = $$createType81;
-        const $$createField13_0 = $$createType82;
-        const $$createField14_0 = $$createType83;
+        const $$createField12_0 = $$createType82;
+        const $$createField13_0 = $$createType83;
+        const $$createField14_0 = $$createType84;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("session" in $$parsedSource) {
             $$parsedSource["session"] = $$createField5_0($$parsedSource["session"]);
@@ -4807,7 +5434,7 @@ export class TunnelConfig {
      * Creates a new TunnelConfig instance from a string or object.
      */
     static createFrom($$source: any = {}): TunnelConfig {
-        const $$createField12_0 = $$createType85;
+        const $$createField12_0 = $$createType86;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyRules" in $$parsedSource) {
             $$parsedSource["proxyRules"] = $$createField12_0($$parsedSource["proxyRules"]);
@@ -4955,56 +5582,57 @@ const $$createType29 = SystemInfo.createFrom;
 const $$createType30 = HardwareInfo.createFrom;
 const $$createType31 = IPMIInfo.createFrom;
 const $$createType32 = $Create.Map($Create.Any, $Create.Any);
-const $$createType33 = TestConnStep.createFrom;
-const $$createType34 = $Create.Array($$createType33);
-const $$createType35 = RedisDBStat.createFrom;
-const $$createType36 = $Create.Array($$createType35);
-const $$createType37 = RedisFieldValue.createFrom;
-const $$createType38 = $Create.Array($$createType37);
-const $$createType39 = RedisZItem.createFrom;
-const $$createType40 = $Create.Array($$createType39);
-const $$createType41 = RedisStreamEntry.createFrom;
-const $$createType42 = $Create.Array($$createType41);
-const $$createType43 = RedisKeyInfo.createFrom;
-const $$createType44 = $Create.Array($$createType43);
-const $$createType45 = LoginScriptRef.createFrom;
-const $$createType46 = $Create.Array($$createType45);
-const $$createType47 = QuickItem.createFrom;
-const $$createType48 = $Create.Array($$createType47);
-const $$createType49 = $Create.Map($Create.Any, $$createType16);
-const $$createType50 = SqlObject.createFrom;
-const $$createType51 = $Create.Array($$createType50);
-const $$createType52 = SqlStatementResult.createFrom;
-const $$createType53 = $Create.Array($$createType52);
-const $$createType54 = SqlCell.createFrom;
-const $$createType55 = $Create.Map($Create.Any, $$createType54);
-const $$createType56 = SqlResultColumn.createFrom;
-const $$createType57 = $Create.Array($$createType56);
-const $$createType58 = $Create.Array($$createType54);
-const $$createType59 = $Create.Array($$createType58);
-const $$createType60 = SqlRowChange.createFrom;
-const $$createType61 = $Create.Array($$createType60);
-const $$createType62 = SqlPreviewStatement.createFrom;
-const $$createType63 = $Create.Array($$createType62);
-const $$createType64 = SqlColumn.createFrom;
-const $$createType65 = $Create.Array($$createType64);
-const $$createType66 = SqlIndex.createFrom;
-const $$createType67 = $Create.Array($$createType66);
-const $$createType68 = SqlTrigger.createFrom;
-const $$createType69 = $Create.Array($$createType68);
-const $$createType70 = SessionConfig.createFrom;
-const $$createType71 = $Create.Nullable($$createType70);
-const $$createType72 = Command.createFrom;
-const $$createType73 = $Create.Nullable($$createType72);
-const $$createType74 = MacroRecord.createFrom;
-const $$createType75 = $Create.Nullable($$createType74);
-const $$createType76 = NoteRecord.createFrom;
-const $$createType77 = $Create.Nullable($$createType76);
-const $$createType78 = SessionFolder.createFrom;
-const $$createType79 = $Create.Array($$createType78);
-const $$createType80 = $Create.Array($$createType70);
-const $$createType81 = $Create.Array($$createType72);
-const $$createType82 = $Create.Array($$createType74);
-const $$createType83 = $Create.Array($$createType76);
-const $$createType84 = ProxyRule.createFrom;
-const $$createType85 = $Create.Array($$createType84);
+const $$createType33 = MqDestinationOps.createFrom;
+const $$createType34 = TestConnStep.createFrom;
+const $$createType35 = $Create.Array($$createType34);
+const $$createType36 = RedisDBStat.createFrom;
+const $$createType37 = $Create.Array($$createType36);
+const $$createType38 = RedisFieldValue.createFrom;
+const $$createType39 = $Create.Array($$createType38);
+const $$createType40 = RedisZItem.createFrom;
+const $$createType41 = $Create.Array($$createType40);
+const $$createType42 = RedisStreamEntry.createFrom;
+const $$createType43 = $Create.Array($$createType42);
+const $$createType44 = RedisKeyInfo.createFrom;
+const $$createType45 = $Create.Array($$createType44);
+const $$createType46 = LoginScriptRef.createFrom;
+const $$createType47 = $Create.Array($$createType46);
+const $$createType48 = QuickItem.createFrom;
+const $$createType49 = $Create.Array($$createType48);
+const $$createType50 = $Create.Map($Create.Any, $$createType16);
+const $$createType51 = SqlObject.createFrom;
+const $$createType52 = $Create.Array($$createType51);
+const $$createType53 = SqlStatementResult.createFrom;
+const $$createType54 = $Create.Array($$createType53);
+const $$createType55 = SqlCell.createFrom;
+const $$createType56 = $Create.Map($Create.Any, $$createType55);
+const $$createType57 = SqlResultColumn.createFrom;
+const $$createType58 = $Create.Array($$createType57);
+const $$createType59 = $Create.Array($$createType55);
+const $$createType60 = $Create.Array($$createType59);
+const $$createType61 = SqlRowChange.createFrom;
+const $$createType62 = $Create.Array($$createType61);
+const $$createType63 = SqlPreviewStatement.createFrom;
+const $$createType64 = $Create.Array($$createType63);
+const $$createType65 = SqlColumn.createFrom;
+const $$createType66 = $Create.Array($$createType65);
+const $$createType67 = SqlIndex.createFrom;
+const $$createType68 = $Create.Array($$createType67);
+const $$createType69 = SqlTrigger.createFrom;
+const $$createType70 = $Create.Array($$createType69);
+const $$createType71 = SessionConfig.createFrom;
+const $$createType72 = $Create.Nullable($$createType71);
+const $$createType73 = Command.createFrom;
+const $$createType74 = $Create.Nullable($$createType73);
+const $$createType75 = MacroRecord.createFrom;
+const $$createType76 = $Create.Nullable($$createType75);
+const $$createType77 = NoteRecord.createFrom;
+const $$createType78 = $Create.Nullable($$createType77);
+const $$createType79 = SessionFolder.createFrom;
+const $$createType80 = $Create.Array($$createType79);
+const $$createType81 = $Create.Array($$createType71);
+const $$createType82 = $Create.Array($$createType73);
+const $$createType83 = $Create.Array($$createType75);
+const $$createType84 = $Create.Array($$createType77);
+const $$createType85 = ProxyRule.createFrom;
+const $$createType86 = $Create.Array($$createType85);

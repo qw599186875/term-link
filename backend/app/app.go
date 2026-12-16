@@ -16,6 +16,7 @@ import (
 	"termlink/backend/keysx"
 	"termlink/backend/localterm"
 	"termlink/backend/model"
+	"termlink/backend/mqx"
 	"termlink/backend/nosqlx"
 	"termlink/backend/serialx"
 	"termlink/backend/serversx"
@@ -51,6 +52,8 @@ type App struct {
 	sql *sqlx.Manager
 	// nosql NoSQL(Redis/MongoDB/Elasticsearch)连接管理。
 	nosql *nosqlx.Manager
+	// mq 消息队列(EMQX/RabbitMQ/Kafka/RocketMQ/ActiveMQ/ZeroMQ)连接管理。
+	mq *mqx.Manager
 }
 
 // New 创建应用实例(组装全部服务)。
@@ -94,6 +97,7 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	a.forwards = newNetForwardManager()
 	a.sql = sqlx.NewManager()
 	a.nosql = nosqlx.NewManager()
+	a.mq = mqx.NewManager(emit)
 	if km, err := keysx.NewManager(st.ConfigDir(), filepath.Join(st.DataDir(), sshx.KnownHostsFile)); err == nil {
 		a.keys = km
 	}
@@ -129,5 +133,8 @@ func (a *App) ShutdownDataServices() {
 	}
 	if a.nosql != nil {
 		a.nosql.CloseAll()
+	}
+	if a.mq != nil {
+		a.mq.CloseAll()
 	}
 }

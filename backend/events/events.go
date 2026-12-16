@@ -31,6 +31,9 @@ const (
 
 	MonitorData = "monitor-data"
 	ServerLog   = "server-log"
+
+	// MqMessage 消息队列订阅收到新消息(负载 model.MqMessage)。
+	MqMessage = "mq-message"
 )
 
 // SshStatusPayload ssh-status 负载。

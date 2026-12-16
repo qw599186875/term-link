@@ -168,6 +168,13 @@ function leafHoverInfoOf(leaf: LeafLike) {
       if (e['pathPrefix']) rows.push({label: '路径前缀', value: e['pathPrefix']})
     }
   }
+  if (dataFamilyOf(s.protocol) === 'mq') {
+    const e = s.extra || {}
+    if (s.protocol === 'rabbitmq' && e['vhost']) rows.push({label: 'VHost', value: e['vhost']})
+    if (s.protocol === 'emqx' && e['mqttVersion']) rows.push({label: 'MQTT', value: e['mqttVersion']})
+    if (s.protocol === 'kafka' && e['saslMechanism'] && e['saslMechanism'] !== 'none') rows.push({label: 'SASL', value: e['saslMechanism']})
+    if (s.protocol === 'zeromq') rows.push({label: '模式', value: `${(e['zmqMode'] || 'pub').toUpperCase()}${e['zmqBind'] === 'true' ? ' / Bind' : ''}`})
+  }
   if (s.tagColor) rows.push({label: '标签色', value: s.tagColor})
   const folder = folders.value.find((f) => f.id === (s.parentFolderId || ''))
   if (folder) rows.push({label: '分组', value: folder.name})

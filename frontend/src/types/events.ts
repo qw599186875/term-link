@@ -15,7 +15,8 @@ export const EVT = {
   serverLog: 'server-log',
   sftpEditStatus: 'sftp-edit-status',
   editorCloseRequest: 'editor-close-request',
-  filesDropped: 'tl-files-dropped'
+  filesDropped: 'tl-files-dropped',
+  mqMessage: 'mq-message'
 } as const
 
 export interface AuthPromptItem {
@@ -120,6 +121,30 @@ export interface SftpEditSessionPayload {
   lastSync?: string
   bom?: boolean
   crlf?: boolean
+}
+
+/** 消息队列订阅收到的消息(与后端 model.MqMessage 对应)。 */
+export interface MqMessagePayload {
+  id: string
+  connectionId?: string
+  subscriptionId?: string
+  protocol?: string
+  destination: string
+  body: string
+  bodyEncoding?: string
+  size: number
+  truncated?: boolean
+  contentType?: string
+  headers?: Record<string, string | undefined>
+  properties?: Record<string, string | undefined>
+  timestamp?: string
+  partition?: number
+  offset?: number
+  qos?: number
+  retain?: boolean
+  deliveryTag?: number
+  frames?: string[]
+  redelivered?: boolean
 }
 
 /** base64 -> Uint8Array(用于 xterm.write)。 */

@@ -53,3 +53,16 @@ export function buildNosqlConnectDraft(s: DataSessionLike): model.NosqlConnectRe
     extraSecrets: compactStringMap(s.extraSecrets)
   })
 }
+
+/** 由会话草稿构造消息队列(MQ)测试连接请求。 */
+export function buildMqConnectDraft(s: DataSessionLike): model.MqConnectRequest {
+  return new model.MqConnectRequest({
+    protocol: s.protocol || '',
+    host: s.host || '',
+    port: Number(s.port || 0),
+    username: s.username || '',
+    password: resolveDataPassword(s),
+    extra: compactStringMap(s.extra),
+    extraSecrets: compactStringMap(s.extraSecrets)
+  })
+}

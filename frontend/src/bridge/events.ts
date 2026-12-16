@@ -4,6 +4,7 @@ import type {
   AuthInfoPayload,
   LocalTermDataPayload,
   LocalTermStatusPayload,
+  MqMessagePayload,
   SerialStatusPayload,
   SftpEditSessionPayload,
   SshShellReadyPayload,
@@ -42,3 +43,4 @@ export const onSerialStatus = (cb: (p: SerialStatusPayload) => void) =>
   on(EVT.serialStatus, cb)
 export const onSftpEditStatus = (cb: (p: SftpEditSessionPayload) => void) =>
   on(EVT.sftpEditStatus, cb)
+export const onMqMessage = (cb: (p: MqMessagePayload) => void) => on(EVT.mqMessage, cb)

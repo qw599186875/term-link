@@ -104,6 +104,32 @@ func (s *Store) UpdateSessionMonitorTablePins(id, table string, pins []string) e
 	return nil
 }
 
+// UpdateSessionExtraKey 仅更新会话 Extra 中指定键(空值删除), 不触碰其他字段与凭据。
+// 供消息队列工作台保存 ZeroMQ 端点等会话级扩展配置, 避免整体回写会话导致凭据重复加密。
+func (s *Store) UpdateSessionExtraKey(id, key, value string) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.sessions {
+		if s.sessions[i].ID != id {
+			continue
+		}
+		if s.sessions[i].Extra == nil {
+			s.sessions[i].Extra = map[string]string{}
+		}
+		if value == "" {
+			delete(s.sessions[i].Extra, key)
+		} else {
+			s.sessions[i].Extra[key] = value
+		}
+		return s.saveNamed(SessionsFile, s.sessions)
+	}
+	return nil
+}
+
 // DeleteSession 删除会话。
 func (s *Store) DeleteSession(id string) error {
 	s.mu.Lock()

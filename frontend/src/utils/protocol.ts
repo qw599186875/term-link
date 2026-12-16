@@ -1,4 +1,4 @@
-import {Braces, Database, FolderOpen, Layers, Monitor, Network, ScreenShare, Server, SquareTerminal, Usb} from 'lucide-vue-next'
+import {Boxes, Braces, Database, FolderOpen, Layers, Monitor, Network, Radio, ScreenShare, Send, Server, SquareTerminal, Usb, Waypoints, Workflow} from 'lucide-vue-next'
 import type {Component} from 'vue'
 
 export interface ProtocolMeta {
@@ -24,10 +24,16 @@ export const PROTOCOLS: ProtocolMeta[] = [
   {key: 'oracle', label: 'Oracle', color: '#FB923C', defaultPort: 1521, icon: Layers},
   {key: 'redis', label: 'Redis', color: '#F87171', defaultPort: 6379, icon: Layers},
   {key: 'mongodb', label: 'MongoDB', color: '#34D399', defaultPort: 27017, icon: Braces},
-  {key: 'elasticsearch', label: 'Elasticsearch', color: '#FBBF24', defaultPort: 9200, icon: Braces}
+  {key: 'elasticsearch', label: 'Elasticsearch', color: '#FBBF24', defaultPort: 9200, icon: Braces},
+  {key: 'emqx', label: 'EMQX', color: '#22C55E', defaultPort: 1883, icon: Radio},
+  {key: 'rabbitmq', label: 'RabbitMQ', color: '#F97316', defaultPort: 5672, icon: Waypoints},
+  {key: 'kafka', label: 'Kafka', color: '#0EA5E9', defaultPort: 9092, icon: Workflow},
+  {key: 'rocketmq', label: 'RocketMQ', color: '#A855F7', defaultPort: 9876, icon: Boxes},
+  {key: 'activemq', label: 'ActiveMQ', color: '#EF4444', defaultPort: 61613, icon: Send},
+  {key: 'zeromq', label: 'ZeroMQ', color: '#14B8A6', defaultPort: 5555, icon: Network}
 ]
 
-/** 会话大类: 终端/文件传输/远程桌面/数据库/NoSQL。 */
+/** 会话大类: 终端/文件传输/远程桌面/数据库/NoSQL/消息队列。 */
 export interface ProtocolCategory {
   key: string
   label: string
@@ -40,7 +46,8 @@ export const PROTOCOL_CATEGORIES: ProtocolCategory[] = [
   {key: 'file', label: '文件传输', icon: FolderOpen, protocols: ['ftp']},
   {key: 'remote', label: '远程桌面', icon: ScreenShare, protocols: ['rdp', 'vnc']},
   {key: 'database', label: '数据库', icon: Database, protocols: ['mysql', 'postgresql', 'sqlserver', 'oracle']},
-  {key: 'nosql', label: 'NoSQL', icon: Braces, protocols: ['redis', 'mongodb', 'elasticsearch']}
+  {key: 'nosql', label: 'NoSQL', icon: Braces, protocols: ['redis', 'mongodb', 'elasticsearch']},
+  {key: 'mq', label: '消息队列', icon: Workflow, protocols: ['emqx', 'rabbitmq', 'kafka', 'rocketmq', 'activemq', 'zeromq']}
 ]
 
 export function protocolMeta(key: string): ProtocolMeta {
