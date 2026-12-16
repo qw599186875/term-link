@@ -467,6 +467,13 @@ export function KeyDeploy(req: model$0.KeyDeployRequest): $CancellablePromise<vo
     return $Call.ByID(2291041423, req);
 }
 
+/**
+ * KeyExportToFile 导出公钥或私钥到本地文件(弹保存对话框)。
+ */
+export function KeyExportToFile(id: string, includePrivate: boolean): $CancellablePromise<string> {
+    return $Call.ByID(3796213345, id, includePrivate);
+}
+
 export function KeyGenerate(req: model$0.KeyGenerateRequest): $CancellablePromise<model$0.KeyMeta | null> {
     return $Call.ByID(2048241291, req).then(($result: any) => {
         return $$createType25($result);
@@ -491,9 +498,36 @@ export function KeyImport(name: string, content: string): $CancellablePromise<mo
     });
 }
 
+/**
+ * KeyImportFromFile 从本地文件导入密钥(私钥/公钥), 由系统文件对话框选择文件。
+ */
+export function KeyImportFromFile(name: string, passphrase: string, comment: string): $CancellablePromise<model$0.KeyMeta | null> {
+    return $Call.ByID(2408667023, name, passphrase, comment).then(($result: any) => {
+        return $$createType25($result);
+    });
+}
+
+/**
+ * KeyImportWithOptions 导入密钥(支持私钥/公钥文本、口令与注释)。
+ */
+export function KeyImportWithOptions(req: model$0.KeyImportRequest): $CancellablePromise<model$0.KeyMeta | null> {
+    return $Call.ByID(1475576869, req).then(($result: any) => {
+        return $$createType25($result);
+    });
+}
+
 export function KeyList(): $CancellablePromise<model$0.KeyMeta[]> {
     return $Call.ByID(2979691652).then(($result: any) => {
         return $$createType26($result);
+    });
+}
+
+/**
+ * KeyUpdateMeta 更新密钥名称与注释。
+ */
+export function KeyUpdateMeta(id: string, name: string, comment: string): $CancellablePromise<model$0.KeyMeta | null> {
+    return $Call.ByID(792276288, id, name, comment).then(($result: any) => {
+        return $$createType25($result);
     });
 }
 
@@ -585,6 +619,23 @@ export function MacroUpdate(v: model$0.MacroRecord): $CancellablePromise<void> {
 }
 
 /**
+ * MonitorDiskAction 执行远端磁盘管理动作(需当前账号具备 root 权限)。
+ * action: mount/unmount/format/add/remove/expand; device 为 /dev/... 或镜像文件路径;
+ * mountPoint 为绝对路径; fsType 为文件系统; confirm 在 format/remove 时必须为 "CONFIRM"。
+ */
+export function MonitorDiskAction(connectionID: string, action: string, device: string, mountPoint: string, fsType: string, confirm: string): $CancellablePromise<string> {
+    return $Call.ByID(3734489690, connectionID, action, device, mountPoint, fsType, confirm);
+}
+
+/**
+ * MonitorFirewallAction 执行防火墙管理动作: add/delete/update/save/reload/enable/disable。
+ * firewallType: firewalld/ufw/iptables/nftables。
+ */
+export function MonitorFirewallAction(connectionID: string, firewallType: string, action: string, rule: model$0.FirewallRule, confirm: boolean): $CancellablePromise<string> {
+    return $Call.ByID(1324066551, connectionID, firewallType, action, rule, confirm);
+}
+
+/**
  * MonitorSample 对活跃 SSH 连接执行一次监控采样。
  */
 export function MonitorSample(sessionID: string, connectionID: string): $CancellablePromise<model$0.MonitorSnapshot | null> {
@@ -624,6 +675,13 @@ export function NetHttpProbe(rawURL: string): $CancellablePromise<string> {
 }
 
 /**
+ * NetIpScan 对目标 CIDR/范围并发探测指定端口(默认 80), 输出活跃主机列表。
+ */
+export function NetIpScan(target: string, port: number): $CancellablePromise<string> {
+    return $Call.ByID(2188130804, target, port);
+}
+
+/**
  * NetNslookup 查询域名解析(系统 nslookup)。
  */
 export function NetNslookup(host: string): $CancellablePromise<string> {
@@ -642,6 +700,38 @@ export function NetPing(host: string): $CancellablePromise<string> {
  */
 export function NetPortCheck(host: string, port: number): $CancellablePromise<string> {
     return $Call.ByID(4288050485, host, port);
+}
+
+/**
+ * NetPortForwardList 当前运行中的转发列表。
+ */
+export function NetPortForwardList(): $CancellablePromise<model$0.NetPortForwardStatus[]> {
+    return $Call.ByID(4106095520).then(($result: any) => {
+        return $$createType34($result);
+    });
+}
+
+/**
+ * NetPortForwardStart 启动本机 TCP 端口转发(监听本地地址并转发到目标地址)。
+ */
+export function NetPortForwardStart(localHost: string, localPort: number, targetHost: string, targetPort: number): $CancellablePromise<model$0.NetPortForwardStatus> {
+    return $Call.ByID(2158825572, localHost, localPort, targetHost, targetPort).then(($result: any) => {
+        return $$createType33($result);
+    });
+}
+
+/**
+ * NetPortForwardStop 停止指定转发。
+ */
+export function NetPortForwardStop(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2146487904, id);
+}
+
+/**
+ * NetPortScan 并发扫描目标主机指定端口范围(最大 4096 个端口)。
+ */
+export function NetPortScan(host: string, startPort: number, endPort: number): $CancellablePromise<string> {
+    return $Call.ByID(2422908818, host, startPort, endPort);
 }
 
 /**
@@ -693,7 +783,7 @@ export function NoteFolders(): $CancellablePromise<string[]> {
 
 export function NoteList(): $CancellablePromise<model$0.NoteRecord[]> {
     return $Call.ByID(1725036521).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType36($result);
     });
 }
 
@@ -780,7 +870,7 @@ export function RevealInFolder(path: string): $CancellablePromise<void> {
  */
 export function SSH(): $CancellablePromise<sshx$0.ConnManager | null> {
     return $Call.ByID(27801793).then(($result: any) => {
-        return $$createType36($result);
+        return $$createType38($result);
     });
 }
 
@@ -816,7 +906,7 @@ export function SerialConnect(sessionID: string, opt: serialx$0.PortOption): $Ca
 
 export function SerialListPorts(): $CancellablePromise<serialx$0.ListItem[]> {
     return $Call.ByID(962333567).then(($result: any) => {
-        return $$createType38($result);
+        return $$createType40($result);
     });
 }
 
@@ -826,7 +916,7 @@ export function SerialWrite(sessionID: string, data: string): $CancellablePromis
 
 export function ServerList(): $CancellablePromise<model$0.ServerConfig[]> {
     return $Call.ByID(4188963774).then(($result: any) => {
-        return $$createType40($result);
+        return $$createType42($result);
     });
 }
 
@@ -892,7 +982,7 @@ export function SessionToTrash(id: string): $CancellablePromise<void> {
  */
 export function SetDataDir(newDir: string): $CancellablePromise<model$0.SetDataDirResult> {
     return $Call.ByID(1040359418, newDir).then(($result: any) => {
-        return $$createType41($result);
+        return $$createType43($result);
     });
 }
 
@@ -941,7 +1031,7 @@ export function SftpDeleteFast(connectionID: string, remotePath: string, confirm
  */
 export function SftpEditBegin(connectionID: string, sessionID: string, remotePath: string): $CancellablePromise<model$0.SftpEditSession> {
     return $Call.ByID(2920922545, connectionID, sessionID, remotePath).then(($result: any) => {
-        return $$createType42($result);
+        return $$createType44($result);
     });
 }
 
@@ -957,7 +1047,7 @@ export function SftpEditClose(id: string): $CancellablePromise<void> {
  */
 export function SftpEditList(): $CancellablePromise<model$0.SftpEditSession[]> {
     return $Call.ByID(277704532).then(($result: any) => {
-        return $$createType43($result);
+        return $$createType45($result);
     });
 }
 
@@ -966,7 +1056,7 @@ export function SftpEditList(): $CancellablePromise<model$0.SftpEditSession[]> {
  */
 export function SftpEditReload(id: string): $CancellablePromise<model$0.SftpEditSession> {
     return $Call.ByID(3841125457, id).then(($result: any) => {
-        return $$createType42($result);
+        return $$createType44($result);
     });
 }
 
@@ -982,7 +1072,7 @@ export function SftpEditReopen(id: string): $CancellablePromise<void> {
  */
 export function SftpEditSync(id: string, force: boolean): $CancellablePromise<model$0.SftpEditSession> {
     return $Call.ByID(1435035087, id, force).then(($result: any) => {
-        return $$createType42($result);
+        return $$createType44($result);
     });
 }
 
@@ -1058,7 +1148,7 @@ export function SftpSessionConnect(connectionID: string, sessionID: string, req:
 
 export function SftpStat(connectionID: string, remotePath: string): $CancellablePromise<model$0.FileEntry | null> {
     return $Call.ByID(1250486474, connectionID, remotePath).then(($result: any) => {
-        return $$createType44($result);
+        return $$createType46($result);
     });
 }
 
@@ -1088,6 +1178,24 @@ export function SshConnect(connectionID: string, sessionID: string, req: sshx$0.
 }
 
 /**
+ * SshDeployKey 通过当前活跃 SSH 连接部署公钥到 ~/.ssh/authorized_keys。
+ * overwrite=false 时若公钥已存在则报错; overwrite=true 时先移除相同公钥行再追加。
+ * 仅使用当前登录账号权限, 不自动 sudo。
+ */
+export function SshDeployKey(connectionID: string, keyID: string, overwrite: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3185237505, connectionID, keyID, overwrite);
+}
+
+/**
+ * SshDeployKeyCheck 检查托管公钥是否已存在于当前 SSH 会话的 ~/.ssh/authorized_keys。
+ */
+export function SshDeployKeyCheck(connectionID: string, keyID: string): $CancellablePromise<model$0.KeyDeployCheck | null> {
+    return $Call.ByID(428460867, connectionID, keyID).then(($result: any) => {
+        return $$createType48($result);
+    });
+}
+
+/**
  * SshDisconnect 断开连接。
  */
 export function SshDisconnect(connectionID: string): $CancellablePromise<void> {
@@ -1099,7 +1207,7 @@ export function SshDisconnect(connectionID: string): $CancellablePromise<void> {
  */
 export function SshElevate(connectionID: string): $CancellablePromise<model$0.ElevateResult> {
     return $Call.ByID(3626630113, connectionID).then(($result: any) => {
-        return $$createType45($result);
+        return $$createType49($result);
     });
 }
 
@@ -1115,7 +1223,7 @@ export function SshOpenShell(connectionID: string, cols: number, rows: number): 
  */
 export function SshPendingHostKey(connectionID: string): $CancellablePromise<sshx$0.HostKeyInfo> {
     return $Call.ByID(246770817, connectionID).then(($result: any) => {
-        return $$createType46($result);
+        return $$createType50($result);
     });
 }
 
@@ -1127,11 +1235,31 @@ export function SshResize(connectionID: string, cols: number, rows: number): $Ca
 }
 
 /**
+ * SshRzUpload 弹出本地文件选择框并通过 rz(优先原生 ZMODEM, 否则回退 SFTP)上传到远端目录。
+ * remoteDir 为空时上传到登录用户家目录; 用户取消选择文件返回 nil, nil。
+ */
+export function SshRzUpload(connectionID: string, remoteDir: string): $CancellablePromise<model$0.ZmodemTransferResult | null> {
+    return $Call.ByID(3480353840, connectionID, remoteDir).then(($result: any) => {
+        return $$createType52($result);
+    });
+}
+
+/**
+ * SshSzDownload 弹出保存对话框并通过 sz(优先原生 ZMODEM, 否则回退 SFTP)下载远端文件到本地。
+ * 用户取消保存返回 nil, nil。
+ */
+export function SshSzDownload(connectionID: string, remoteFile: string): $CancellablePromise<model$0.ZmodemTransferResult | null> {
+    return $Call.ByID(4230844844, connectionID, remoteFile).then(($result: any) => {
+        return $$createType52($result);
+    });
+}
+
+/**
  * SshTestConnection 同步测试连接(不注册连接、不发状态事件), 返回逐步诊断报告。
  */
 export function SshTestConnection(req: sshx$0.ConnectRequest): $CancellablePromise<model$0.TestConnReport | null> {
     return $Call.ByID(1635999285, req).then(($result: any) => {
-        return $$createType48($result);
+        return $$createType54($result);
     });
 }
 
@@ -1150,6 +1278,15 @@ export function SshWrite(connectionID: string, data: string): $CancellablePromis
 }
 
 /**
+ * SshZmodemCheck 检测当前 SSH 会话远端是否安装 rz/sz(lrzsz)。
+ */
+export function SshZmodemCheck(connectionID: string): $CancellablePromise<model$0.ZmodemCheck | null> {
+    return $Call.ByID(1102146619, connectionID).then(($result: any) => {
+        return $$createType56($result);
+    });
+}
+
+/**
  * StartWindowDrag 将拖动交给 Windows 原生标题栏逻辑(WM_NCLBUTTONDOWN + HTCAPTION)。
  */
 export function StartWindowDrag(): $CancellablePromise<void> {
@@ -1161,7 +1298,7 @@ export function StartWindowDrag(): $CancellablePromise<void> {
  */
 export function Store(): $CancellablePromise<store$0.Store | null> {
     return $Call.ByID(489947134).then(($result: any) => {
-        return $$createType50($result);
+        return $$createType58($result);
     });
 }
 
@@ -1190,7 +1327,7 @@ export function TransferHistoryClear(): $CancellablePromise<void> {
 
 export function TransferHistoryList(): $CancellablePromise<model$0.TransferHistoryEntry[]> {
     return $Call.ByID(1750540522).then(($result: any) => {
-        return $$createType52($result);
+        return $$createType60($result);
     });
 }
 
@@ -1199,7 +1336,7 @@ export function TransferHistoryList(): $CancellablePromise<model$0.TransferHisto
  */
 export function TransferList(): $CancellablePromise<transfer$0.Snapshot[]> {
     return $Call.ByID(1994325570).then(($result: any) => {
-        return $$createType54($result);
+        return $$createType62($result);
     });
 }
 
@@ -1275,7 +1412,7 @@ export function TrashEmpty(): $CancellablePromise<void> {
  */
 export function TrashList(): $CancellablePromise<model$0.TrashEntry[]> {
     return $Call.ByID(136472241).then(($result: any) => {
-        return $$createType56($result);
+        return $$createType64($result);
     });
 }
 
@@ -1306,13 +1443,13 @@ export function TunnelDelete(id: string): $CancellablePromise<void> {
  */
 export function TunnelDuplicate(id: string): $CancellablePromise<model$0.TunnelConfig> {
     return $Call.ByID(610179352, id).then(($result: any) => {
-        return $$createType57($result);
+        return $$createType65($result);
     });
 }
 
 export function TunnelList(): $CancellablePromise<model$0.TunnelConfig[]> {
     return $Call.ByID(2843462031).then(($result: any) => {
-        return $$createType58($result);
+        return $$createType66($result);
     });
 }
 
@@ -1339,7 +1476,7 @@ export function TunnelStartAll(): $CancellablePromise<void> {
  */
 export function TunnelStates(): $CancellablePromise<model$0.TunnelRunState[]> {
     return $Call.ByID(3845114913).then(($result: any) => {
-        return $$createType60($result);
+        return $$createType68($result);
     });
 }
 
@@ -1377,6 +1514,13 @@ export function UpdateSession(item: model$0.SessionConfig): $CancellablePromise<
  */
 export function UpdateSessionMonitorPrefs(id: string, processes: string[], services: string[]): $CancellablePromise<void> {
     return $Call.ByID(2362829080, id, processes, services);
+}
+
+/**
+ * UpdateSessionMonitorTablePins 保存监控中心单个表格(端口/磁盘/网卡/防火墙)的置顶项。
+ */
+export function UpdateSessionMonitorTablePins(id: string, table: string, pins: string[]): $CancellablePromise<void> {
+    return $Call.ByID(3987185158, id, table, pins);
 }
 
 /**
@@ -1420,31 +1564,39 @@ const $$createType29 = model$0.MacroRecord.createFrom;
 const $$createType30 = $Create.Array($$createType29);
 const $$createType31 = model$0.MonitorSnapshot.createFrom;
 const $$createType32 = $Create.Nullable($$createType31);
-const $$createType33 = model$0.NoteRecord.createFrom;
+const $$createType33 = model$0.NetPortForwardStatus.createFrom;
 const $$createType34 = $Create.Array($$createType33);
-const $$createType35 = sshx$0.ConnManager.createFrom;
-const $$createType36 = $Create.Nullable($$createType35);
-const $$createType37 = serialx$0.ListItem.createFrom;
-const $$createType38 = $Create.Array($$createType37);
-const $$createType39 = model$0.ServerConfig.createFrom;
+const $$createType35 = model$0.NoteRecord.createFrom;
+const $$createType36 = $Create.Array($$createType35);
+const $$createType37 = sshx$0.ConnManager.createFrom;
+const $$createType38 = $Create.Nullable($$createType37);
+const $$createType39 = serialx$0.ListItem.createFrom;
 const $$createType40 = $Create.Array($$createType39);
-const $$createType41 = model$0.SetDataDirResult.createFrom;
-const $$createType42 = model$0.SftpEditSession.createFrom;
-const $$createType43 = $Create.Array($$createType42);
-const $$createType44 = $Create.Nullable($$createType16);
-const $$createType45 = model$0.ElevateResult.createFrom;
-const $$createType46 = sshx$0.HostKeyInfo.createFrom;
-const $$createType47 = model$0.TestConnReport.createFrom;
+const $$createType41 = model$0.ServerConfig.createFrom;
+const $$createType42 = $Create.Array($$createType41);
+const $$createType43 = model$0.SetDataDirResult.createFrom;
+const $$createType44 = model$0.SftpEditSession.createFrom;
+const $$createType45 = $Create.Array($$createType44);
+const $$createType46 = $Create.Nullable($$createType16);
+const $$createType47 = model$0.KeyDeployCheck.createFrom;
 const $$createType48 = $Create.Nullable($$createType47);
-const $$createType49 = store$0.Store.createFrom;
-const $$createType50 = $Create.Nullable($$createType49);
-const $$createType51 = model$0.TransferHistoryEntry.createFrom;
-const $$createType52 = $Create.Array($$createType51);
-const $$createType53 = transfer$0.Snapshot.createFrom;
-const $$createType54 = $Create.Array($$createType53);
-const $$createType55 = model$0.TrashEntry.createFrom;
-const $$createType56 = $Create.Array($$createType55);
-const $$createType57 = model$0.TunnelConfig.createFrom;
-const $$createType58 = $Create.Array($$createType57);
-const $$createType59 = model$0.TunnelRunState.createFrom;
+const $$createType49 = model$0.ElevateResult.createFrom;
+const $$createType50 = sshx$0.HostKeyInfo.createFrom;
+const $$createType51 = model$0.ZmodemTransferResult.createFrom;
+const $$createType52 = $Create.Nullable($$createType51);
+const $$createType53 = model$0.TestConnReport.createFrom;
+const $$createType54 = $Create.Nullable($$createType53);
+const $$createType55 = model$0.ZmodemCheck.createFrom;
+const $$createType56 = $Create.Nullable($$createType55);
+const $$createType57 = store$0.Store.createFrom;
+const $$createType58 = $Create.Nullable($$createType57);
+const $$createType59 = model$0.TransferHistoryEntry.createFrom;
 const $$createType60 = $Create.Array($$createType59);
+const $$createType61 = transfer$0.Snapshot.createFrom;
+const $$createType62 = $Create.Array($$createType61);
+const $$createType63 = model$0.TrashEntry.createFrom;
+const $$createType64 = $Create.Array($$createType63);
+const $$createType65 = model$0.TunnelConfig.createFrom;
+const $$createType66 = $Create.Array($$createType65);
+const $$createType67 = model$0.TunnelRunState.createFrom;
+const $$createType68 = $Create.Array($$createType67);

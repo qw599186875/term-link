@@ -83,6 +83,27 @@ func (s *Store) UpdateSessionMonitorPrefs(id string, processes, services []strin
 	return nil
 }
 
+// UpdateSessionMonitorTablePins 只更新监控中心某个表格的置顶项, 不触碰凭据与其他配置。
+func (s *Store) UpdateSessionMonitorTablePins(id, table string, pins []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.sessions {
+		if s.sessions[i].ID != id {
+			continue
+		}
+		if s.sessions[i].MonitorTablePins == nil {
+			s.sessions[i].MonitorTablePins = map[string][]string{}
+		}
+		if len(pins) == 0 {
+			delete(s.sessions[i].MonitorTablePins, table)
+		} else {
+			s.sessions[i].MonitorTablePins[table] = slices.Clone(pins)
+		}
+		return s.saveNamed(SessionsFile, s.sessions)
+	}
+	return nil
+}
+
 // DeleteSession 删除会话。
 func (s *Store) DeleteSession(id string) error {
 	s.mu.Lock()

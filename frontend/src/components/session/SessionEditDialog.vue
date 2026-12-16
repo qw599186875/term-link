@@ -2,7 +2,7 @@
 import {computed, nextTick, reactive, ref, watch} from 'vue'
 import {NButton, NInput, NRadioButton, NRadioGroup, NSelect, NSwitch, useDialog} from 'naive-ui'
 import {CircleCheck, CircleX, Copy, PlugZap, ShieldCheck} from 'lucide-vue-next'
-import {PROTOCOLS, protocolMeta} from '@/utils/protocol'
+import {categoryKeyOf, PROTOCOL_CATEGORIES, protocolMeta, protocolsOfCategory} from '@/utils/protocol'
 import {useMessage} from 'naive-ui'
 import {useSessionStore} from '@/stores/session'
 import {useCredentialStore} from '@/stores/credential'
@@ -56,7 +56,17 @@ const testing = ref(false)
 const testOpen = ref(false)
 const testReport = ref<model.TestConnReport | null>(null)
 
-const protocols = PROTOCOLS
+const categories = PROTOCOL_CATEGORIES
+const activeCategory = ref(categoryKeyOf('ssh'))
+const categoryProtocols = computed(() => protocolsOfCategory(activeCategory.value))
+
+function selectCategory(key: string) {
+  activeCategory.value = key
+  const list = protocolsOfCategory(key)
+  if (list.length && !list.some((p) => p.key === form.protocol)) {
+    onProtocolChange(list[0].key)
+  }
+}
 const authOptions = [
   {label: '密码', value: 'password'},
   {label: '公钥', value: 'publickey'},
@@ -249,6 +259,7 @@ watch(
       form.elevateMonitor = true
       form.elevateSftp = true
     }
+    activeCategory.value = categoryKeyOf(form.protocol)
     // 等联动 watch(authMethod/elevateMode)执行完再记快照, 避免刚打开就判为已修改
     void nextTick(() => {
       baseline.value = formSnapshot()
@@ -283,6 +294,7 @@ watch(
 function onProtocolChange(key: string) {
   form.protocol = key
   form.port = protocolMeta(key).defaultPort
+  activeCategory.value = categoryKeyOf(key)
 }
 
 function buildSession(): Session {
@@ -340,6 +352,7 @@ function buildSession(): Session {
     // 监控详情页置顶项同样原样回写, 避免编辑会话后置顶丢失
     monitorPinnedProcesses: props.session?.monitorPinnedProcesses,
     monitorPinnedServices: props.session?.monitorPinnedServices,
+    monitorTablePins: props.session?.monitorTablePins,
     extra: isSerial.value
       ? {
           portName: form.portName,
@@ -509,31 +522,53 @@ async function copyTestReport() {
   <ModalFrame
     :show="props.show"
     :title="props.quick ? '快速连接' : (props.session ? `编辑会话 — ${props.session.name}` : '新建会话')"
-    :width="680"
+    :width="740"
     max-height="78vh"
     @update:show="requestClose"
   >
-    <div class="flex gap-4">
-      <!-- 协议选择(快速连接固定 SSH) -->
-      <div v-if="!props.quick" class="flex w-[104px] shrink-0 flex-col gap-1">
+    <div class="flex gap-3">
+      <!-- 左侧大类导航(快速连接固定 SSH, 不显示) -->
+      <div v-if="!props.quick" class="flex w-[100px] shrink-0 flex-col gap-1 border-r border-line/60 pr-2">
         <button
-          v-for="p in protocols"
-          :key="p.key"
-          class="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition"
-          :class="form.protocol === p.key
-            ? 'border-primary/50 bg-primary/10 text-primary'
+          v-for="c in categories"
+          :key="c.key"
+          class="flex items-center gap-2 rounded-md border px-2 py-2 text-left text-xs transition"
+          :class="activeCategory === c.key
+            ? 'border-primary/50 bg-primary/10 font-semibold text-primary'
             : 'border-transparent text-text-sub hover:bg-white/5'"
-          @click="onProtocolChange(p.key)"
+          @click="selectCategory(c.key)"
         >
-          <span class="flex h-4 w-4 shrink-0 items-center justify-center" :style="{color: p.color}">
-            <component :is="p.icon" :size="15"/>
-          </span>
-          {{ p.label }}
+          <component :is="c.icon" :size="14" class="shrink-0 opacity-80"/>
+          <span class="min-w-0 flex-1 truncate">{{ c.label }}</span>
         </button>
       </div>
 
-      <!-- 表单 -->
+      <!-- 右侧: 顶部具体会话类型 + 下方配置表单 -->
       <div class="flex min-w-0 flex-1 flex-col gap-2.5">
+        <!-- 具体会话类型卡片 -->
+        <div v-if="!props.quick" class="flex gap-2">
+          <button
+            v-for="p in categoryProtocols"
+            :key="p.key"
+            class="flex min-w-0 flex-1 items-center gap-2 rounded-md border px-2.5 py-2 text-left transition"
+            :class="form.protocol === p.key
+              ? 'border-primary/60 bg-primary/10 text-primary'
+              : 'border-line/60 bg-raised/20 text-text-sub hover:bg-white/5'"
+            :title="`${p.label}${p.defaultPort ? ' · 默认端口 ' + p.defaultPort : ''}`"
+            @click="onProtocolChange(p.key)"
+          >
+            <span class="flex h-5 w-5 shrink-0 items-center justify-center" :style="{color: p.color}">
+              <component :is="p.icon" :size="16"/>
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-xs font-semibold">{{ p.label }}</span>
+              <span class="block truncate text-[10px] text-text-dim">
+                {{ p.defaultPort ? `端口 ${p.defaultPort}` : '本机串口' }}
+              </span>
+            </span>
+          </button>
+        </div>
+
         <div class="flex gap-2.5">
           <label class="flex-1">
             <span class="text-text-dim">名称</span>

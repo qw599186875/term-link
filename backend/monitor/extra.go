@@ -1,0 +1,861 @@
+package monitor
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"termlink/backend/model"
+)
+
+// collectExtra 采集扩展指标; 各段独立兜底, 失败或非 Linux 工具缺失只标记 unavailable。
+// 仅使用当前登录账号权限, 不调用 sudo, 不因辅助命令失败影响整体采样。
+func (m *Monitor) collectExtra(connID string, snap *model.MonitorSnapshot, mark func(string)) {
+	soft := func(cmd string) string {
+		out, err := m.run(connID, cmd)
+		if err != nil {
+			return ""
+		}
+		return out
+	}
+	// ---- 系统信息 ----
+	sysRaw := soft(`cat /etc/os-release 2>/dev/null; echo __KERNEL__; uname -srm 2>/dev/null; echo __HOST__; hostname 2>/dev/null; echo __CPU__; grep -m1 -E 'model name|Hardware|Processor' /proc/cpuinfo 2>/dev/null; echo __FREQ__; grep -m1 'cpu MHz' /proc/cpuinfo 2>/dev/null; echo __NCORE__; grep -c '^processor' /proc/cpuinfo 2>/dev/null`)
+	if sysRaw != "" {
+		snap.System = parseSystemInfo(sysRaw)
+		snap.System.MemoryMB = snap.MemTotalMB
+		snap.System.SwapMB = snap.MemSwapTotalMB
+		if snap.System.Hostname == "" && snap.System.Kernel == "" {
+			mark("system")
+		}
+	} else {
+		mark("system")
+	}
+	// ---- 网卡 ----
+	linkRaw := soft("ip -o link show 2>/dev/null")
+	addrRaw := soft("ip -o addr show 2>/dev/null")
+	routeRaw := soft("ip route show 2>/dev/null")
+	devRaw := soft("cat /proc/net/dev 2>/dev/null")
+	speedRaw := soft(`for d in /sys/class/net/*; do n=${d##*/}; echo "$n=$(cat $d/speed 2>/dev/null)"; done`)
+	if addrRaw != "" || linkRaw != "" || devRaw != "" {
+		macs := parseIPLinkMAC(linkRaw)
+		ips, mtu := parseIPAddr(addrRaw)
+		for n, v := range parseIPLinkMTU(linkRaw) {
+			if mtu[n] == 0 {
+				mtu[n] = v
+			}
+		}
+		gw, defIf := parseIPRoute(routeRaw)
+		rx, tx := parseProcNetDev(devRaw)
+		speeds := parseKVInt(speedRaw)
+		names := map[string]bool{}
+		for n := range macs {
+			names[n] = true
+		}
+		for n := range ips {
+			names[n] = true
+		}
+		for n := range rx {
+			names[n] = true
+		}
+		for n := range speeds {
+			names[n] = true
+		}
+		nics := make([]model.NicInfo, 0, len(names))
+		for n := range names {
+			if n == "lo" {
+				continue
+			}
+			st := "DOWN"
+			if ipList, ok := ips[n]; ok && len(ipList) > 0 {
+				st = "UP"
+			}
+			if strings.Contains(linkRaw, n+":") && strings.Contains(linkRaw, "state UP") {
+				st = "UP"
+			}
+			nic := model.NicInfo{
+				Name: n, State: st, MAC: macs[n], IPs: ips[n], MTU: mtu[n],
+				SpeedMbps: int64(speeds[n]), Gateway: gw[n], IsDefault: defIf == n,
+				RxBytes: rx[n], TxBytes: tx[n],
+			}
+			if nic.IPs == nil {
+				nic.IPs = []string{}
+			}
+			nics = append(nics, nic)
+		}
+		snap.Nics = nics
+		if len(nics) == 0 {
+			mark("nics")
+		}
+	} else {
+		mark("nics")
+	}
+	// ---- 端口 ----
+	ssRaw := soft("ss -tulpnH 2>/dev/null")
+	if ssRaw == "" {
+		ssRaw = soft("netstat -tulpn 2>/dev/null")
+	}
+	if ssRaw != "" {
+		snap.Ports = parsePorts(ssRaw)
+		if snap.Ports == nil {
+			snap.Ports = []model.PortInfo{}
+		}
+	} else {
+		mark("ports")
+	}
+	// ---- 磁盘设备 ----
+	if lsblk := soft("lsblk -J -b -o NAME,KNAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,UUID,MODEL,ROTA,STATE,SERIAL 2>/dev/null"); lsblk != "" {
+		snap.Disks = mergeLsblk(snap.Disks, lsblk)
+	}
+	// ---- 防火墙 ----
+	collectFirewall(soft, snap, mark)
+	// ---- 硬件 ----
+	dmi := soft(`for f in sys_vendor product_name product_serial bios_version bios_date board_vendor board_name; do echo "$f=$(cat /sys/class/dmi/id/$f 2>/dev/null)"; done`)
+	if strings.TrimSpace(dmi) != "" {
+		snap.Hardware = parseDMI(dmi)
+	} else {
+		mark("hardware")
+	}
+	if dmidecode := soft("dmidecode -t memory 2>/dev/null"); dmidecode != "" {
+		snap.Hardware.Memory = parseDMIMemory(dmidecode)
+	}
+	if snap.Hardware.Manufacturer == "" && snap.Hardware.Product == "" && len(snap.Hardware.Memory) == 0 {
+		mark("hardware")
+	}
+	// ---- IPMI ----
+	mc := soft("command -v ipmitool >/dev/null 2>&1 && ipmitool mc info 2>/dev/null")
+	if strings.TrimSpace(mc) != "" {
+		snap.IPMI.Available = true
+		snap.IPMI.Version = parseIPMIVersion(mc)
+		sensors := soft("ipmitool sensor 2>/dev/null | head -n 80")
+		snap.IPMI.Sensors = parseIPMISensors(sensors)
+	} else {
+		snap.IPMI.Message = "未安装 ipmitool 或当前账号无权限访问 IPMI/BMC"
+		mark("ipmi")
+	}
+}
+
+// parseSystemInfo 解析 /etc/os-release + uname + hostname + cpuinfo 组合输出。
+func parseSystemInfo(raw string) model.SystemInfo {
+	info := model.SystemInfo{}
+	sections := map[string][]string{}
+	cur := "os"
+	for _, line := range strings.Split(raw, "\n") {
+		t := strings.TrimSpace(line)
+		switch t {
+		case "__KERNEL__":
+			cur = "kernel"
+			continue
+		case "__HOST__":
+			cur = "host"
+			continue
+		case "__CPU__":
+			cur = "cpu"
+			continue
+		case "__FREQ__":
+			cur = "freq"
+			continue
+		case "__NCORE__":
+			cur = "ncore"
+			continue
+		}
+		if t != "" {
+			sections[cur] = append(sections[cur], t)
+		}
+	}
+	var osParts []string
+	for _, l := range sections["os"] {
+		if strings.HasPrefix(l, "PRETTY_NAME=") {
+			info.OS = strings.Trim(strings.TrimPrefix(l, "PRETTY_NAME="), `"`)
+		}
+	}
+	if info.OS == "" {
+		for _, l := range sections["os"] {
+			if strings.HasPrefix(l, "NAME=") {
+				osParts = append(osParts, strings.Trim(strings.TrimPrefix(l, "NAME="), `"`))
+			} else if strings.HasPrefix(l, "VERSION=") {
+				osParts = append(osParts, strings.Trim(strings.TrimPrefix(l, "VERSION="), `"`))
+			}
+		}
+		info.OS = strings.Join(osParts, " ")
+	}
+	if len(sections["kernel"]) > 0 {
+		info.Kernel = sections["kernel"][0]
+		if f := strings.Fields(info.Kernel); len(f) >= 3 {
+			info.Arch = f[len(f)-1]
+		}
+	}
+	if len(sections["host"]) > 0 {
+		info.Hostname = sections["host"][0]
+	}
+	if len(sections["cpu"]) > 0 {
+		l := sections["cpu"][0]
+		if i := strings.Index(l, ":"); i >= 0 {
+			info.CPUModel = strings.TrimSpace(l[i+1:])
+		}
+	}
+	if len(sections["freq"]) > 0 {
+		if i := strings.Index(sections["freq"][0], ":"); i >= 0 {
+			info.CPUFreqMHz, _ = strconv.ParseFloat(strings.TrimSpace(sections["freq"][0][i+1:]), 64)
+		}
+	}
+	if len(sections["ncore"]) > 0 {
+		info.CPUCores, _ = strconv.Atoi(strings.TrimSpace(sections["ncore"][0]))
+	}
+	return info
+}
+
+// ipLinkName 从 `ip -o link show` 字段中提取网卡名(支持 "2: eth0:" 与 "3: eth0@if4:")。
+func ipLinkName(f []string) string {
+	if len(f) < 2 || !strings.HasSuffix(f[0], ":") {
+		return ""
+	}
+	name := strings.TrimSuffix(f[1], ":")
+	if !strings.Contains(name, ":") && !strings.HasSuffix(f[1], ":") {
+		// 兼容旧格式 eth0: <...>
+		name = strings.TrimSuffix(f[0], ":")
+	}
+	if i := strings.Index(name, "@"); i > 0 {
+		name = name[:i]
+	}
+	return name
+}
+
+func parseIPLinkMAC(raw string) map[string]string {
+	res := map[string]string{}
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) < 3 {
+			continue
+		}
+		name := ipLinkName(f)
+		if name == "" {
+			continue
+		}
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] == "link/ether" || f[i] == "link/ieee802.11" {
+				res[name] = f[i+1]
+				break
+			}
+		}
+		if _, ok := res[name]; !ok {
+			res[name] = ""
+		}
+	}
+	return res
+}
+
+// parseIPLinkMTU 解析 `ip -o link show` 中各网卡 MTU。
+func parseIPLinkMTU(raw string) map[string]int {
+	out := map[string]int{}
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 {
+			continue
+		}
+		name := ipLinkName(f)
+		if name == "" {
+			continue
+		}
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] == "mtu" {
+				if v, err := strconv.Atoi(f[i+1]); err == nil && v > 0 {
+					out[name] = v
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+// parseIPAddr 解析 `ip -o addr show`: 各网卡 IP 列表(去前缀长度)与 MTU 占位表。
+func parseIPAddr(raw string) (map[string][]string, map[string]int) {
+	ips := map[string][]string{}
+	mtus := map[string]int{}
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) < 5 {
+			continue
+		}
+		// 2: eth0    inet 192.168.1.10/24 brd ... scope global eth0
+		if !strings.HasSuffix(f[0], ":") {
+			continue
+		}
+		name := strings.TrimSuffix(f[1], ":")
+		if i := strings.Index(name, "@"); i > 0 {
+			name = name[:i]
+		}
+		if f[2] != "inet" && f[2] != "inet6" {
+			continue
+		}
+		// 取 inet 地址字段作为 IP(去前缀长度)
+		for _, tok := range f[3:] {
+			if strings.Contains(tok, "/") {
+				ip := strings.SplitN(tok, "/", 2)[0]
+				if ip != "" {
+					ips[name] = append(ips[name], ip)
+				}
+				break
+			}
+		}
+	}
+	return ips, mtus
+}
+
+// parseIPRoute 解析 `ip route show`: 每个网卡默认网关与默认路由网卡。
+func parseIPRoute(raw string) (map[string]string, string) {
+	gw := map[string]string{}
+	defIf := ""
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) == 0 || f[0] != "default" {
+			continue
+		}
+		via, dev := "", ""
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] == "via" {
+				via = f[i+1]
+			}
+			if f[i] == "dev" {
+				dev = f[i+1]
+			}
+		}
+		if dev != "" {
+			gw[dev] = via
+			if defIf == "" {
+				defIf = dev
+			}
+		}
+	}
+	return gw, defIf
+}
+
+// parseProcNetDev 解析 /proc/net/dev 各网卡累计收发字节。
+func parseProcNetDev(raw string) (map[string]uint64, map[string]uint64) {
+	rx := map[string]uint64{}
+	tx := map[string]uint64{}
+	for _, line := range strings.Split(raw, "\n") {
+		if !strings.Contains(line, ":") {
+			continue
+		}
+		parts := strings.SplitN(line, ":", 2)
+		name := strings.TrimSpace(parts[0])
+		f := strings.Fields(parts[1])
+		if name == "" || len(f) < 9 {
+			continue
+		}
+		r, _ := strconv.ParseUint(f[0], 10, 64)
+		t, _ := strconv.ParseUint(f[8], 10, 64)
+		rx[name] = r
+		tx[name] = t
+	}
+	return rx, tx
+}
+
+func parseKVInt(raw string) map[string]int {
+	res := map[string]int{}
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.SplitN(strings.TrimSpace(line), "=", 2)
+		if len(f) != 2 || f[0] == "" {
+			continue
+		}
+		v, err := strconv.Atoi(strings.TrimSpace(f[1]))
+		if err != nil || v < 0 {
+			continue
+		}
+		res[f[0]] = v
+	}
+	return res
+}
+
+// parsePorts 解析 ss -tulpnH 或 netstat -tulpn 输出。
+func parsePorts(raw string) []model.PortInfo {
+	list := []model.PortInfo{}
+	usesSS := strings.Contains(raw, "users:((")
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "Active Internet") || strings.HasPrefix(line, "Proto") {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+		proto := strings.ToLower(f[0])
+		if !strings.HasPrefix(proto, "tcp") && !strings.HasPrefix(proto, "udp") {
+			continue
+		}
+		var local, state, pidProc string
+		if usesSS {
+			// ss: Netid State Recv-Q Send-Q Local:Port Peer:Port Process
+			if len(f) < 5 {
+				continue
+			}
+			state = f[1]
+			local = f[4]
+			if len(f) > 6 {
+				pidProc = strings.Join(f[6:], " ")
+			}
+		} else {
+			// netstat: Proto Recv-Q Send-Q Local Peer State PID/Program
+			if len(f) < 7 {
+				continue
+			}
+			local = f[3]
+			state = f[5]
+			pidProc = strings.Join(f[6:], " ")
+		}
+		host, portStr := splitHostPortLoose(local)
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port <= 0 {
+			continue
+		}
+		p := model.PortInfo{
+			Protocol: proto, Address: host, Port: port, State: state,
+			Listen: strings.EqualFold(state, "LISTEN") || strings.EqualFold(state, "UNCONN") || strings.HasPrefix(proto, "udp"),
+		}
+		if idx := strings.Index(pidProc, "pid="); idx >= 0 {
+			rest := pidProc[idx+4:]
+			end := strings.IndexAny(rest, ",)")
+			if end > 0 {
+				rest = rest[:end]
+			}
+			v, _ := strconv.ParseUint(rest, 10, 32)
+			p.PID = uint32(v)
+		} else if i := strings.Index(pidProc, "/"); i > 0 {
+			// netstat PID/Program
+			v, _ := strconv.ParseUint(pidProc[:i], 10, 32)
+			p.PID = uint32(v)
+		}
+		if idx := strings.Index(pidProc, "((\""); idx >= 0 {
+			rest := pidProc[idx+3:]
+			if end := strings.Index(rest, "\""); end > 0 {
+				p.Process = rest[:end]
+			}
+		} else if i := strings.Index(pidProc, "/"); i >= 0 {
+			p.Process = pidProc[i+1:]
+		}
+		list = append(list, p)
+	}
+	return list
+}
+
+// splitHostPortLoose 解析 ss 的本地地址(支持 0.0.0.0:22 / [::]:22 / *:22 / 127.0.0.1%lo:53)。
+func splitHostPortLoose(s string) (string, string) {
+	i := strings.LastIndex(s, ":")
+	if i < 0 {
+		return s, ""
+	}
+	return s[:i], s[i+1:]
+}
+
+type lsblkNode struct {
+	Name       string      `json:"name"`
+	KName      string      `json:"kname"`
+	Type       string      `json:"type"`
+	Size       json.Number `json:"size"`
+	FSType     *string     `json:"fstype"`
+	Mountpoint *string     `json:"mountpoint"`
+	UUID       *string     `json:"uuid"`
+	Model      *string     `json:"model"`
+	State      *string     `json:"state"`
+	Serial     *string     `json:"serial"`
+	Children   []lsblkNode `json:"children"`
+}
+type lsblkOut struct {
+	Blockdevices []lsblkNode `json:"blockdevices"`
+}
+
+// mergeLsblk 把 lsblk 的块设备/分区信息合并到 df 挂载列表中。
+func mergeLsblk(dfDisks []model.DiskInfo, raw string) []model.DiskInfo {
+	var out lsblkOut
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return dfDisks
+	}
+	byMount := map[string]int{}
+	for i := range dfDisks {
+		byMount[dfDisks[i].Mount] = i
+	}
+	var walk func(nodes []lsblkNode)
+	seenMount := map[string]bool{}
+	walk = func(nodes []lsblkNode) {
+		for _, n := range nodes {
+			if n.Type == "disk" || n.Type == "part" || n.Type == "lvm" || n.Type == "crypt" {
+				mp := ""
+				if n.Mountpoint != nil {
+					mp = *n.Mountpoint
+				}
+				if mp != "" && mp != "[SWAP]" {
+					if idx, ok := byMount[mp]; ok {
+						if n.KName != "" {
+							dfDisks[idx].Device = "/dev/" + n.KName
+						}
+						dfDisks[idx].Name = n.Name
+						dfDisks[idx].Type = n.Type
+						dfDisks[idx].Status = "mounted"
+						if n.UUID != nil {
+							dfDisks[idx].UUID = *n.UUID
+						}
+						if n.Model != nil {
+							dfDisks[idx].Model = *n.Model
+						}
+						seenMount[mp] = true
+					} else {
+						size, _ := n.Size.Float64()
+						fs := ""
+						if n.FSType != nil {
+							fs = *n.FSType
+						}
+						d := model.DiskInfo{
+							Name: n.Name, Device: "/dev/" + n.KName, Type: n.Type,
+							Mount: mp, FSType: fs, TotalGB: size / (1024 * 1024 * 1024),
+							AvailGB: size / (1024 * 1024 * 1024), Status: "mounted", Mounted: true,
+						}
+						if n.UUID != nil {
+							d.UUID = *n.UUID
+						}
+						if n.Model != nil {
+							d.Model = *n.Model
+						}
+						dfDisks = append(dfDisks, d)
+						seenMount[mp] = true
+					}
+				} else if mp == "" && n.Type == "disk" && len(n.Children) == 0 {
+					size, _ := n.Size.Float64()
+					state := "unmounted"
+					if n.State != nil && *n.State != "" {
+						state = *n.State
+					}
+					fs := ""
+					if n.FSType != nil {
+						fs = *n.FSType
+					}
+					d := model.DiskInfo{
+						Name: n.Name, Device: "/dev/" + n.KName, Type: n.Type,
+						FSType: fs, TotalGB: size / (1024 * 1024 * 1024),
+						AvailGB: size / (1024 * 1024 * 1024), Status: state,
+					}
+					if n.UUID != nil {
+						d.UUID = *n.UUID
+					}
+					if n.Model != nil {
+						d.Model = *n.Model
+					}
+					dfDisks = append(dfDisks, d)
+				}
+			}
+			walk(n.Children)
+		}
+	}
+	walk(out.Blockdevices)
+	// 过滤 df 中伪挂载: 只保留已挂载且有 real fs 的条目(df 已过滤)
+	return dfDisks
+}
+
+func parseDMI(raw string) model.HardwareInfo {
+	kv := map[string]string{}
+	for _, line := range strings.Split(raw, "\n") {
+		if i := strings.Index(line, "="); i > 0 {
+			kv[strings.TrimSpace(line[:i])] = strings.TrimSpace(line[i+1:])
+		}
+	}
+	return model.HardwareInfo{
+		Manufacturer: kv["sys_vendor"], Product: kv["product_name"], Serial: kv["product_serial"],
+		BIOSVersion: kv["bios_version"], BIOSDate: kv["bios_date"],
+		BoardVendor: kv["board_vendor"], BoardName: kv["board_name"],
+	}
+}
+
+// parseDMIMemory 解析 dmidecode -t memory 的 Memory Device 块。
+func parseDMIMemory(raw string) []model.MemoryModule {
+	var out []model.MemoryModule
+	var cur model.MemoryModule
+	flush := func() {
+		if cur.SizeMB > 0 {
+			out = append(out, cur)
+		}
+		cur = model.MemoryModule{}
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "Memory Device") {
+			flush()
+			continue
+		}
+		if i := strings.Index(l, ":"); i > 0 {
+			k := strings.TrimSpace(l[:i])
+			v := strings.TrimSpace(l[i+1:])
+			switch k {
+			case "Locator":
+				cur.Locator = v
+			case "Size":
+				if strings.Contains(v, "GB") {
+					n, _ := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(v, "GB")), 64)
+					cur.SizeMB = uint64(n * 1024)
+				} else if strings.Contains(v, "MB") {
+					n, _ := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(v, "MB")), 64)
+					cur.SizeMB = uint64(n)
+				}
+			case "Speed":
+				cur.Speed = v
+			case "Type":
+				cur.Type = v
+			case "Manufacturer":
+				cur.Manufacturer = v
+			case "Part Number":
+				cur.PartNumber = v
+			}
+		}
+	}
+	flush()
+	return out
+}
+
+func parseIPMIVersion(raw string) string {
+	fw, ver := "", ""
+	for _, line := range strings.Split(raw, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "Firmware Revision") {
+			if i := strings.Index(l, ":"); i > 0 {
+				fw = strings.TrimSpace(l[i+1:])
+			}
+		}
+		if strings.HasPrefix(l, "IPMI Version") {
+			if i := strings.Index(l, ":"); i > 0 {
+				ver = strings.TrimSpace(l[i+1:])
+			}
+		}
+	}
+	if ver == "" && fw == "" {
+		return ""
+	}
+	if fw != "" {
+		return fmt.Sprintf("IPMI %s / 固件 %s", ver, fw)
+	}
+	return "IPMI " + ver
+}
+
+func parseIPMISensors(raw string) []model.IPMISensor {
+	out := []model.IPMISensor{}
+	for _, line := range strings.Split(raw, "\n") {
+		f := strings.Split(line, "|")
+		if len(f) < 4 {
+			continue
+		}
+		name := strings.TrimSpace(f[0])
+		if name == "" {
+			continue
+		}
+		out = append(out, model.IPMISensor{
+			Name: name, Reading: strings.TrimSpace(f[1]),
+			Unit: strings.TrimSpace(f[2]), Status: strings.TrimSpace(f[3]),
+		})
+	}
+	return out
+}
+
+// collectFirewall 探测并解析常见防火墙(firewalld/ufw/iptables/nftables)。
+func collectFirewall(soft func(string) string, snap *model.MonitorSnapshot, mark func(string)) {
+	// 1) firewalld
+	state := strings.TrimSpace(soft("firewall-cmd --state 2>/dev/null"))
+	if state == "running" {
+		raw := soft("firewall-cmd --list-all 2>/dev/null")
+		fw := model.FirewallInfo{Type: "firewalld", Running: true, Status: "running", Rules: []model.FirewallRule{}}
+		parseFirewalld(raw, &fw)
+		snap.Firewall = fw
+		return
+	}
+	// 2) ufw
+	ufw := soft("ufw status verbose 2>/dev/null")
+	if strings.Contains(ufw, "Status: active") || strings.Contains(ufw, "Status: inactive") {
+		running := strings.Contains(ufw, "Status: active")
+		fw := model.FirewallInfo{Type: "ufw", Running: running, Status: map[bool]string{true: "active", false: "inactive"}[running], Rules: []model.FirewallRule{}}
+		parseUfw(ufw, &fw)
+		snap.Firewall = fw
+		return
+	}
+	// 3) iptables
+	ipt := soft("iptables -S 2>/dev/null")
+	if strings.TrimSpace(ipt) != "" && strings.Contains(ipt, "-P ") {
+		fw := model.FirewallInfo{Type: "iptables", Running: true, Status: "active", Rules: parseIptables(ipt)}
+		snap.Firewall = fw
+		return
+	}
+	// 4) nftables
+	nft := soft("nft list ruleset 2>/dev/null")
+	if strings.TrimSpace(nft) != "" {
+		fw := model.FirewallInfo{Type: "nftables", Running: true, Status: "active", Rules: parseNft(nft)}
+		snap.Firewall = fw
+		return
+	}
+	snap.Firewall = model.FirewallInfo{Type: "unknown", Running: false, Status: "unavailable", Message: "未检测到可用防火墙(firewalld/ufw/iptables/nftables 不可用或权限不足)", Rules: []model.FirewallRule{}}
+	mark("firewall")
+}
+
+func parseFirewalld(raw string, fw *model.FirewallInfo) {
+	// services: ssh https  ports: 8080/tcp  rich rules: rule ...
+	for _, line := range strings.Split(raw, "\n") {
+		t := strings.TrimSpace(line)
+		parseCSV := func(prefix string) string {
+			if strings.HasPrefix(t, prefix) {
+				return strings.TrimSpace(strings.TrimPrefix(t, prefix))
+			}
+			return ""
+		}
+		if vals := parseCSV("services:"); vals != "" {
+			for _, svc := range strings.Fields(vals) {
+				fw.Rules = append(fw.Rules, model.FirewallRule{
+					ID: "svc:" + svc, Name: svc, Protocol: "service", Action: "allow",
+					Direction: "inbound", Enabled: true, Raw: "service=" + svc,
+				})
+			}
+		}
+		if vals := parseCSV("ports:"); vals != "" {
+			for _, pp := range strings.Fields(vals) {
+				parts := strings.SplitN(pp, "/", 2)
+				proto := ""
+				if len(parts) == 2 {
+					proto = parts[1]
+				}
+				fw.Rules = append(fw.Rules, model.FirewallRule{
+					ID: "port:" + pp, Name: pp, Port: parts[0], Protocol: proto, Action: "allow",
+					Direction: "inbound", Enabled: true, Raw: "port=" + pp,
+				})
+			}
+		}
+		if vals := parseCSV("rich rules:"); vals != "" {
+			fw.Rules = append(fw.Rules, model.FirewallRule{
+				ID: "rich:" + vals, Name: "rich rule", Protocol: "any", Action: "rich",
+				Direction: "inbound", Enabled: true, Raw: vals,
+			})
+		}
+	}
+}
+
+func parseUfw(raw string, fw *model.FirewallInfo) {
+	for _, line := range strings.Split(raw, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "Status:") || strings.HasPrefix(t, "To ") || strings.HasPrefix(t, "--") || strings.HasPrefix(t, "Default:") || strings.HasPrefix(t, "New profiles") || strings.HasPrefix(t, "Logging:") {
+			continue
+		}
+		f := strings.Fields(t)
+		if len(f) < 2 {
+			continue
+		}
+		isAction := func(x string) bool {
+			return x == "ALLOW" || x == "DENY" || x == "REJECT" || x == "LIMIT"
+		}
+		ai := -1
+		for i, x := range f {
+			if isAction(x) {
+				ai = i
+				break
+			}
+		}
+		if ai <= 0 {
+			continue
+		}
+		action := strings.ToLower(f[ai])
+		target := strings.Join(f[:ai], " ")
+		dir := "inbound"
+		src := "anywhere"
+		after := f[ai+1:]
+		if len(after) > 0 && after[0] == "OUT" {
+			dir = "outbound"
+			after = after[1:]
+		} else if len(after) > 0 && after[0] == "IN" {
+			after = after[1:]
+		}
+		if len(after) > 0 {
+			// 兼容 "from <cidr>" 与直接 "<cidr>"
+			if after[0] == "from" && len(after) > 1 {
+				src = after[1]
+			} else {
+				src = strings.Join(after, " ")
+			}
+		}
+		first := f[0]
+		port, proto := first, "any"
+		// 格式: 22/tcp ALLOW IN Anywhere / 80 ALLOW Anywhere / 22/tcp (v6) ALLOW IN Anywhere (v6)
+		parts := strings.SplitN(first, "/", 2)
+		port = parts[0]
+		if len(parts) == 2 {
+			proto = parts[1]
+		}
+		fw.Rules = append(fw.Rules, model.FirewallRule{
+			ID: fmt.Sprintf("ufw:%d", len(fw.Rules)+1), Name: target, Port: port, Protocol: proto,
+			Direction: dir, Action: action, Source: src, Enabled: true, Raw: t,
+		})
+	}
+}
+
+func parseIptables(raw string) []model.FirewallRule {
+	out := []model.FirewallRule{}
+	for _, line := range strings.Split(raw, "\n") {
+		t := strings.TrimSpace(line)
+		if !strings.HasPrefix(t, "-A ") {
+			continue
+		}
+		f := strings.Fields(t)
+		rule := model.FirewallRule{ID: fmt.Sprintf("ipt:%d", len(out)+1), Name: f[1], Protocol: "any", Direction: "inbound", Action: "ACCEPT", Enabled: true, Raw: t}
+		proto := "all"
+		for i := 0; i < len(f); i++ {
+			switch f[i] {
+			case "-p":
+				if i+1 < len(f) {
+					proto = f[i+1]
+					rule.Protocol = f[i+1]
+				}
+			case "--dport":
+				if i+1 < len(f) {
+					rule.Port = f[i+1]
+				}
+			case "-s":
+				if i+1 < len(f) {
+					rule.Source = f[i+1]
+				}
+			case "-j":
+				if i+1 < len(f) {
+					rule.Action = strings.ToLower(f[i+1])
+				}
+			case "--syn":
+				rule.Direction = "inbound"
+			}
+		}
+		rule.Name = f[1] + " " + proto
+		out = append(out, rule)
+	}
+	return out
+}
+
+func parseNft(raw string) []model.FirewallRule {
+	out := []model.FirewallRule{}
+	for _, line := range strings.Split(raw, "\n") {
+		t := strings.TrimSpace(line)
+		if !strings.Contains(t, "accept") && !strings.Contains(t, "drop") && !strings.Contains(t, "reject") {
+			continue
+		}
+		rule := model.FirewallRule{ID: fmt.Sprintf("nft:%d", len(out)+1), Name: "nft", Protocol: "any", Direction: "inbound", Action: "accept", Enabled: true, Raw: t}
+		f := strings.Fields(t)
+		for i := 0; i < len(f); i++ {
+			tok := f[i]
+			switch {
+			case tok == "dport" && i+1 < len(f):
+				rule.Port = strings.Trim(f[i+1], "{},;")
+			case strings.HasPrefix(tok, "dport") && len(tok) > len("dport"):
+				rule.Port = strings.Trim(strings.TrimPrefix(tok, "dport"), "{},;")
+			case tok == "tcp" || tok == "udp":
+				rule.Protocol = tok
+			case tok == "accept" || tok == "drop" || tok == "reject":
+				rule.Action = tok
+			}
+		}
+		out = append(out, rule)
+	}
+	return out
+}
+
+// ensure bufio referenced for future streaming; keep imports stable if parsers change.
+var _ = bufio.NewScanner

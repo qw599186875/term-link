@@ -67,6 +67,11 @@ func (a *App) DeleteSession(id string) error {
 	return a.store.MoveSessionToTrash(id)
 }
 
+// UpdateSessionMonitorTablePins 保存监控中心单个表格(端口/磁盘/网卡/防火墙)的置顶项。
+func (a *App) UpdateSessionMonitorTablePins(id, table string, pins []string) error {
+	return a.store.UpdateSessionMonitorTablePins(id, table, pins)
+}
+
 // --- Folders ---
 
 func (a *App) GetFolders() ([]model.SessionFolder, error) {

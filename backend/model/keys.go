@@ -18,6 +18,17 @@ type KeyMeta struct {
 	PublicKey   string `json:"publicKey"`
 	Filename    string `json:"filename"`
 	CreatedAt   uint64 `json:"createdAt"` // Unix 秒
+	UpdatedAt   uint64 `json:"updatedAt,omitempty"`
+	// PublicOnly 仅导入公钥(无托管私钥)时为 true。
+	PublicOnly bool `json:"publicOnly,omitempty"`
+}
+
+// KeyImportRequest 导入密钥入参(支持私钥/公钥文本, 口令与注释)。
+type KeyImportRequest struct {
+	Name       string `json:"name"`
+	Content    string `json:"content"`
+	Passphrase string `json:"passphrase,omitempty"`
+	Comment    string `json:"comment,omitempty"`
 }
 
 // KeyGenerateRequest 生成密钥入参。

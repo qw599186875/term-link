@@ -132,6 +132,28 @@ function leafIconColorOf(leaf: LeafLike): string {
 function leafIconTitleOf(leaf: LeafLike): string {
   return protocolMeta(protocolOf(leaf)).label
 }
+function leafHoverInfoOf(leaf: LeafLike) {
+  const s = sessionOf(leaf)
+  if (!s) return null
+  const meta = protocolMeta(s.protocol)
+  const rows: {label: string; value: string}[] = [
+    {label: '类型', value: meta.label},
+    {label: '地址', value: s.protocol === 'serial' ? (s.extra?.['portName'] || '串口') : (s.host || '-')},
+    {label: '端口', value: s.protocol === 'serial' ? `${s.extra?.['baudRate'] || '115200'} bps` : String(s.port || '-')},
+    {label: '用户名', value: s.username || '-'}
+  ]
+  if (s.protocol === 'ssh') {
+    rows.push({label: '认证', value: s.authMethod === 'publickey' ? '公钥' : s.authMethod === 'keyboard-interactive' ? '键盘交互' : '密码'})
+    if (s.proxySessionId) {
+      const p = sessionStore.sessionById(s.proxySessionId)
+      rows.push({label: '代理', value: p ? `经 ${p.name}` : '已配置'})
+    }
+  }
+  if (s.tagColor) rows.push({label: '标签色', value: s.tagColor})
+  const folder = folders.value.find((f) => f.id === (s.parentFolderId || ''))
+  if (folder) rows.push({label: '分组', value: folder.name})
+  return {title: s.name || '(未命名会话)', subtitle: s.protocol.toUpperCase(), rows}
+}
 
 onMounted(() => {
   const seen = new Map<string, string>()
@@ -489,6 +511,7 @@ function onSaved() {
       :leaf-icon-color="leafIconColorOf"
       :leaf-icon-title="leafIconTitleOf"
       :leaf-icon-size="14"
+      :leaf-hover-info="leafHoverInfoOf"
       :folder-compare="folderCompare"
       :folder-api="folderApi"
       :folder-delete-text="folderDeleteText"

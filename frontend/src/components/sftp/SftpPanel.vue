@@ -30,6 +30,7 @@ import {formatLocalShort} from '@/utils/time'
 import {useTransferStore, transferFailTitle} from '@/stores/transfer'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
+import HoverInfoCard from '@/components/common/HoverInfoCard.vue'
 import SftpAttrDialog from './SftpAttrDialog.vue'
 
 type FileEntry = model.FileEntry
@@ -70,7 +71,28 @@ const selected = ref<string | null>(null)
 const parentSelected = ref(false)
 const bookmarks = ref<PathBookmark[]>([])
 const menuRef = ref<InstanceType<typeof ContextMenu> | null>()
+const hoverRef = ref<InstanceType<typeof HoverInfoCard> | null>(null)
 const showTransfers = ref(true)
+
+/** 文件行悬停简要信息: 名称/类型/大小/修改时间/权限/所属/路径。 */
+function onRowHover(ev: MouseEvent, e: FileEntry) {
+  const kind = e.isSymlink
+    ? `软链接${e.linkBroken ? '(断链)' : e.linkIsDir ? '(目录)' : '(文件)'}`
+    : (e.isDir ? '目录' : '文件')
+  hoverRef.value?.open(ev, {
+    title: e.name,
+    subtitle: kind,
+    rows: [
+      {label: '类型', value: kind},
+      {label: '大小', value: e.isDir ? '-' : fmtSize(e.size)},
+      {label: '修改时间', value: formatLocalShort(e.modified)},
+      {label: '权限', value: e.permissions || '-'},
+      {label: '所属', value: formatOwnerGroup(e)},
+      ...(e.isSymlink ? [{label: '目标', value: e.linkTarget || '-'}] : []),
+      {label: '路径', value: e.path}
+    ]
+  })
+}
 
 /* ---- 提权状态: sudo 启动 sftp-server 失败时后端会回退普通 SFTP, 这里提示可关闭 ---- */
 const elevErr = ref('')
@@ -1350,6 +1372,8 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
             @dblclick="openEntry(e)"
             @contextmenu.stop.prevent="ctxMenu($event, e)"
             @pointerdown="onRowPointerDown($event, e)"
+            @mouseenter="onRowHover($event, e)"
+            @mouseleave="hoverRef?.close()"
           >
             <div
               class="flex shrink-0 items-center gap-1 px-2"
@@ -1514,6 +1538,7 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
     </div>
 
     <ContextMenu ref="menuRef"/>
+    <HoverInfoCard ref="hoverRef"/>
     <SftpAttrDialog
       v-model:show="attrShow"
       :conn-id="connId"

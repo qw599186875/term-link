@@ -108,6 +108,8 @@ type SessionConfig struct {
 	// 随会话持久化, 下次打开监控时置顶内容保持最上方。
 	MonitorPinnedProcesses []string `json:"monitorPinnedProcesses,omitempty"`
 	MonitorPinnedServices  []string `json:"monitorPinnedServices,omitempty"`
+	// MonitorTablePins 监控中心其他表格(端口/磁盘/网卡/防火墙)的置顶项, key 为表名。
+	MonitorTablePins map[string][]string `json:"monitorTablePins,omitempty"`
 
 	// SftpInitialDir SFTP 面板默认起始目录: 空=用户家目录; 支持 /abs、~/sub、相对家目录的 sub。
 	SftpInitialDir string `json:"sftpInitialDir,omitempty"`

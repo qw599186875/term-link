@@ -3,13 +3,14 @@
 // 数据通道由 io 注入(独立编辑窗口经编辑器绑定适配), 组件本身不依赖主窗口标签/Store。
 // 保存前比对远端 mtime+size 基线, 冲突时暂停自动保存并给出覆盖/重新加载/取消。
 import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue'
-import {AlertTriangle, Loader2, RefreshCw, Save} from 'lucide-vue-next'
+import {AlignLeft, AlertTriangle, Highlighter, Loader2, Minus, Plus, RefreshCw, Save, WrapText} from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {model} from '@/bridge/models'
 import {isSessionClosedError} from '@/utils/sshErrors'
 import {formatBytes} from '@/utils/textFile'
 import {normalizeErrorReason, showOpError} from '@/utils/opError'
 import {LANG_LABELS, languageIdForFile, type LangId} from '@/utils/editorLang'
+import {formatContent} from '@/utils/editorFormat'
 import CodeMirrorEditor from './CodeMirrorEditor.vue'
 import type {EditorIO} from './editorTypes'
 
@@ -66,11 +67,56 @@ async function loadSettings() {
   }
 }
 
-/* ---- 语言与状态栏 ---- */
-/** 超过 1MB 关闭语法高亮, 避免大文件解析卡顿。 */
-const langId = computed<LangId>(() =>
-  content.value.length > 1024 * 1024 ? 'text' : languageIdForFile(fileName.value)
-)
+/* ---- 编辑器工具: 自动换行 / 语法高亮 / 语言 / 格式化 / 字号 / 跳转行 ---- */
+const editorRef = ref<InstanceType<typeof CodeMirrorEditor> | null>(null)
+function readPref(key: string, def: boolean): boolean {
+  try {
+    const v = localStorage.getItem('tl.editor.' + key)
+    return v === null ? def : v === '1'
+  } catch { return def }
+}
+function writePref(key: string, v: boolean) {
+  try { localStorage.setItem('tl.editor.' + key, v ? '1' : '0') } catch { /* ignore */ }
+}
+const wrap = ref(readPref('wrap', true))
+const highlight = ref(readPref('highlight', true))
+const fontSize = ref(Number(localStorage.getItem('tl.editor.fontSize')) || 12)
+const languageOverride = ref<LangId | ''>('')
+const gotoLine = ref('')
+const langId = computed<LangId>(() => {
+  if (languageOverride.value) return languageOverride.value
+  // 超过 1MB 关闭语法高亮, 避免大文件解析卡顿。
+  return content.value.length > 1024 * 1024 ? 'text' : languageIdForFile(fileName.value)
+})
+const langOptions = Object.keys(LANG_LABELS) as LangId[]
+watch(wrap, (v) => writePref('wrap', v))
+watch(highlight, (v) => writePref('highlight', v))
+watch(fontSize, (v) => {
+  const n = clamp(v, 10, 24)
+  if (n !== v) fontSize.value = n
+  try { localStorage.setItem('tl.editor.fontSize', String(n)) } catch { /* ignore */ }
+})
+function formatNow() {
+  if (!loaded.value) return
+  const res = formatContent(content.value, langId.value)
+  if (!res.ok) {
+    message.warning(res.error || '当前内容无法格式化')
+    return
+  }
+  if (res.text === content.value) {
+    message.info('内容已是格式化状态')
+    return
+  }
+  content.value = res.text
+  onChange(res.text)
+  message.success('已格式化')
+}
+function doGotoLine() {
+  const n = Number(gotoLine.value)
+  if (!Number.isFinite(n) || n < 1) return
+  editorRef.value?.goToLine(n)
+  gotoLine.value = ''
+}
 const lineCount = computed(() => (content.value ? content.value.split('\n').length : 0))
 const stateText = computed(() => {
   if (loading.value) return '加载中…'
@@ -268,6 +314,52 @@ defineExpose({
   <div class="flex h-full w-full flex-col bg-panel text-text-main">
     <!-- 工具条: 路径 + 保存/重新加载 -->
     <div class="flex shrink-0 items-center gap-1 border-b border-line px-1.5 py-1">
+      <button
+        class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] disabled:opacity-40"
+        :class="wrap ? 'text-primary bg-primary/10' : 'text-text-sub hover:bg-white/10 hover:text-text-main'"
+        title="逻辑换行(超长行折行显示, 行号保持对应)"
+        @click="wrap = !wrap"
+      >
+        <WrapText :size="12"/><span>换行</span>
+      </button>
+      <button
+        class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] disabled:opacity-40"
+        :class="highlight ? 'text-primary bg-primary/10' : 'text-text-sub hover:bg-white/10 hover:text-text-main'"
+        title="语法高亮开关"
+        @click="highlight = !highlight"
+      >
+        <Highlighter :size="12"/>
+      </button>
+      <select
+        class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub outline-none"
+        :value="languageOverride || langId"
+        title="语法语言"
+        @change="languageOverride = ($event.target as HTMLSelectElement).value as LangId"
+      >
+        <option v-for="l in langOptions" :key="l" :value="l">{{ LANG_LABELS[l] }}</option>
+      </select>
+      <button
+        class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-text-sub hover:bg-white/10 hover:text-text-main disabled:opacity-40"
+        title="格式化当前内容"
+        :disabled="!loaded || langId === 'text' || langId === 'markdown'"
+        @click="formatNow"
+      >
+        <AlignLeft :size="12"/><span>格式化</span>
+      </button>
+      <button class="rounded px-1 text-[11px] text-text-sub hover:bg-white/10" title="减小字号" @click="fontSize--">
+        <Minus :size="11"/>
+      </button>
+      <span class="text-[10px] text-text-dim">{{ fontSize }}px</span>
+      <button class="rounded px-1 text-[11px] text-text-sub hover:bg-white/10" title="增大字号" @click="fontSize++">
+        <Plus :size="11"/>
+      </button>
+      <input
+        v-model="gotoLine"
+        class="h-6 w-12 rounded border border-line bg-canvas px-1 text-[11px] text-text-main outline-none placeholder:text-text-dim"
+        placeholder="行号"
+        title="输入行号回车跳转"
+        @keydown.enter="doGotoLine"
+      >
       <span class="min-w-0 flex-1 truncate text-[11px] text-text-sub" :title="remotePath">{{ remotePath }}</span>
       <button
         class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-text-sub hover:bg-white/10 hover:text-text-main disabled:opacity-40"
@@ -325,8 +417,12 @@ defineExpose({
       </div>
       <CodeMirrorEditor
         v-if="loaded"
+        ref="editorRef"
         :model-value="content"
         :language="langId"
+        :wrap="wrap"
+        :highlight="highlight"
+        :font-size="fontSize"
         @change="onChange"
         @save="save(false)"
       />

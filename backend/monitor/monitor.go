@@ -146,6 +146,9 @@ func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, erro
 		}
 	}
 
+	// ---- 扩展采集: 网卡/端口/磁盘设备/防火墙/系统/硬件/IPMI ----
+	m.collectExtra(connID, snap, markUnavailable)
+
 	// 一条命令都没成功: 视为连接不可用, 交由上层显示连接错误而不是空指标。
 	if okRuns == 0 {
 		if firstErr == nil {
@@ -357,8 +360,9 @@ func parseDfAll(out string) (totalGB, usedGB, diskPct float64, disks []model.Dis
 		pct, _ := strconv.ParseFloat(pctStr, 64)
 		mount := strings.Join(f[6:], " ")
 		disks = append(disks, model.DiskInfo{
-			Mount: mount, FSType: f[1],
-			TotalGB: size / kb, UsedGB: used / kb, Percent: pct,
+			Name: mount, Device: f[0], Mount: mount, FSType: f[1],
+			TotalGB: size / kb, UsedGB: used / kb, AvailGB: (size - used) / kb,
+			Percent: pct, Mounted: true, Status: "mounted",
 		})
 		if mount == "/" {
 			totalGB, usedGB, diskPct = size/kb, used/kb, pct

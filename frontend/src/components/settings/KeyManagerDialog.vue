@@ -1,14 +1,15 @@
 <script lang="ts" setup>
 /**
  * 密钥管理弹窗(可拖动)。
- * 支持生成 ed25519/rsa、粘贴 PEM 导入、查看/复制公钥与私钥、删除、一键部署公钥。
+ * 支持生成 ed25519/rsa(口令加密/注释)、导入私钥/公钥(文本或文件)、查看/复制/导出公钥与私钥、
+ * 编辑名称与注释、删除(二次确认)、一键部署公钥。
  */
 import {computed, reactive, ref, watch} from 'vue'
-import {NButton, NInput, NInputNumber, NModal, NSelect, useDialog, useMessage} from 'naive-ui'
-import {Clipboard, KeyRound, Plus, Trash2, Upload, UploadCloud} from 'lucide-vue-next'
+import {NButton, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSelect, useDialog, useMessage} from 'naive-ui'
+import {Clipboard, Download, Eye, EyeOff, FileUp, KeyRound, Plus, Save, Trash2, Upload, UploadCloud} from 'lucide-vue-next'
 import {
-  ClipboardSetText, KeyDelete, KeyDeploy, KeyGenerate, KeyGetPath, KeyGetPrivate,
-  KeyGetPublic, KeyImport, KeyList
+  ClipboardSetText, KeyDelete, KeyDeploy, KeyExportToFile, KeyGenerate, KeyGetPath, KeyGetPrivate,
+  KeyGetPublic, KeyImportFromFile, KeyImportWithOptions, KeyList, KeyUpdateMeta
 } from '@/bridge'
 import {useUiStore} from '@/stores/ui'
 import {model} from '@/bridge/models'
@@ -32,8 +33,12 @@ const drag = reactive({x: 0, y: 0, active: false, sx: 0, sy: 0})
 const selected = computed(() => keys.value.find((k) => k.id === selectedId.value) || null)
 const keyPath = ref('')
 const gen = reactive({name: '', keyType: 'ed25519', bits: 3072, comment: '', passphrase: ''})
-const imp = reactive({name: '', content: ''})
+const imp = reactive({source: 'text' as 'text' | 'file', name: '', content: '', passphrase: '', comment: ''})
 const dep = reactive({host: '', port: 22, username: 'root', password: ''})
+const edit = reactive({name: '', comment: ''})
+const editDirty = computed(() => !!selected.value && (edit.name !== selected.value.name || edit.comment !== (selected.value.comment || '')))
+const priv = reactive({visible: false, loading: false, content: ''})
+const saving = ref(false)
 
 const keyTypeOptions = [
   {label: 'ed25519', value: 'ed25519'},
@@ -68,6 +73,11 @@ async function reload() {
 async function selectKey(id: string) {
   selectedId.value = id
   mode.value = 'detail'
+  priv.visible = false
+  priv.content = ''
+  const k = keys.value.find((x) => x.id === id)
+  edit.name = k?.name || ''
+  edit.comment = k?.comment || ''
   try {
     keyPath.value = await KeyGetPath(id)
   } catch {
@@ -88,8 +98,11 @@ function openGenerate() {
 function openImport() {
   selectedId.value = ''
   mode.value = 'import'
+  imp.source = 'text'
   imp.name = ''
   imp.content = ''
+  imp.passphrase = ''
+  imp.comment = ''
 }
 
 function openDeploy() {
@@ -120,15 +133,52 @@ async function generate() {
 }
 
 async function doImport() {
+  if (imp.source === 'file') {
+    if (!imp.passphrase && !imp.comment && !imp.name.trim()) {
+      // 允许全部留空, 由文件对话框选择文件后自动命名
+    }
+    try {
+      const meta = await KeyImportFromFile(imp.name.trim(), imp.passphrase, imp.comment.trim())
+      if (!meta) return
+      await reload()
+      if (meta.id) await selectKey(meta.id)
+      message.success('密钥文件已导入')
+    } catch (e) {
+      message.error(String(e))
+    }
+    return
+  }
   if (!imp.name.trim()) return message.warning('请输入密钥名称')
-  if (!imp.content.trim()) return message.warning('请粘贴 PEM 私钥内容')
+  if (!imp.content.trim()) return message.warning('请粘贴私钥/公钥内容')
   try {
-    const meta = await KeyImport(imp.name.trim(), imp.content.trim())
+    const meta = await KeyImportWithOptions(new model.KeyImportRequest({
+      name: imp.name.trim(),
+      content: imp.content.trim(),
+      passphrase: imp.passphrase,
+      comment: imp.comment.trim()
+    }))
     await reload()
     if (meta?.id) await selectKey(meta.id)
-    message.success('私钥已导入')
+    message.success(meta?.publicOnly ? '公钥已导入' : '私钥已导入')
   } catch (e) {
     message.error(String(e))
+  }
+}
+
+async function saveMeta() {
+  const k = selected.value
+  if (!k) return
+  if (!edit.name.trim()) return message.warning('名称不能为空')
+  saving.value = true
+  try {
+    await KeyUpdateMeta(k.id, edit.name.trim(), edit.comment.trim())
+    await reload()
+    if (k.id) await selectKey(k.id)
+    message.success('密钥信息已保存')
+  } catch (e) {
+    message.error(String(e))
+  } finally {
+    saving.value = false
   }
 }
 
@@ -145,6 +195,7 @@ async function copyPublic() {
 
 async function copyPrivate() {
   if (!selected.value) return
+  if (selected.value.publicOnly) return message.warning('该条目仅包含公钥，没有私钥')
   dialog.warning({
     title: '复制私钥',
     content: '私钥为敏感信息, 确定复制到剪贴板?',
@@ -162,12 +213,44 @@ async function copyPrivate() {
   })
 }
 
+async function togglePrivate() {
+  const k = selected.value
+  if (!k) return
+  if (priv.visible) {
+    priv.visible = false
+    priv.content = ''
+    return
+  }
+  priv.loading = true
+  try {
+    priv.content = await KeyGetPrivate(k.id)
+    priv.visible = true
+  } catch (e) {
+    message.error(String(e))
+  } finally {
+    priv.loading = false
+  }
+}
+
+async function exportKey(includePrivate: boolean) {
+  const k = selected.value
+  if (!k) return
+  if (includePrivate && k.publicOnly) return message.warning('该条目仅包含公钥，没有私钥可导出')
+  try {
+    const path = await KeyExportToFile(k.id, includePrivate)
+    if (!path) return
+    message.success(`已导出到 ${path}`)
+  } catch (e) {
+    message.error(String(e))
+  }
+}
+
 function removeKey() {
   const k = selected.value
   if (!k) return
   dialog.warning({
     title: '删除密钥',
-    content: `确定删除「${k.name}」? 私钥文件将一并删除, 部署过该公钥的服务器不受影响。`,
+    content: `确定删除「${k.name}」? 密钥文件将一并删除, 部署过该公钥的服务器不受影响。`,
     positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -240,7 +323,7 @@ function endDrag() {
     @update:show="(v: boolean) => emit('update:show', v)"
   >
     <div
-      class="flex h-[500px] w-[760px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl shadow-black/50"
+      class="flex h-[560px] w-[800px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl shadow-black/50"
       :style="{transform: `translate(${drag.x}px, ${drag.y}px)`}"
     >
       <div
@@ -271,10 +354,12 @@ function endDrag() {
               :key="k.id"
               class="mb-0.5 flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs transition-colors"
               :class="k.id === selectedId ? 'bg-primary/15 text-primary' : 'text-text-main hover:bg-white/5'"
+              :title="k.comment ? `${k.name} — ${k.comment}` : k.name"
               @click="selectKey(k.id)"
             >
               <KeyRound :size="12" class="shrink-0 opacity-70"/>
               <span class="min-w-0 flex-1 truncate">{{ k.name || '(未命名)' }}</span>
+              <span v-if="k.publicOnly" class="shrink-0 rounded border border-line px-0.5 text-[9px] text-text-dim">公</span>
               <span class="shrink-0 text-[10px] text-text-dim">{{ k.keyType }}</span>
             </button>
             <div v-if="!keys.length && !loading" class="px-2 py-6 text-center text-[11px] text-text-dim">暂无密钥, 可生成或导入</div>
@@ -299,8 +384,8 @@ function endDrag() {
                 <n-select v-model:value="gen.bits" :options="bitsOptions" size="small"/>
               </label>
               <label class="min-w-0 flex-1">
-                <span class="text-[11px] text-text-dim">备注</span>
-                <n-input v-model:value="gen.comment" size="small" placeholder="可选"/>
+                <span class="text-[11px] text-text-dim">注释</span>
+                <n-input v-model:value="gen.comment" size="small" placeholder="写入公钥末尾, 可选"/>
               </label>
             </div>
             <label class="block">
@@ -312,18 +397,48 @@ function endDrag() {
 
           <!-- 导入 -->
           <template v-else-if="mode === 'import'">
-            <div class="text-[11px] font-semibold text-text-sub">导入 PEM 私钥</div>
+            <div class="text-[11px] font-semibold text-text-sub">导入密钥</div>
+            <div class="flex items-center gap-1.5">
+              <span class="text-[11px] text-text-dim">来源</span>
+              <n-radio-group v-model:value="imp.source" size="small">
+                <n-radio-button value="text">文本粘贴</n-radio-button>
+                <n-radio-button value="file">本地文件</n-radio-button>
+              </n-radio-group>
+              <span class="ml-auto text-[10px] text-text-dim">自动识别私钥(PEM/OpenSSH)或公钥</span>
+            </div>
             <label class="block">
-              <span class="text-[11px] text-text-dim">名称</span>
+              <span class="text-[11px] text-text-dim">名称{{ imp.source === 'file' ? '(留空则使用文件名)' : '' }}</span>
               <n-input v-model:value="imp.name" size="small" placeholder="如 旧服务器密钥"/>
             </label>
-            <label class="block">
-              <span class="text-[11px] text-text-dim">私钥内容(PEM)</span>
-              <n-input v-model:value="imp.content" type="textarea" :rows="9" size="small" placeholder="-----BEGIN OPENSSH PRIVATE KEY----- …"/>
+            <label v-if="imp.source === 'text'" class="block">
+              <span class="text-[11px] text-text-dim">密钥内容(私钥 PEM 或公钥 authorized_keys 行)</span>
+              <n-input
+                v-model:value="imp.content"
+                type="textarea"
+                :rows="9"
+                size="small"
+                placeholder="-----BEGIN OPENSSH PRIVATE KEY----- …&#10;或 ssh-ed25519 AAAA… user@host"
+              />
             </label>
+            <div v-else class="rounded border border-line/60 bg-canvas/30 px-2 py-2.5 text-[11px] text-text-dim">
+              点击下方「选择文件并导入」，选择本地私钥或公钥文件，导入时自动识别类型并解析可见性/指纹。
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="min-w-0 flex-1">
+                <span class="text-[11px] text-text-dim">私钥口令(已加密私钥需要)</span>
+                <n-input v-model:value="imp.passphrase" type="password" show-password-on="click" size="small" placeholder="可选"/>
+              </label>
+              <label class="min-w-0 flex-1">
+                <span class="text-[11px] text-text-dim">注释(留空则沿用公钥原注释)</span>
+                <n-input v-model:value="imp.comment" size="small" placeholder="可选"/>
+              </label>
+            </div>
             <n-button size="small" type="primary" @click="doImport">
-              <template #icon><UploadCloud :size="12"/></template>
-              导入
+              <template #icon>
+                <FileUp v-if="imp.source === 'file'" :size="12"/>
+                <UploadCloud v-else :size="12"/>
+              </template>
+              {{ imp.source === 'file' ? '选择文件并导入' : '导入' }}
             </n-button>
           </template>
 
@@ -350,7 +465,7 @@ function endDrag() {
                 <n-input v-model:value="dep.password" type="password" show-password-on="click" size="small"/>
               </label>
             </div>
-            <div class="text-[10px] text-text-dim">通过密码登录目标服务器, 把公钥追加到 ~/.ssh/authorized_keys。</div>
+            <div class="text-[10px] text-text-dim">通过密码登录目标服务器, 把公钥追加到 ~/.ssh/authorized_keys。SSH 已连接会话建议在终端右上角使用「部署公钥」进行存在性检查。</div>
             <div class="flex gap-2">
               <n-button size="small" @click="mode = 'detail'">返回</n-button>
               <n-button size="small" type="primary" @click="deploy">开始部署</n-button>
@@ -363,25 +478,74 @@ function endDrag() {
               <span class="text-[13px] font-semibold text-text-main">{{ selected.name }}</span>
               <span class="rounded border border-line px-1 text-[10px] text-text-dim">{{ selected.keyType }}</span>
               <span v-if="selected.bits" class="text-[10px] text-text-dim">{{ selected.bits }} bit</span>
+              <span v-if="selected.publicOnly" class="rounded border border-amber-400/40 px-1 text-[10px] text-amber-400">仅公钥</span>
               <span class="ml-auto text-[10px] text-text-dim">{{ selected.filename }}</span>
             </div>
             <div class="text-[11px] text-text-dim">{{ selected.fingerprint }}</div>
+
+            <!-- 编辑名称/注释 -->
+            <div class="flex items-end gap-2">
+              <label class="w-[200px] shrink-0">
+                <span class="text-[11px] text-text-dim">名称</span>
+                <n-input v-model:value="edit.name" size="small"/>
+              </label>
+              <label class="min-w-0 flex-1">
+                <span class="text-[11px] text-text-dim">注释</span>
+                <n-input v-model:value="edit.comment" size="small" placeholder="公钥末尾注释"/>
+              </label>
+              <n-button size="small" type="primary" :disabled="!editDirty" :loading="saving" @click="saveMeta">
+                <template #icon><Save :size="12"/></template>
+                保存
+              </n-button>
+            </div>
+
             <label class="block">
               <span class="text-[11px] text-text-dim">公钥</span>
               <n-input :value="selected.publicKey" type="textarea" :rows="3" size="small" readonly/>
             </label>
+
+            <div v-if="!selected.publicOnly" class="block">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[11px] text-text-dim">私钥</span>
+                <n-button size="tiny" secondary :loading="priv.loading" @click="togglePrivate">
+                  <template #icon>
+                    <EyeOff v-if="priv.visible" :size="11"/>
+                    <Eye v-else :size="11"/>
+                  </template>
+                  {{ priv.visible ? '隐藏私钥' : '查看私钥' }}
+                </n-button>
+              </div>
+              <n-input
+                v-if="priv.visible"
+                :value="priv.content"
+                type="textarea"
+                :rows="5"
+                size="small"
+                readonly
+                class="mt-1"
+              />
+            </div>
             <label class="block">
-              <span class="text-[11px] text-text-dim">私钥路径</span>
+              <span class="text-[11px] text-text-dim">密钥文件路径</span>
               <n-input :value="keyPath" size="small" readonly/>
             </label>
-            <div class="flex flex-wrap gap-2">
+
+            <div class="flex flex-wrap gap-1.5">
               <n-button size="small" secondary @click="copyPublic">
                 <template #icon><Clipboard :size="12"/></template>
                 复制公钥
               </n-button>
-              <n-button size="small" secondary @click="copyPrivate">
+              <n-button v-if="!selected.publicOnly" size="small" secondary @click="copyPrivate">
                 <template #icon><Clipboard :size="12"/></template>
                 复制私钥
+              </n-button>
+              <n-button size="small" secondary @click="exportKey(false)">
+                <template #icon><Download :size="12"/></template>
+                导出公钥
+              </n-button>
+              <n-button v-if="!selected.publicOnly" size="small" secondary @click="exportKey(true)">
+                <template #icon><Download :size="12"/></template>
+                导出私钥
               </n-button>
               <n-button size="small" secondary @click="openDeploy">
                 <template #icon><UploadCloud :size="12"/></template>
@@ -393,7 +557,8 @@ function endDrag() {
               </n-button>
             </div>
             <div class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] text-text-dim">
-              生成或导入的私钥保存在数据目录 keys/ 下; 会话引用时请使用私钥文件路径或直接粘贴 PEM。
+              生成或导入的私钥保存在数据目录 keys/ 下; 仅公钥条目仅保存 .pub 文件, 可用于部署与指纹核对。
+              SSH 已连接会话中可在终端右上角直接「部署公钥」并检查是否已存在。
             </div>
           </template>
           <div v-else class="py-10 text-center text-xs text-text-dim">在左侧选择密钥, 或生成/导入新密钥</div>

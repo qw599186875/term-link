@@ -6,6 +6,15 @@ import {model} from '@/bridge/models'
 
 type Snap = model.MonitorSnapshot
 
+export interface MonitorPoint {
+  t: number
+  cpu: number
+  mem: number
+  disk: number
+  rx: number
+  tx: number
+}
+
 export interface MonitorState {
   connId: string
   sessionId: string
@@ -15,10 +24,14 @@ export interface MonitorState {
   visible: boolean
   intervalMs: number
   snap: Snap | null
+  /** 历史采样点(用于性能折线图, 最多保留 MAX_HISTORY 个) */
+  history: MonitorPoint[]
   loading: boolean
   error: string
   lastAt: number
 }
+
+const MAX_HISTORY = 90
 
 const DEFAULT_INTERVAL = 3000
 
@@ -54,6 +67,7 @@ export const useMonitorStore = defineStore('monitor', () => {
       visible: true,
       intervalMs: intervalMs ?? defaultIntervalMs(),
       snap: null,
+      history: [],
       loading: false,
       error: '',
       lastAt: 0
@@ -79,12 +93,28 @@ export const useMonitorStore = defineStore('monitor', () => {
     }, st.intervalMs || DEFAULT_INTERVAL)
   }
 
+  function record(st: MonitorState, snap: Snap) {
+    st.history.push({
+      t: Date.now(),
+      cpu: Number(snap.cpuPercent || 0),
+      mem: Number(snap.memPercent || 0),
+      disk: Number(snap.diskPercent || 0),
+      rx: Number(snap.netRxRate || 0),
+      tx: Number(snap.netTxRate || 0)
+    })
+    if (st.history.length > MAX_HISTORY) st.history.splice(0, st.history.length - MAX_HISTORY)
+  }
+
   async function tick(connId: string) {
     const st = stateOf(connId)
     if (!st || !st.enabled || !st.visible) return
     st.loading = !st.snap
     try {
-      st.snap = await MonitorSample(st.sessionId, connId)
+      const next = await MonitorSample(st.sessionId, connId)
+      if (next) {
+        st.snap = next
+        record(st, next)
+      }
       st.error = ''
       st.lastAt = Date.now()
     } catch (e) {
@@ -123,7 +153,11 @@ export const useMonitorStore = defineStore('monitor', () => {
     if (!st) return
     st.loading = true
     try {
-      st.snap = await MonitorSample(st.sessionId, connId)
+      const next = await MonitorSample(st.sessionId, connId)
+      if (next) {
+        st.snap = next
+        record(st, next)
+      }
       st.error = ''
       st.lastAt = Date.now()
     } catch (e) {

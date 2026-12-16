@@ -28,11 +28,120 @@ type ServiceInfo struct {
 
 // DiskInfo 远端文件系统(挂载点)使用信息, 供简版监控条/详情展示多分区。
 type DiskInfo struct {
+	Name    string  `json:"name"`
+	Device  string  `json:"device"`
+	Type    string  `json:"type"`
+	Model   string  `json:"model"`
+	Status  string  `json:"status"`
+	UUID    string  `json:"uuid"`
 	Mount   string  `json:"mount"`
 	FSType  string  `json:"fsType"`
 	TotalGB float64 `json:"totalGb"`
 	UsedGB  float64 `json:"usedGb"`
+	AvailGB float64 `json:"availGb"`
 	Percent float64 `json:"percent"`
+	Mounted bool    `json:"mounted"`
+}
+
+// NicInfo 网卡信息。
+type NicInfo struct {
+	Name      string   `json:"name"`
+	State     string   `json:"state"`
+	MAC       string   `json:"mac"`
+	IPs       []string `json:"ips"`
+	Gateway   string   `json:"gateway"`
+	IsDefault bool     `json:"isDefault"`
+	SpeedMbps int64    `json:"speedMbps"`
+	MTU       int      `json:"mtu"`
+	RxBytes   uint64   `json:"rxBytes"`
+	TxBytes   uint64   `json:"txBytes"`
+	RxRate    uint64   `json:"rxRate"`
+	TxRate    uint64   `json:"txRate"`
+}
+
+// PortInfo 监听/占用端口信息。
+type PortInfo struct {
+	Protocol string `json:"protocol"`
+	Address  string `json:"address"`
+	Port     int    `json:"port"`
+	State    string `json:"state"`
+	Listen   bool   `json:"listen"`
+	PID      uint32 `json:"pid"`
+	Process  string `json:"process"`
+	User     string `json:"user"`
+}
+
+// FirewallRule 统一后的防火墙规则。
+type FirewallRule struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Port      string `json:"port"`
+	Protocol  string `json:"protocol"`
+	Direction string `json:"direction"`
+	Action    string `json:"action"`
+	Source    string `json:"source"`
+	Enabled   bool   `json:"enabled"`
+	Raw       string `json:"raw"`
+}
+
+// FirewallInfo 防火墙状态与规则。
+type FirewallInfo struct {
+	Type    string         `json:"type"`
+	Status  string         `json:"status"`
+	Running bool           `json:"running"`
+	Message string         `json:"message"`
+	Rules   []FirewallRule `json:"rules"`
+}
+
+// SystemInfo 系统基本信息。
+type SystemInfo struct {
+	Hostname   string  `json:"hostname"`
+	OS         string  `json:"os"`
+	Kernel     string  `json:"kernel"`
+	Arch       string  `json:"arch"`
+	CPUModel   string  `json:"cpuModel"`
+	CPUCores   int     `json:"cpuCores"`
+	CPUFreqMHz float64 `json:"cpuFreqMhz"`
+	MemoryMB   float64 `json:"memoryMb"`
+	SwapMB     float64 `json:"swapMb"`
+}
+
+// MemoryModule 内存条信息(dmidecode 可用时)。
+type MemoryModule struct {
+	Locator      string `json:"locator"`
+	SizeMB       uint64 `json:"sizeMb"`
+	Speed        string `json:"speed"`
+	Type         string `json:"type"`
+	Manufacturer string `json:"manufacturer"`
+	PartNumber   string `json:"partNumber"`
+}
+
+// HardwareInfo 硬件设备信息。
+type HardwareInfo struct {
+	Manufacturer string         `json:"manufacturer"`
+	Product      string         `json:"product"`
+	Serial       string         `json:"serial"`
+	BIOSVersion  string         `json:"biosVersion"`
+	BIOSDate     string         `json:"biosDate"`
+	BoardVendor  string         `json:"boardVendor"`
+	BoardName    string         `json:"boardName"`
+	Memory       []MemoryModule `json:"memory"`
+}
+
+// IPMISensor IPMI 传感器读数。
+type IPMISensor struct {
+	Name    string `json:"name"`
+	Reading string `json:"reading"`
+	Unit    string `json:"unit"`
+	Status  string `json:"status"`
+}
+
+// IPMIInfo IPMI/BMC 信息。
+type IPMIInfo struct {
+	Available bool         `json:"available"`
+	Version   string       `json:"version"`
+	Message   string       `json:"message"`
+	Sensors   []IPMISensor `json:"sensors"`
 }
 
 // MonitorSnapshot 远程监控快照(monitor-data 事件负载)。
@@ -68,6 +177,12 @@ type MonitorSnapshot struct {
 	Load15           float64       `json:"load15"`
 	Processes        []ProcessInfo `json:"processes"`
 	Services         []ServiceInfo `json:"services"`
+	Nics             []NicInfo     `json:"nics"`
+	Ports            []PortInfo    `json:"ports"`
+	Firewall         FirewallInfo  `json:"firewall"`
+	System           SystemInfo    `json:"system"`
+	Hardware         HardwareInfo  `json:"hardware"`
+	IPMI             IPMIInfo      `json:"ipmi"`
 	Timestamp        string        `json:"timestamp"`
 	// Unavailable 本次采样不可用的指标段(权限不足/无 /proc/非 systemd 等):
 	// cpu/memory/uptime/disk/inode/network/processes/services, 前端据此隐藏对应卡片并提示。

@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -69,13 +68,17 @@ func (m *Manager) save() error {
 	return atomicWrite(m.metaFile, data)
 }
 
-// List 返回密钥元数据(过滤私钥文件丢失项)。
+// List 返回密钥元数据(过滤密钥文件丢失项)。
 func (m *Manager) List() []model.KeyMeta {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	valid := m.keys[:0]
 	for _, k := range m.keys {
-		if _, err := os.Stat(filepath.Join(m.dir, k.Filename)); err == nil {
+		name := k.Filename
+		if k.PublicOnly {
+			name += ".pub"
+		}
+		if _, err := os.Stat(filepath.Join(m.dir, name)); err == nil {
 			valid = append(valid, k)
 		}
 	}
@@ -92,17 +95,15 @@ func (m *Manager) Generate(req model.KeyGenerateRequest) (*model.KeyMeta, error)
 	var privPEM, pubKey []byte
 	var fingerprint, keyType string
 	var bits uint32
+	var rawKey any
+	var err error
 	switch req.KeyType {
 	case model.KeyEd25519:
 		pub, priv, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, err
 		}
-		privBytes, err := x509.MarshalPKCS8PrivateKey(priv)
-		if err != nil {
-			return nil, err
-		}
-		privPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privBytes})
+		rawKey = priv
 		sshPub, err := ssh.NewPublicKey(pub)
 		if err != nil {
 			return nil, err
@@ -112,11 +113,14 @@ func (m *Manager) Generate(req model.KeyGenerateRequest) (*model.KeyMeta, error)
 		keyType = model.KeyEd25519
 		bits = 256
 	case model.KeyRSA:
+		if req.Bits < 2048 {
+			req.Bits = 3072
+		}
 		key, err := rsa.GenerateKey(rand.Reader, int(req.Bits))
 		if err != nil {
 			return nil, err
 		}
-		privPEM = pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+		rawKey = key
 		sshPub, err := ssh.NewPublicKey(key.Public())
 		if err != nil {
 			return nil, err
@@ -127,6 +131,20 @@ func (m *Manager) Generate(req model.KeyGenerateRequest) (*model.KeyMeta, error)
 		bits = req.Bits
 	default:
 		return nil, errors.New("keysx: 不支持的密钥类型, 支持 ed25519/rsa")
+	}
+	// 支持口令加密私钥(OpenSSH 格式)并写入注释。
+	var block *pem.Block
+	if req.Passphrase != "" {
+		block, err = ssh.MarshalPrivateKeyWithPassphrase(rawKey, req.Comment, []byte(req.Passphrase))
+	} else {
+		block, err = ssh.MarshalPrivateKey(rawKey, req.Comment)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("keysx: 编码私钥失败: %w", err)
+	}
+	privPEM = pem.EncodeToMemory(block)
+	if strings.TrimSpace(req.Comment) != "" {
+		pubKey = []byte(strings.TrimSpace(string(pubKey)) + " " + strings.TrimSpace(req.Comment) + "\n")
 	}
 	return m.storeGenerated(req, privPEM, pubKey, fingerprint, keyType, bits)
 }
@@ -140,8 +158,9 @@ func (m *Manager) storeGenerated(req model.KeyGenerateRequest, privPEM, pubKey [
 		Comment:     req.Comment,
 		Fingerprint: fp,
 		PublicKey:   strings.TrimSpace(string(pubKey)),
-		Filename:    sanitize(req.Name) + ".pem",
+		Filename:    m.uniqueFilename(req.Name, ".pem"),
 		CreatedAt:   nowUnix(),
+		UpdatedAt:   nowUnix(),
 	}
 	privPath := filepath.Join(m.dir, meta.Filename)
 	if err := os.WriteFile(privPath, privPEM, 0o600); err != nil {
@@ -156,34 +175,169 @@ func (m *Manager) storeGenerated(req model.KeyGenerateRequest, privPEM, pubKey [
 	return &meta, nil
 }
 
-// Import 导入 PEM 私钥。
-func (m *Manager) Import(name, content string) (*model.KeyMeta, error) {
-	signer, err := ssh.ParsePrivateKey([]byte(content))
-	if err != nil {
-		return nil, fmt.Errorf("keysx: 私钥解析失败: %w", err)
+// uniqueFilename 生成不冲突的密钥文件名(调用方已持有 m.mu)。
+func (m *Manager) uniqueFilename(name, ext string) string {
+	base := sanitize(name)
+	if ext == ".pem" {
+		cand := base + ".pem"
+		exists := func(c string) bool {
+			for _, k := range m.keys {
+				if k.Filename == c {
+					return true
+				}
+			}
+			_, err := os.Stat(filepath.Join(m.dir, c))
+			return err == nil
+		}
+		if !exists(cand) {
+			return cand
+		}
+		for i := 2; i < 1000; i++ {
+			c := base + "_" + fmt.Sprintf("%d", i) + ".pem"
+			if !exists(c) {
+				return c
+			}
+		}
+		return base + "_" + fmt.Sprintf("%d", time.Now().UnixNano()) + ".pem"
 	}
-	sshPub := signer.PublicKey()
-	pub := ssh.MarshalAuthorizedKey(sshPub)
+	return base + ext
+}
+
+// Import 导入 PEM/OpenSSH 私钥(兼容旧调用)。
+func (m *Manager) Import(name, content string) (*model.KeyMeta, error) {
+	return m.ImportWithOptions(model.KeyImportRequest{Name: name, Content: content})
+}
+
+// ImportWithOptions 导入私钥(支持口令与注释)或公钥文本(仅公钥)。
+func (m *Manager) ImportWithOptions(req model.KeyImportRequest) (*model.KeyMeta, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	content := strings.TrimSpace(req.Content)
+	if content == "" {
+		return nil, errors.New("密钥内容不能为空")
+	}
+	comment := strings.TrimSpace(req.Comment)
+	if strings.Contains(content, "-----BEGIN") {
+		var signer ssh.Signer
+		var err error
+		if req.Passphrase != "" {
+			signer, err = ssh.ParsePrivateKeyWithPassphrase([]byte(content), []byte(req.Passphrase))
+		} else {
+			signer, err = ssh.ParsePrivateKey([]byte(content))
+		}
+		if err != nil {
+			if _, ok := err.(*ssh.PassphraseMissingError); ok {
+				return nil, errors.New("私钥已加密, 请输入正确的私钥口令")
+			}
+			return nil, fmt.Errorf("keysx: 私钥解析失败: %w", err)
+		}
+		sshPub := signer.PublicKey()
+		pub := ssh.MarshalAuthorizedKey(sshPub)
+		line := strings.TrimSpace(string(pub))
+		if comment != "" {
+			line += " " + comment
+		}
+		meta := model.KeyMeta{
+			ID:          newUUID(),
+			Name:        req.Name,
+			KeyType:     sshPub.Type(),
+			Bits:        keyBits(sshPub),
+			Comment:     comment,
+			Fingerprint: ssh.FingerprintSHA256(sshPub),
+			PublicKey:   line,
+			Filename:    m.uniqueFilename(req.Name, ".pem"),
+			CreatedAt:   nowUnix(),
+			UpdatedAt:   nowUnix(),
+		}
+		if err := os.WriteFile(filepath.Join(m.dir, meta.Filename), []byte(content+"\n"), 0o600); err != nil {
+			return nil, err
+		}
+		_ = os.WriteFile(filepath.Join(m.dir, meta.Filename+".pub"), []byte(line+"\n"), 0o644)
+		m.keys = append(m.keys, meta)
+		if err := m.save(); err != nil {
+			return nil, err
+		}
+		return &meta, nil
+	}
+	// 尝试按公钥文本解析(可多行, 取第一条)
+	pub, cmt, _, _, err := ssh.ParseAuthorizedKey([]byte(content))
+	if err != nil {
+		return nil, fmt.Errorf("keysx: 无法识别的密钥内容(需为 PEM/OpenSSH 私钥或 authorized_keys 公钥): %w", err)
+	}
+	if comment == "" {
+		comment = strings.TrimSpace(cmt)
+	}
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+	if comment != "" {
+		line += " " + comment
+	}
 	meta := model.KeyMeta{
 		ID:          newUUID(),
-		Name:        name,
-		KeyType:     signer.PublicKey().Type(),
-		Bits:        0,
-		Comment:     "",
-		Fingerprint: ssh.FingerprintSHA256(sshPub),
-		PublicKey:   strings.TrimSpace(string(pub)),
-		Filename:    sanitize(name) + ".pem",
+		Name:        req.Name,
+		KeyType:     pub.Type(),
+		Bits:        keyBits(pub),
+		Comment:     comment,
+		Fingerprint: ssh.FingerprintSHA256(pub),
+		PublicKey:   line,
+		Filename:    m.uniqueFilename(req.Name, ".pubonly"),
 		CreatedAt:   nowUnix(),
+		UpdatedAt:   nowUnix(),
+		PublicOnly:  true,
 	}
-	if err := os.WriteFile(filepath.Join(m.dir, meta.Filename), []byte(content), 0o600); err != nil {
+	// 仅公钥: 保存 .pubonly.pub 文件作为存在性校验
+	if err := os.WriteFile(filepath.Join(m.dir, meta.Filename+".pub"), []byte(line+"\n"), 0o644); err != nil {
 		return nil, err
 	}
-	_ = os.WriteFile(filepath.Join(m.dir, meta.Filename+".pub"), pub, 0o644)
 	m.keys = append(m.keys, meta)
 	if err := m.save(); err != nil {
 		return nil, err
 	}
 	return &meta, nil
+}
+
+func keyBits(pub ssh.PublicKey) uint32 {
+	switch pub.Type() {
+	case ssh.KeyAlgoED25519:
+		return 256
+	case ssh.KeyAlgoRSA:
+		if cp, ok := pub.(ssh.CryptoPublicKey); ok {
+			if k, ok := cp.CryptoPublicKey().(interface{ Size() int }); ok {
+				return uint32(k.Size() * 8)
+			}
+		}
+	}
+	return 0
+}
+
+// UpdateMeta 更新名称与注释(不改动密钥文件与指针)。
+func (m *Manager) UpdateMeta(id, name, comment string) (*model.KeyMeta, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := m.find(id)
+	if k == nil {
+		return nil, errors.New("keysx: 密钥不存在")
+	}
+	if strings.TrimSpace(name) != "" {
+		k.Name = strings.TrimSpace(name)
+	}
+	k.Comment = strings.TrimSpace(comment)
+	// 同步公钥行末尾注释(仅替换注释部分, 不破坏 type base64)
+	fields := strings.Fields(k.PublicKey)
+	if len(fields) >= 2 {
+		base := fields[0] + " " + fields[1]
+		if k.Comment != "" {
+			k.PublicKey = base + " " + k.Comment
+		} else {
+			k.PublicKey = base
+		}
+	}
+	k.UpdatedAt = nowUnix()
+	_ = os.WriteFile(filepath.Join(m.dir, k.Filename+".pub"), []byte(k.PublicKey+"\n"), 0o644)
+	if err := m.save(); err != nil {
+		return nil, err
+	}
+	out := *k
+	return &out, nil
 }
 
 // Delete 删除密钥。
@@ -224,6 +378,9 @@ func (m *Manager) GetPrivate(id string) (string, error) {
 	k := m.find(id)
 	if k == nil {
 		return "", errors.New("keysx: 密钥不存在")
+	}
+	if k.PublicOnly {
+		return "", errors.New("该条目仅包含公钥, 没有托管私钥")
 	}
 	data, err := os.ReadFile(filepath.Join(m.dir, k.Filename))
 	if err != nil {

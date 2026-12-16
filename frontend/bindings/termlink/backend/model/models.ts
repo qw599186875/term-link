@@ -303,14 +303,40 @@ export class Credential {
  * DiskInfo 远端文件系统(挂载点)使用信息, 供简版监控条/详情展示多分区。
  */
 export class DiskInfo {
+    "name": string;
+    "device": string;
+    "type": string;
+    "model": string;
+    "status": string;
+    "uuid": string;
     "mount": string;
     "fsType": string;
     "totalGb": number;
     "usedGb": number;
+    "availGb": number;
     "percent": number;
+    "mounted": boolean;
 
     /** Creates a new DiskInfo instance. */
     constructor($$source: Partial<DiskInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("device" in $$source)) {
+            this["device"] = "";
+        }
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+        if (!("model" in $$source)) {
+            this["model"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("uuid" in $$source)) {
+            this["uuid"] = "";
+        }
         if (!("mount" in $$source)) {
             this["mount"] = "";
         }
@@ -323,8 +349,14 @@ export class DiskInfo {
         if (!("usedGb" in $$source)) {
             this["usedGb"] = 0;
         }
+        if (!("availGb" in $$source)) {
+            this["availGb"] = 0;
+        }
         if (!("percent" in $$source)) {
             this["percent"] = 0;
+        }
+        if (!("mounted" in $$source)) {
+            this["mounted"] = false;
         }
 
         Object.assign(this, $$source);
@@ -592,6 +624,287 @@ export class FileEntry {
 }
 
 /**
+ * FirewallInfo 防火墙状态与规则。
+ */
+export class FirewallInfo {
+    "type": string;
+    "status": string;
+    "running": boolean;
+    "message": string;
+    "rules": FirewallRule[];
+
+    /** Creates a new FirewallInfo instance. */
+    constructor($$source: Partial<FirewallInfo> = {}) {
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+        if (!("rules" in $$source)) {
+            this["rules"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FirewallInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FirewallInfo {
+        const $$createField4_0 = $$createType7;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("rules" in $$parsedSource) {
+            $$parsedSource["rules"] = $$createField4_0($$parsedSource["rules"]);
+        }
+        return new FirewallInfo($$parsedSource as Partial<FirewallInfo>);
+    }
+}
+
+/**
+ * FirewallRule 统一后的防火墙规则。
+ */
+export class FirewallRule {
+    "id": string;
+    "name": string;
+    "port": string;
+    "protocol": string;
+    "direction": string;
+    "action": string;
+    "source": string;
+    "enabled": boolean;
+    "raw": string;
+
+    /** Creates a new FirewallRule instance. */
+    constructor($$source: Partial<FirewallRule> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = "";
+        }
+        if (!("protocol" in $$source)) {
+            this["protocol"] = "";
+        }
+        if (!("direction" in $$source)) {
+            this["direction"] = "";
+        }
+        if (!("action" in $$source)) {
+            this["action"] = "";
+        }
+        if (!("source" in $$source)) {
+            this["source"] = "";
+        }
+        if (!("enabled" in $$source)) {
+            this["enabled"] = false;
+        }
+        if (!("raw" in $$source)) {
+            this["raw"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FirewallRule instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FirewallRule {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new FirewallRule($$parsedSource as Partial<FirewallRule>);
+    }
+}
+
+/**
+ * HardwareInfo 硬件设备信息。
+ */
+export class HardwareInfo {
+    "manufacturer": string;
+    "product": string;
+    "serial": string;
+    "biosVersion": string;
+    "biosDate": string;
+    "boardVendor": string;
+    "boardName": string;
+    "memory": MemoryModule[];
+
+    /** Creates a new HardwareInfo instance. */
+    constructor($$source: Partial<HardwareInfo> = {}) {
+        if (!("manufacturer" in $$source)) {
+            this["manufacturer"] = "";
+        }
+        if (!("product" in $$source)) {
+            this["product"] = "";
+        }
+        if (!("serial" in $$source)) {
+            this["serial"] = "";
+        }
+        if (!("biosVersion" in $$source)) {
+            this["biosVersion"] = "";
+        }
+        if (!("biosDate" in $$source)) {
+            this["biosDate"] = "";
+        }
+        if (!("boardVendor" in $$source)) {
+            this["boardVendor"] = "";
+        }
+        if (!("boardName" in $$source)) {
+            this["boardName"] = "";
+        }
+        if (!("memory" in $$source)) {
+            this["memory"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new HardwareInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): HardwareInfo {
+        const $$createField7_0 = $$createType9;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("memory" in $$parsedSource) {
+            $$parsedSource["memory"] = $$createField7_0($$parsedSource["memory"]);
+        }
+        return new HardwareInfo($$parsedSource as Partial<HardwareInfo>);
+    }
+}
+
+/**
+ * IPMIInfo IPMI/BMC 信息。
+ */
+export class IPMIInfo {
+    "available": boolean;
+    "version": string;
+    "message": string;
+    "sensors": IPMISensor[];
+
+    /** Creates a new IPMIInfo instance. */
+    constructor($$source: Partial<IPMIInfo> = {}) {
+        if (!("available" in $$source)) {
+            this["available"] = false;
+        }
+        if (!("version" in $$source)) {
+            this["version"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+        if (!("sensors" in $$source)) {
+            this["sensors"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new IPMIInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): IPMIInfo {
+        const $$createField3_0 = $$createType11;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("sensors" in $$parsedSource) {
+            $$parsedSource["sensors"] = $$createField3_0($$parsedSource["sensors"]);
+        }
+        return new IPMIInfo($$parsedSource as Partial<IPMIInfo>);
+    }
+}
+
+/**
+ * IPMISensor IPMI 传感器读数。
+ */
+export class IPMISensor {
+    "name": string;
+    "reading": string;
+    "unit": string;
+    "status": string;
+
+    /** Creates a new IPMISensor instance. */
+    constructor($$source: Partial<IPMISensor> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("reading" in $$source)) {
+            this["reading"] = "";
+        }
+        if (!("unit" in $$source)) {
+            this["unit"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new IPMISensor instance from a string or object.
+     */
+    static createFrom($$source: any = {}): IPMISensor {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new IPMISensor($$parsedSource as Partial<IPMISensor>);
+    }
+}
+
+/**
+ * KeyDeployCheck SSH 界面部署公钥前检查结果。
+ */
+export class KeyDeployCheck {
+    "keyId": string;
+    "keyName": string;
+    "host": string;
+    "username": string;
+    "path": string;
+    "exists": boolean;
+    "matches": number;
+    "message"?: string;
+
+    /** Creates a new KeyDeployCheck instance. */
+    constructor($$source: Partial<KeyDeployCheck> = {}) {
+        if (!("keyId" in $$source)) {
+            this["keyId"] = "";
+        }
+        if (!("keyName" in $$source)) {
+            this["keyName"] = "";
+        }
+        if (!("host" in $$source)) {
+            this["host"] = "";
+        }
+        if (!("username" in $$source)) {
+            this["username"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("exists" in $$source)) {
+            this["exists"] = false;
+        }
+        if (!("matches" in $$source)) {
+            this["matches"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new KeyDeployCheck instance from a string or object.
+     */
+    static createFrom($$source: any = {}): KeyDeployCheck {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new KeyDeployCheck($$parsedSource as Partial<KeyDeployCheck>);
+    }
+}
+
+/**
  * KeyDeployRequest 一键部署公钥入参。
  */
 export class KeyDeployRequest {
@@ -674,6 +987,36 @@ export class KeyGenerateRequest {
 }
 
 /**
+ * KeyImportRequest 导入密钥入参(支持私钥/公钥文本, 口令与注释)。
+ */
+export class KeyImportRequest {
+    "name": string;
+    "content": string;
+    "passphrase"?: string;
+    "comment"?: string;
+
+    /** Creates a new KeyImportRequest instance. */
+    constructor($$source: Partial<KeyImportRequest> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("content" in $$source)) {
+            this["content"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new KeyImportRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): KeyImportRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new KeyImportRequest($$parsedSource as Partial<KeyImportRequest>);
+    }
+}
+
+/**
  * KeyMeta 托管密钥元数据(keys.json)。私钥文件存于 <configDir>/keys/。
  */
 export class KeyMeta {
@@ -690,6 +1033,12 @@ export class KeyMeta {
      * Unix 秒
      */
     "createdAt": number;
+    "updatedAt"?: number;
+
+    /**
+     * PublicOnly 仅导入公钥(无托管私钥)时为 true。
+     */
+    "publicOnly"?: boolean;
 
     /** Creates a new KeyMeta instance. */
     constructor($$source: Partial<KeyMeta> = {}) {
@@ -851,12 +1200,56 @@ export class MacroRecord {
      * Creates a new MacroRecord instance from a string or object.
      */
     static createFrom($$source: any = {}): MacroRecord {
-        const $$createField3_0 = $$createType7;
+        const $$createField3_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("events" in $$parsedSource) {
             $$parsedSource["events"] = $$createField3_0($$parsedSource["events"]);
         }
         return new MacroRecord($$parsedSource as Partial<MacroRecord>);
+    }
+}
+
+/**
+ * MemoryModule 内存条信息(dmidecode 可用时)。
+ */
+export class MemoryModule {
+    "locator": string;
+    "sizeMb": number;
+    "speed": string;
+    "type": string;
+    "manufacturer": string;
+    "partNumber": string;
+
+    /** Creates a new MemoryModule instance. */
+    constructor($$source: Partial<MemoryModule> = {}) {
+        if (!("locator" in $$source)) {
+            this["locator"] = "";
+        }
+        if (!("sizeMb" in $$source)) {
+            this["sizeMb"] = 0;
+        }
+        if (!("speed" in $$source)) {
+            this["speed"] = "";
+        }
+        if (!("type" in $$source)) {
+            this["type"] = "";
+        }
+        if (!("manufacturer" in $$source)) {
+            this["manufacturer"] = "";
+        }
+        if (!("partNumber" in $$source)) {
+            this["partNumber"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MemoryModule instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MemoryModule {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MemoryModule($$parsedSource as Partial<MemoryModule>);
     }
 }
 
@@ -895,6 +1288,12 @@ export class MonitorSnapshot {
     "load15": number;
     "processes": ProcessInfo[];
     "services": ServiceInfo[];
+    "nics": NicInfo[];
+    "ports": PortInfo[];
+    "firewall": FirewallInfo;
+    "system": SystemInfo;
+    "hardware": HardwareInfo;
+    "ipmi": IPMIInfo;
     "timestamp": string;
 
     /**
@@ -998,6 +1397,24 @@ export class MonitorSnapshot {
         if (!("services" in $$source)) {
             this["services"] = [];
         }
+        if (!("nics" in $$source)) {
+            this["nics"] = [];
+        }
+        if (!("ports" in $$source)) {
+            this["ports"] = [];
+        }
+        if (!("firewall" in $$source)) {
+            this["firewall"] = (new FirewallInfo());
+        }
+        if (!("system" in $$source)) {
+            this["system"] = (new SystemInfo());
+        }
+        if (!("hardware" in $$source)) {
+            this["hardware"] = (new HardwareInfo());
+        }
+        if (!("ipmi" in $$source)) {
+            this["ipmi"] = (new IPMIInfo());
+        }
         if (!("timestamp" in $$source)) {
             this["timestamp"] = "";
         }
@@ -1009,11 +1426,17 @@ export class MonitorSnapshot {
      * Creates a new MonitorSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): MonitorSnapshot {
-        const $$createField2_0 = $$createType8;
-        const $$createField24_0 = $$createType10;
-        const $$createField29_0 = $$createType12;
-        const $$createField30_0 = $$createType14;
-        const $$createField32_0 = $$createType15;
+        const $$createField2_0 = $$createType14;
+        const $$createField24_0 = $$createType16;
+        const $$createField29_0 = $$createType18;
+        const $$createField30_0 = $$createType20;
+        const $$createField31_0 = $$createType22;
+        const $$createField32_0 = $$createType24;
+        const $$createField33_0 = $$createType25;
+        const $$createField34_0 = $$createType26;
+        const $$createField35_0 = $$createType27;
+        const $$createField36_0 = $$createType28;
+        const $$createField38_0 = $$createType29;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("cpuCores" in $$parsedSource) {
             $$parsedSource["cpuCores"] = $$createField2_0($$parsedSource["cpuCores"]);
@@ -1027,10 +1450,141 @@ export class MonitorSnapshot {
         if ("services" in $$parsedSource) {
             $$parsedSource["services"] = $$createField30_0($$parsedSource["services"]);
         }
+        if ("nics" in $$parsedSource) {
+            $$parsedSource["nics"] = $$createField31_0($$parsedSource["nics"]);
+        }
+        if ("ports" in $$parsedSource) {
+            $$parsedSource["ports"] = $$createField32_0($$parsedSource["ports"]);
+        }
+        if ("firewall" in $$parsedSource) {
+            $$parsedSource["firewall"] = $$createField33_0($$parsedSource["firewall"]);
+        }
+        if ("system" in $$parsedSource) {
+            $$parsedSource["system"] = $$createField34_0($$parsedSource["system"]);
+        }
+        if ("hardware" in $$parsedSource) {
+            $$parsedSource["hardware"] = $$createField35_0($$parsedSource["hardware"]);
+        }
+        if ("ipmi" in $$parsedSource) {
+            $$parsedSource["ipmi"] = $$createField36_0($$parsedSource["ipmi"]);
+        }
         if ("unavailable" in $$parsedSource) {
-            $$parsedSource["unavailable"] = $$createField32_0($$parsedSource["unavailable"]);
+            $$parsedSource["unavailable"] = $$createField38_0($$parsedSource["unavailable"]);
         }
         return new MonitorSnapshot($$parsedSource as Partial<MonitorSnapshot>);
+    }
+}
+
+/**
+ * NetPortForwardStatus 网络工具中的本机端口转发状态。
+ */
+export class NetPortForwardStatus {
+    "id": string;
+    "localAddr": string;
+    "targetAddr": string;
+    "running": boolean;
+    "conns": number;
+    "error"?: string;
+
+    /** Creates a new NetPortForwardStatus instance. */
+    constructor($$source: Partial<NetPortForwardStatus> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("localAddr" in $$source)) {
+            this["localAddr"] = "";
+        }
+        if (!("targetAddr" in $$source)) {
+            this["targetAddr"] = "";
+        }
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("conns" in $$source)) {
+            this["conns"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NetPortForwardStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): NetPortForwardStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new NetPortForwardStatus($$parsedSource as Partial<NetPortForwardStatus>);
+    }
+}
+
+/**
+ * NicInfo 网卡信息。
+ */
+export class NicInfo {
+    "name": string;
+    "state": string;
+    "mac": string;
+    "ips": string[];
+    "gateway": string;
+    "isDefault": boolean;
+    "speedMbps": number;
+    "mtu": number;
+    "rxBytes": number;
+    "txBytes": number;
+    "rxRate": number;
+    "txRate": number;
+
+    /** Creates a new NicInfo instance. */
+    constructor($$source: Partial<NicInfo> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+        if (!("mac" in $$source)) {
+            this["mac"] = "";
+        }
+        if (!("ips" in $$source)) {
+            this["ips"] = [];
+        }
+        if (!("gateway" in $$source)) {
+            this["gateway"] = "";
+        }
+        if (!("isDefault" in $$source)) {
+            this["isDefault"] = false;
+        }
+        if (!("speedMbps" in $$source)) {
+            this["speedMbps"] = 0;
+        }
+        if (!("mtu" in $$source)) {
+            this["mtu"] = 0;
+        }
+        if (!("rxBytes" in $$source)) {
+            this["rxBytes"] = 0;
+        }
+        if (!("txBytes" in $$source)) {
+            this["txBytes"] = 0;
+        }
+        if (!("rxRate" in $$source)) {
+            this["rxRate"] = 0;
+        }
+        if (!("txRate" in $$source)) {
+            this["txRate"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NicInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): NicInfo {
+        const $$createField3_0 = $$createType29;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("ips" in $$parsedSource) {
+            $$parsedSource["ips"] = $$createField3_0($$parsedSource["ips"]);
+        }
+        return new NicInfo($$parsedSource as Partial<NicInfo>);
     }
 }
 
@@ -1084,6 +1638,58 @@ export class NoteRecord {
     static createFrom($$source: any = {}): NoteRecord {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new NoteRecord($$parsedSource as Partial<NoteRecord>);
+    }
+}
+
+/**
+ * PortInfo 监听/占用端口信息。
+ */
+export class PortInfo {
+    "protocol": string;
+    "address": string;
+    "port": number;
+    "state": string;
+    "listen": boolean;
+    "pid": number;
+    "process": string;
+    "user": string;
+
+    /** Creates a new PortInfo instance. */
+    constructor($$source: Partial<PortInfo> = {}) {
+        if (!("protocol" in $$source)) {
+            this["protocol"] = "";
+        }
+        if (!("address" in $$source)) {
+            this["address"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+        if (!("listen" in $$source)) {
+            this["listen"] = false;
+        }
+        if (!("pid" in $$source)) {
+            this["pid"] = 0;
+        }
+        if (!("process" in $$source)) {
+            this["process"] = "";
+        }
+        if (!("user" in $$source)) {
+            this["user"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PortInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PortInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PortInfo($$parsedSource as Partial<PortInfo>);
     }
 }
 
@@ -1590,6 +2196,11 @@ export class SessionConfig {
     "monitorPinnedServices"?: string[];
 
     /**
+     * MonitorTablePins 监控中心其他表格(端口/磁盘/网卡/防火墙)的置顶项, key 为表名。
+     */
+    "monitorTablePins"?: { [_ in string]?: string[] };
+
+    /**
      * SftpInitialDir SFTP 面板默认起始目录: 空=用户家目录; 支持 /abs、~/sub、相对家目录的 sub。
      */
     "sftpInitialDir"?: string;
@@ -1643,12 +2254,13 @@ export class SessionConfig {
      * Creates a new SessionConfig instance from a string or object.
      */
     static createFrom($$source: any = {}): SessionConfig {
-        const $$createField17_0 = $$createType16;
-        const $$createField24_0 = $$createType18;
-        const $$createField33_0 = $$createType15;
-        const $$createField34_0 = $$createType20;
-        const $$createField35_0 = $$createType15;
-        const $$createField36_0 = $$createType15;
+        const $$createField17_0 = $$createType30;
+        const $$createField24_0 = $$createType32;
+        const $$createField33_0 = $$createType29;
+        const $$createField34_0 = $$createType34;
+        const $$createField35_0 = $$createType29;
+        const $$createField36_0 = $$createType29;
+        const $$createField37_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("extra" in $$parsedSource) {
             $$parsedSource["extra"] = $$createField17_0($$parsedSource["extra"]);
@@ -1667,6 +2279,9 @@ export class SessionConfig {
         }
         if ("monitorPinnedServices" in $$parsedSource) {
             $$parsedSource["monitorPinnedServices"] = $$createField36_0($$parsedSource["monitorPinnedServices"]);
+        }
+        if ("monitorTablePins" in $$parsedSource) {
+            $$parsedSource["monitorTablePins"] = $$createField37_0($$parsedSource["monitorTablePins"]);
         }
         return new SessionConfig($$parsedSource as Partial<SessionConfig>);
     }
@@ -1948,6 +2563,62 @@ export class SftpTextFile {
 }
 
 /**
+ * SystemInfo 系统基本信息。
+ */
+export class SystemInfo {
+    "hostname": string;
+    "os": string;
+    "kernel": string;
+    "arch": string;
+    "cpuModel": string;
+    "cpuCores": number;
+    "cpuFreqMhz": number;
+    "memoryMb": number;
+    "swapMb": number;
+
+    /** Creates a new SystemInfo instance. */
+    constructor($$source: Partial<SystemInfo> = {}) {
+        if (!("hostname" in $$source)) {
+            this["hostname"] = "";
+        }
+        if (!("os" in $$source)) {
+            this["os"] = "";
+        }
+        if (!("kernel" in $$source)) {
+            this["kernel"] = "";
+        }
+        if (!("arch" in $$source)) {
+            this["arch"] = "";
+        }
+        if (!("cpuModel" in $$source)) {
+            this["cpuModel"] = "";
+        }
+        if (!("cpuCores" in $$source)) {
+            this["cpuCores"] = 0;
+        }
+        if (!("cpuFreqMhz" in $$source)) {
+            this["cpuFreqMhz"] = 0;
+        }
+        if (!("memoryMb" in $$source)) {
+            this["memoryMb"] = 0;
+        }
+        if (!("swapMb" in $$source)) {
+            this["swapMb"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SystemInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SystemInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SystemInfo($$parsedSource as Partial<SystemInfo>);
+    }
+}
+
+/**
  * TerminalCommandTip 命令语法提示(内置字典与用户自定义共用结构)。
  */
 export class TerminalCommandTip {
@@ -2058,7 +2729,7 @@ export class TestConnReport {
      * Creates a new TestConnReport instance from a string or object.
      */
     static createFrom($$source: any = {}): TestConnReport {
-        const $$createField1_0 = $$createType22;
+        const $$createField1_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("steps" in $$parsedSource) {
             $$parsedSource["steps"] = $$createField1_0($$parsedSource["steps"]);
@@ -2240,16 +2911,16 @@ export class TrashEntry {
      * Creates a new TrashEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): TrashEntry {
-        const $$createField5_0 = $$createType24;
-        const $$createField6_0 = $$createType26;
-        const $$createField7_0 = $$createType28;
-        const $$createField8_0 = $$createType30;
-        const $$createField9_0 = $$createType32;
-        const $$createField10_0 = $$createType33;
-        const $$createField11_0 = $$createType15;
-        const $$createField12_0 = $$createType34;
-        const $$createField13_0 = $$createType35;
-        const $$createField14_0 = $$createType36;
+        const $$createField5_0 = $$createType39;
+        const $$createField6_0 = $$createType41;
+        const $$createField7_0 = $$createType43;
+        const $$createField8_0 = $$createType45;
+        const $$createField9_0 = $$createType47;
+        const $$createField10_0 = $$createType48;
+        const $$createField11_0 = $$createType29;
+        const $$createField12_0 = $$createType49;
+        const $$createField13_0 = $$createType50;
+        const $$createField14_0 = $$createType51;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("session" in $$parsedSource) {
             $$parsedSource["session"] = $$createField5_0($$parsedSource["session"]);
@@ -2368,7 +3039,7 @@ export class TunnelConfig {
      * Creates a new TunnelConfig instance from a string or object.
      */
     static createFrom($$source: any = {}): TunnelConfig {
-        const $$createField12_0 = $$createType38;
+        const $$createField12_0 = $$createType53;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyRules" in $$parsedSource) {
             $$parsedSource["proxyRules"] = $$createField12_0($$parsedSource["proxyRules"]);
@@ -2414,6 +3085,74 @@ export class TunnelRunState {
     }
 }
 
+/**
+ * ZmodemCheck 远端 lrzsz(rz/sz)可用性。
+ */
+export class ZmodemCheck {
+    "hasRz": boolean;
+    "hasSz": boolean;
+
+    /** Creates a new ZmodemCheck instance. */
+    constructor($$source: Partial<ZmodemCheck> = {}) {
+        if (!("hasRz" in $$source)) {
+            this["hasRz"] = false;
+        }
+        if (!("hasSz" in $$source)) {
+            this["hasSz"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ZmodemCheck instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ZmodemCheck {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ZmodemCheck($$parsedSource as Partial<ZmodemCheck>);
+    }
+}
+
+/**
+ * ZmodemTransferResult rz/sz 文件传输结果(含实际使用通道)。
+ */
+export class ZmodemTransferResult {
+    /**
+     * Mode 实际传输通道: zmodem(原生 ZMODEM) | sftp(回退通道)。
+     */
+    "mode": string;
+    "localPath": string;
+    "remotePath": string;
+    "bytes": number;
+    "message"?: string;
+
+    /** Creates a new ZmodemTransferResult instance. */
+    constructor($$source: Partial<ZmodemTransferResult> = {}) {
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+        if (!("localPath" in $$source)) {
+            this["localPath"] = "";
+        }
+        if (!("remotePath" in $$source)) {
+            this["remotePath"] = "";
+        }
+        if (!("bytes" in $$source)) {
+            this["bytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ZmodemTransferResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ZmodemTransferResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ZmodemTransferResult($$parsedSource as Partial<ZmodemTransferResult>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = TerminalHighlightRule.createFrom;
 const $$createType1 = $Create.Array($$createType0);
@@ -2421,36 +3160,51 @@ const $$createType2 = TerminalCommandTip.createFrom;
 const $$createType3 = $Create.Array($$createType2);
 const $$createType4 = DockerContainer.createFrom;
 const $$createType5 = $Create.Array($$createType4);
-const $$createType6 = MacroEvent.createFrom;
+const $$createType6 = FirewallRule.createFrom;
 const $$createType7 = $Create.Array($$createType6);
-const $$createType8 = $Create.Array($Create.Any);
-const $$createType9 = DiskInfo.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = ProcessInfo.createFrom;
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = ServiceInfo.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = $Create.Array($Create.Any);
-const $$createType16 = $Create.Map($Create.Any, $Create.Any);
-const $$createType17 = LoginScriptRef.createFrom;
+const $$createType8 = MemoryModule.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = IPMISensor.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = MacroEvent.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = $Create.Array($Create.Any);
+const $$createType15 = DiskInfo.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = ProcessInfo.createFrom;
 const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = QuickItem.createFrom;
+const $$createType19 = ServiceInfo.createFrom;
 const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = TestConnStep.createFrom;
+const $$createType21 = NicInfo.createFrom;
 const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = SessionConfig.createFrom;
-const $$createType24 = $Create.Nullable($$createType23);
-const $$createType25 = Command.createFrom;
-const $$createType26 = $Create.Nullable($$createType25);
-const $$createType27 = MacroRecord.createFrom;
-const $$createType28 = $Create.Nullable($$createType27);
-const $$createType29 = NoteRecord.createFrom;
-const $$createType30 = $Create.Nullable($$createType29);
-const $$createType31 = SessionFolder.createFrom;
+const $$createType23 = PortInfo.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = FirewallInfo.createFrom;
+const $$createType26 = SystemInfo.createFrom;
+const $$createType27 = HardwareInfo.createFrom;
+const $$createType28 = IPMIInfo.createFrom;
+const $$createType29 = $Create.Array($Create.Any);
+const $$createType30 = $Create.Map($Create.Any, $Create.Any);
+const $$createType31 = LoginScriptRef.createFrom;
 const $$createType32 = $Create.Array($$createType31);
-const $$createType33 = $Create.Array($$createType23);
-const $$createType34 = $Create.Array($$createType25);
-const $$createType35 = $Create.Array($$createType27);
-const $$createType36 = $Create.Array($$createType29);
-const $$createType37 = ProxyRule.createFrom;
-const $$createType38 = $Create.Array($$createType37);
+const $$createType33 = QuickItem.createFrom;
+const $$createType34 = $Create.Array($$createType33);
+const $$createType35 = $Create.Map($Create.Any, $$createType29);
+const $$createType36 = TestConnStep.createFrom;
+const $$createType37 = $Create.Array($$createType36);
+const $$createType38 = SessionConfig.createFrom;
+const $$createType39 = $Create.Nullable($$createType38);
+const $$createType40 = Command.createFrom;
+const $$createType41 = $Create.Nullable($$createType40);
+const $$createType42 = MacroRecord.createFrom;
+const $$createType43 = $Create.Nullable($$createType42);
+const $$createType44 = NoteRecord.createFrom;
+const $$createType45 = $Create.Nullable($$createType44);
+const $$createType46 = SessionFolder.createFrom;
+const $$createType47 = $Create.Array($$createType46);
+const $$createType48 = $Create.Array($$createType38);
+const $$createType49 = $Create.Array($$createType40);
+const $$createType50 = $Create.Array($$createType42);
+const $$createType51 = $Create.Array($$createType44);
+const $$createType52 = ProxyRule.createFrom;
+const $$createType53 = $Create.Array($$createType52);

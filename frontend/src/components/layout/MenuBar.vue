@@ -2,7 +2,7 @@
 import {computed, ref} from 'vue'
 import {NButton, NColorPicker, NModal, NRadioButton, NRadioGroup, useMessage} from 'naive-ui'
 import {
-  Check, ChevronDown, ChevronRight, Globe, KeyRound, Layout, Monitor, Network, Palette,
+  Check, ChevronDown, ChevronRight, Globe, KeyRound, Monitor, Network, Palette,
   Server, Settings, Terminal
 } from 'lucide-vue-next'
 import {useUiStore} from '@/stores/ui'
@@ -42,6 +42,7 @@ const actionMap: Record<string, string> = {
   '数据目录…': 'settings-datadir',
   '关于 TermLink…': 'help-about',
   '检查更新…': 'help-update',
+  '使用说明': 'help-guide',
   '退出': 'app-quit'
 }
 
@@ -87,21 +88,7 @@ const menus: Menu[] = [
       {label: '退出', hint: shortcutHint('app-quit')}
     ]
   },
-  {
-    key: 'session',
-    label: '会话夹',
-    icon: Layout,
-    items: [
-      {label: '新建会话…', hint: shortcutHint('session-new')},
-      {label: '新建文件夹…'},
-      {label: '导入会话…'},
-      {label: '导出全部…'},
-      {divider: true},
-      {label: '快速连接', hint: shortcutHint('session-quick')}
-    ]
-  },
-  {
-    key: 'tools',
+  {key: 'tools',
     label: '工具',
     icon: Server,
     items: [
@@ -142,6 +129,7 @@ const menus: Menu[] = [
     items: [
       {label: '皮肤', skinSub: true},
       {divider: true},
+      {label: '使用说明'},
       {label: '关于 TermLink…'},
       {label: '检查更新…'}
     ]

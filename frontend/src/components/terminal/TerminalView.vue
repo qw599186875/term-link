@@ -8,8 +8,8 @@ import {WebglAddon} from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
 import {NButton, NInput, NModal, useMessage} from 'naive-ui'
 import {
-  Activity, ArrowDownToLine, CaseSensitive, ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser,
-  LoaderCircle, PlugZap, RotateCw, Save, Search, TextSelect, X
+  Activity, ArrowDownToLine, ArrowLeftRight, CaseSensitive, ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser,
+  KeyRound, LoaderCircle, PlugZap, RotateCw, Save, Search, TextSelect, X
 } from 'lucide-vue-next'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
@@ -51,6 +51,8 @@ import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import CompletionLayer from '@/components/terminal/CompletionLayer.vue'
 import GhostSuggestion from '@/components/terminal/GhostSuggestion.vue'
+import DeployKeyDialog from '@/components/terminal/DeployKeyDialog.vue'
+import RzSzDialog from '@/components/terminal/RzSzDialog.vue'
 import {useTerminalCompletions} from '@/composables/useTerminalCompletions'
 import {useMultiExecStore} from '@/stores/multiExec'
 import {useMultiPaste} from '@/composables/useMultiPaste'
@@ -679,6 +681,13 @@ function openTermMenu(ev: MouseEvent) {
     {divider: true},
     {label: '保存输出到文件…', icon: Save, onClick: () => void saveOutput()}
   ]
+  if (canStartMonitor.value) {
+    items.push(
+      {divider: true},
+      {label: 'rz/sz 文件传输…', icon: ArrowLeftRight, onClick: () => { rzszOpen.value = true }},
+      {label: '部署公钥到服务器…', icon: KeyRound, onClick: () => { deployKeyOpen.value = true }}
+    )
+  }
   if (multi.active) {
     items.push(
       {divider: true},
@@ -803,6 +812,8 @@ async function copyStopReason() {
 
 /* ---- 会话监控(仅 SSH 连接可开启, 默认关闭) ---- */
 const detailOpen = ref(false)
+const deployKeyOpen = ref(false)
+const rzszOpen = ref(false)
 const isSshSession = computed(() => engine() === 'ssh' && props.pane.kind === 'session')
 const isConnected = computed(() => state.value === 'connected')
 const monitorEntry = computed(() => monitorStore.states[connId])
@@ -998,18 +1009,33 @@ if (typeof ResizeObserver !== 'undefined') {
       <!-- 终端主体 -->
       <div class="relative min-w-0 flex-1" @contextmenu="openTermMenu">
         <div ref="host" class="absolute inset-0"/>
-        <!-- 监控开关(SSH 已连接时右上角常驻, 点击在 开/关 间切换) -->
-        <button
-          v-if="canStartMonitor"
-          class="absolute right-2 top-2 z-20 flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] shadow transition"
-          :class="monitorOn
-            ? 'border-primary/70 bg-primary/25 text-primary hover:bg-danger/20 hover:text-danger'
-            : 'border-primary/40 bg-primary/15 text-primary hover:bg-primary/25'"
-          :title="monitorOn ? '关闭会话监控' : `开启会话监控(每 ${monitorIntervalSecs}s 采集, 简版条显示在底部)`"
-          @click="monitorOn ? disableMonitor() : enableMonitor()"
-        >
-          <Activity :size="11"/> {{ monitorOn ? '监控中' : '监控' }}
-        </button>
+        <!-- SSH 已连接时右上角常驻操作: 文件传输 / 部署公钥 / 监控开关 -->
+        <div v-if="canStartMonitor" class="absolute right-2 top-2 z-20 flex items-center gap-1">
+          <button
+            class="flex items-center gap-1 rounded-full border border-primary/40 bg-primary/15 px-2 py-0.5 text-[10px] text-primary shadow transition hover:bg-primary/25"
+            title="rz 上传 / sz 下载(原生 ZMODEM 优先, 自动回退 SFTP)"
+            @click="rzszOpen = true"
+          >
+            <ArrowLeftRight :size="11"/> 传输
+          </button>
+          <button
+            class="flex items-center gap-1 rounded-full border border-primary/40 bg-primary/15 px-2 py-0.5 text-[10px] text-primary shadow transition hover:bg-primary/25"
+            title="部署托管公钥到当前服务器 ~/.ssh/authorized_keys"
+            @click="deployKeyOpen = true"
+          >
+            <KeyRound :size="11"/> 部署公钥
+          </button>
+          <button
+            class="flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] shadow transition"
+            :class="monitorOn
+              ? 'border-primary/70 bg-primary/25 text-primary hover:bg-danger/20 hover:text-danger'
+              : 'border-primary/40 bg-primary/15 text-primary hover:bg-primary/25'"
+            :title="monitorOn ? '关闭会话监控' : `开启会话监控(每 ${monitorIntervalSecs}s 采集, 简版条显示在底部)`"
+            @click="monitorOn ? disableMonitor() : enableMonitor()"
+          >
+            <Activity :size="11"/> {{ monitorOn ? '监控中' : '监控' }}
+          </button>
+        </div>
         <!-- 查找条(Ctrl+Shift+F): 终端固定深色, 不随皮肤; 有监控按钮时下移避让 -->
         <div
           v-if="findOpen"
@@ -1139,6 +1165,20 @@ if (typeof ResizeObserver !== 'undefined') {
 
     <!-- 监控详情(点底部条打开; 也可从「工具→远程监控」入口打开选择模式) -->
     <MonitorDetailDialog v-model:show="detailOpen" :conn-id="connId" :session-id="groupId" :title="pane.title"/>
+
+    <!-- 部署公钥到服务器(检查存在性/确认覆盖) -->
+    <DeployKeyDialog
+      v-model:show="deployKeyOpen"
+      :connection-id="connId"
+      :target-label="pane.title"
+    />
+
+    <!-- rz/sz 文件传输(原生 ZMODEM 优先, 回退 SFTP) -->
+    <RzSzDialog
+      v-model:show="rzszOpen"
+      :connection-id="connId"
+      :target-label="pane.title"
+    />
 
     <!-- 连接前补录密码(仅本次连接, 不落盘); 关闭弹窗等同取消, 避免连接一直等待 -->
     <ModalFrame

@@ -14,7 +14,17 @@ import {tags} from '@lezer/highlight'
 import {useUiStore} from '@/stores/ui'
 import {loadLanguage, type LangId} from '@/utils/editorLang'
 
-const props = defineProps<{modelValue: string; language: LangId; readonly?: boolean}>()
+const props = defineProps<{
+  modelValue: string
+  language: LangId
+  readonly?: boolean
+  /** 超过屏幕宽度的行是否逻辑换行(行号保持不变) */
+  wrap?: boolean
+  /** 是否启用语法高亮 */
+  highlight?: boolean
+  /** 字号(px) */
+  fontSize?: number
+}>()
 const emit = defineEmits<{change: [v: string]; save: []}>()
 
 const ui = useUiStore()
@@ -22,6 +32,7 @@ const host = ref<HTMLDivElement | null>(null)
 const themeComp = new Compartment()
 const langComp = new Compartment()
 const readonlyComp = new Compartment()
+const wrapComp = new Compartment()
 let view: EditorView | null = null
 /** 语言异步加载序号: 只应用最后一次切换, 避免快速切换时旧结果覆盖新语言。 */
 let langSeq = 0
@@ -42,7 +53,7 @@ function buildTheme() {
       '&': {height: '100%', backgroundColor: p.panel, color: p.text},
       '.cm-scroller': {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace',
-        fontSize: '12px',
+        fontSize: (props.fontSize || 12) + 'px',
         lineHeight: '1.55',
         overflow: 'auto'
       },
@@ -82,7 +93,7 @@ function buildTheme() {
 /** 语言 id → 扩展; 纯文本不加载语法高亮。 */
 async function applyLanguage(id: LangId) {
   const seq = ++langSeq
-  const ext = id === 'text' ? [] : await loadLanguage(id).catch(() => [])
+  const ext = id === 'text' || props.highlight === false ? [] : await loadLanguage(id).catch(() => [])
   if (seq !== langSeq || !view) return
   view.dispatch({effects: langComp.reconfigure(ext)})
 }
@@ -115,6 +126,7 @@ onMounted(() => {
           indentWithTab
         ]),
         themeComp.of(buildTheme()),
+        wrapComp.of(props.wrap === false ? [] : EditorView.lineWrapping),
         readonlyComp.of([EditorState.readOnly.of(Boolean(props.readonly))]),
         langComp.of([]),
         EditorView.updateListener.of((u) => {
@@ -139,6 +151,32 @@ watch(() => props.language, (id) => {
 watch(() => props.readonly, (ro) => {
   view?.dispatch({effects: readonlyComp.reconfigure([EditorState.readOnly.of(Boolean(ro))])})
 })
+
+watch(() => props.highlight, () => {
+  void applyLanguage(props.language)
+})
+
+watch(() => props.wrap, (w) => {
+  view?.dispatch({effects: wrapComp.reconfigure(w === false ? [] : EditorView.lineWrapping)})
+})
+
+watch(() => props.fontSize, () => {
+  view?.dispatch({effects: themeComp.reconfigure(buildTheme())})
+})
+
+/** 供外层工具条调用: 聚焦编辑器 / 跳转到指定行(1 起)。 */
+function focus() {
+  view?.focus()
+}
+function goToLine(line: number) {
+  if (!view) return
+  const total = view.state.doc.lines
+  const n = Math.max(1, Math.min(total, Math.floor(line)))
+  const info = view.state.doc.line(n)
+  view.dispatch({selection: {anchor: info.from}, effects: EditorView.scrollIntoView(info.from, {y: 'center'})})
+  view.focus()
+}
+defineExpose({focus, goToLine})
 
 watch(() => ui.activePalette, () => {
   view?.dispatch({effects: themeComp.reconfigure(buildTheme())})

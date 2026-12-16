@@ -43,6 +43,8 @@ type App struct {
 	sftpEdits *sftpEditManager
 	// editorWin 独立编辑窗口(同进程原生多窗口)管理。
 	editorWin *editorWindowManager
+	// forwards 网络工具中的本机端口转发管理。
+	forwards *netForwardManager
 }
 
 // New 创建应用实例(组装全部服务)。
@@ -83,6 +85,7 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	)
 	// 独立编辑窗口: 单进程原生多窗口, 共享同一套连接/文本读写与全局设置。
 	a.editorWin = newEditorWindowManager()
+	a.forwards = newNetForwardManager()
 	if km, err := keysx.NewManager(st.ConfigDir(), filepath.Join(st.DataDir(), sshx.KnownHostsFile)); err == nil {
 		a.keys = km
 	}

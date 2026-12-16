@@ -22,6 +22,7 @@ import CryptoSetupDialog from '@/components/crypto/CryptoSetupDialog.vue'
 import CredentialManagerDialog from '@/components/credential/CredentialManagerDialog.vue'
 import GlobalSettingsDialog from '@/components/settings/GlobalSettingsDialog.vue'
 import KeyManagerDialog from '@/components/settings/KeyManagerDialog.vue'
+import HelpDialog from '@/components/settings/HelpDialog.vue'
 import DataDirDialog from '@/components/settings/DataDirDialog.vue'
 import AboutDialog from '@/components/settings/AboutDialog.vue'
 import {useUiStore} from '@/stores/ui'
@@ -73,6 +74,7 @@ const settingsTab = ref<'ssh' | 'terminal' | 'monitor'>('ssh')
 const keysOpen = ref(false)
 const dataDirOpen = ref(false)
 const aboutOpen = ref(false)
+const helpOpen = ref(false)
 
 function openNewSession() {
   editSession.value = null
@@ -258,6 +260,7 @@ function onMenuAction(action: string) {
   else if (action === 'crypto-lock') void cryptoStore.lock().catch(() => undefined)
   else if (action === 'crypto-setup') cryptoSetupOpen.value = true
   else if (action === 'help-about') aboutOpen.value = true
+  else if (action === 'help-guide') helpOpen.value = true
   else if (action === 'help-update') {
     message.info('当前版本 0.1.0-dev, 暂未配置更新源, 请手动检查发布页')
   } else if (action === 'app-quit') requestQuit()
@@ -372,6 +375,7 @@ onBeforeUnmount(() => {
     <KeyManagerDialog v-model:show="keysOpen"/>
     <DataDirDialog v-model:show="dataDirOpen" @changed="onDataDirChanged"/>
     <AboutDialog v-model:show="aboutOpen"/>
+    <HelpDialog v-model:show="helpOpen"/>
 
     <SessionEditDialog
       v-model:show="newSessionOpen"

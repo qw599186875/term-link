@@ -8,6 +8,7 @@ import {
 import {useDialog, useMessage} from 'naive-ui'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
+import HoverInfoCard from '@/components/common/HoverInfoCard.vue'
 import {promptForInput} from '@/utils/prompt'
 import {startPointerDrag, type DropDetail} from '@/utils/pointerDrag'
 import {useSessionStore} from '@/stores/session'
@@ -55,6 +56,8 @@ const props = defineProps<{
   leafIconSize?: number
   /** 可选: 文件夹同级排序(参数为完整路径), 默认保持输入顺序 */
   folderCompare?: (a: string, b: string) => number
+  /** 可选: 叶子悬停简要信息(会话树等展示名称/类型/地址/端口/用户名) */
+  leafHoverInfo?: (leaf: LeafLike) => {title: string; subtitle?: string; rows: {label: string; value: string}[]} | null
   /** 可选: 追加到右键菜单的条目(分别插入在删除项之前) */
   extraLeafMenu?: (leaf: LeafLike) => MenuItem[]
   extraFolderMenu?: (path: string) => MenuItem[]
@@ -86,6 +89,11 @@ const session = useSessionStore()
 const message = useMessage()
 const dialog = useDialog()
 const menuRef = ref<InstanceType<typeof ContextMenu>>()
+const hoverRef = ref<InstanceType<typeof HoverInfoCard> | null>(null)
+function onLeafHover(ev: MouseEvent, row: Row) {
+  if (!props.leafHoverInfo || !row.leaf) return
+  hoverRef.value?.open(ev, props.leafHoverInfo(row.leaf))
+}
 const expanded = ref<Record<string, boolean>>({})
 const selected = ref('')
 const filter = ref('')
@@ -483,6 +491,8 @@ async function onDropTo(target: string, ev: Event) {
           @click="selected = row.id"
           @dblclick="void runLeaf(row)"
           @contextmenu.stop.prevent="ctx($event, row)"
+          @mouseenter="onLeafHover($event, row)"
+          @mouseleave="hoverRef?.close()"
         >
           <template v-if="leafIconColor || leafIconTitle">
             <span
@@ -531,5 +541,6 @@ async function onDropTo(target: string, ev: Event) {
     </div>
 
     <ContextMenu ref="menuRef"/>
+    <HoverInfoCard ref="hoverRef"/>
   </div>
 </template>
