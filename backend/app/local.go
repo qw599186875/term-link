@@ -2,9 +2,14 @@ package app
 
 import "termlink/backend/localterm"
 
-// LocalTermSpawn 启动本地终端(cmd/powershell/wsl/路径)。
+// LocalTermSpawn 启动本地终端(cmd/powershell/wsl/gitbash/路径)。
 func (a *App) LocalTermSpawn(terminalID string, opt localterm.SpawnOption) error {
 	return a.local.Spawn(terminalID, opt)
+}
+
+// GitBashDetect 探测本机 Git for Windows 的 Git Bash 安装。
+func (a *App) GitBashDetect() localterm.ShellInfo {
+	return localterm.DetectGitBash()
 }
 
 func (a *App) LocalTermWrite(terminalID string, data []byte) error {

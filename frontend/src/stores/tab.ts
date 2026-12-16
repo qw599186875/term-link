@@ -20,7 +20,7 @@ export interface TabPane {
   connectionId?: string
   status?: 'connecting' | 'connected' | 'disconnected' | 'error'
   color?: string
-  /** 本地终端: cmd | powershell | wsl | cygwin | 自定义路径 */
+  /** 本地终端: cmd | powershell | wsl | gitbash | cygwin(可执行路径) | 自定义路径 */
   shell?: string
   /** WSL 发行版 */
   distro?: string

@@ -34,7 +34,7 @@ import {
   SshAuthRespond, SshConnect, SshDisconnect, SshElevate, SshOpenShell, SshResize, SshWrite,
   SerialClose, SerialConnect, SerialWrite,
   TelnetClose, TelnetConnect, TelnetWrite,
-  onLocalTermData, onSerialData, onSshAuthRequest, onSshData, onSshShellReady,
+  onLocalTermData, onLocalTermStatus, onSerialData, onSshAuthRequest, onSshData, onSshShellReady,
   onSshStatus, onTelnetData
 } from '@/bridge'
 import {buildSSHRequest} from '@/utils/sshreq'
@@ -307,7 +307,15 @@ async function start() {
   patchStatus('connecting')
   if (engine() === 'local') {
     const {cols, rows} = currentDim()
-    await LocalTermSpawn(connId, {shell: props.pane.shell || 'cmd', distro: props.pane.distro, cols, rows})
+    try {
+      await LocalTermSpawn(connId, {shell: props.pane.shell || 'cmd', distro: props.pane.distro, cols, rows})
+    } catch (e) {
+      // 启动失败(如未安装 Git Bash / ConPTY 不可用): 切到错误遮罩展示原因
+      state.value = 'error'
+      stopReason.value = String((e as Error)?.message || e || '本地终端启动失败')
+      stoppedAt.value = new Date().toISOString()
+      patchStatus('error')
+    }
     return
   }
   if (engine() === 'telnet') {
@@ -344,8 +352,38 @@ async function start() {
 
 function subscribe() {
   if (engine() === 'local') {
+    offs.push(onLocalTermStatus((p) => {
+      if (p.terminalId !== connId) return
+      if (p.status === 'started') {
+        state.value = 'connected'
+        stopReason.value = ''
+        stoppedAt.value = ''
+        patchStatus('connected')
+        void nextTick(() => {
+          if (props.active) fitNow()
+          const d = currentDim()
+          doResize(d.cols, d.rows)
+        })
+      } else if (p.status === 'error') {
+        state.value = 'error'
+        stopReason.value = p.message || '本地终端启动失败'
+        stoppedAt.value = new Date().toISOString()
+        patchStatus('error')
+      } else if (p.status === 'exited') {
+        state.value = 'disconnected'
+        stopReason.value = p.message || (p.exitCode ? `进程已退出(退出码 ${p.exitCode})` : '进程已退出')
+        stoppedAt.value = new Date().toISOString()
+        patchStatus('disconnected')
+      }
+    }))
     offs.push(onLocalTermData((p) => {
-      if (p.terminalId === connId) writeToTerm(p.data)
+      if (p.terminalId !== connId) return
+      // 兜底: 首帧输出先于 started 事件到达时也解除连接遮罩
+      if (state.value === 'connecting') {
+        state.value = 'connected'
+        patchStatus('connected')
+      }
+      writeToTerm(p.data)
     }))
     return
   }

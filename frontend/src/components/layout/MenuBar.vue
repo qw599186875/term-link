@@ -49,6 +49,7 @@ const localItems = [
   {label: 'cmd', action: 'local-cmd'},
   {label: 'PowerShell', action: 'local-powershell'},
   {label: 'WSL', action: 'local-wsl'},
+  {label: 'Git Bash', action: 'local-gitbash'},
   {label: 'Cygwin', action: 'local-cygwin'}
 ]
 
@@ -266,7 +267,7 @@ function chipStyle(color: string) {
                 <ChevronRight :size="11"/>
               </span>
               <span v-else-if="it.localSub" class="ml-3 flex shrink-0 items-center gap-1 text-text-dim">
-                <span class="text-[11px]">cmd / PS / WSL</span>
+                <span class="text-[11px]">cmd / PS / WSL / Bash</span>
                 <ChevronRight :size="11"/>
               </span>
               <span v-else-if="it.hint" class="ml-3 shrink-0 text-[11px] text-text-dim">{{ it.hint }}</span>

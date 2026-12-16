@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import {onBeforeUnmount, onMounted, ref} from 'vue'
 import {useDialog, useMessage} from 'naive-ui'
-import {CygwinDetect, ExportAllDataToFile, ImportAllDataFromFile, Quit, SaveFolders} from '@/bridge'
+import {CygwinDetect, ExportAllDataToFile, GitBashDetect, ImportAllDataFromFile, Quit, SaveFolders} from '@/bridge'
 import TitleBar from './TitleBar.vue'
 import MenuBar from './MenuBar.vue'
 import FavoriteToolbar from './FavoriteToolbar.vue'
@@ -73,8 +73,8 @@ function openNewSession() {
   newSessionOpen.value = true
 }
 
-/** 打开本地终端标签(cmd / PowerShell / WSL / Cygwin)。 */
-async function openLocal(shell: 'cmd' | 'powershell' | 'wsl' | 'cygwin') {
+/** 打开本地终端标签(cmd / PowerShell / WSL / Git Bash / Cygwin)。 */
+async function openLocal(shell: 'cmd' | 'powershell' | 'wsl' | 'gitbash' | 'cygwin') {
   if (shell === 'cygwin') {
     try {
       const info = await CygwinDetect()
@@ -83,6 +83,19 @@ async function openLocal(shell: 'cmd' | 'powershell' | 'wsl' | 'cygwin') {
         return
       }
       tabStore.openTab({kind: 'local', title: '本地终端 · Cygwin', sessionId: uid(), shell: info.bash})
+    } catch (e) {
+      message.error(String(e))
+    }
+    return
+  }
+  if (shell === 'gitbash') {
+    try {
+      const info = await GitBashDetect()
+      if (!info?.found || !info.path) {
+        message.warning('未检测到 Git Bash 安装, 请先安装 Git for Windows 或设置 GIT_BASH 环境变量')
+        return
+      }
+      tabStore.openTab({kind: 'local', title: '本地终端 · Git Bash', sessionId: uid(), shell: 'gitbash'})
     } catch (e) {
       message.error(String(e))
     }
@@ -206,7 +219,7 @@ function onMenuAction(action: string) {
   else if (action === 'terminal-batch') batchOpen.value = true
   else if (action === 'terminal-close-tab') closeActiveTab()
   else if (action.startsWith('local-')) {
-    void openLocal(action.slice('local-'.length) as 'cmd' | 'powershell' | 'wsl' | 'cygwin')
+    void openLocal(action.slice('local-'.length) as 'cmd' | 'powershell' | 'wsl' | 'gitbash' | 'cygwin')
   } else if (action === 'session-new') openNewSession()
   else if (action === 'session-new-folder') void newSessionFolder()
   else if (action === 'session-import') void importAll()

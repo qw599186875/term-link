@@ -6,11 +6,37 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * ShellInfo 本机 shell 探测结果。
+ */
+export class ShellInfo {
+    "found": boolean;
+    "path"?: string;
+    "version"?: string;
+
+    /** Creates a new ShellInfo instance. */
+    constructor($$source: Partial<ShellInfo> = {}) {
+        if (!("found" in $$source)) {
+            this["found"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ShellInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ShellInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ShellInfo($$parsedSource as Partial<ShellInfo>);
+    }
+}
+
+/**
  * SpawnOption 启动参数。
  */
 export class SpawnOption {
     /**
-     * cmd | powershell | wsl | <可执行路径>
+     * cmd | powershell | wsl | gitbash | <可执行路径>
      */
     "shell": string;
     "distro"?: string;

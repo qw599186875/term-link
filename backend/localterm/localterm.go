@@ -4,6 +4,7 @@ package localterm
 import (
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -12,11 +13,18 @@ import (
 
 // SpawnOption 启动参数。
 type SpawnOption struct {
-	Shell  string `json:"shell"` // cmd | powershell | wsl | <可执行路径>
+	Shell  string `json:"shell"` // cmd | powershell | wsl | gitbash | <可执行路径>
 	Distro string `json:"distro,omitempty"`
 	Cols   int    `json:"cols,omitempty"`
 	Rows   int    `json:"rows,omitempty"`
 	Cwd    string `json:"cwd,omitempty"`
+}
+
+// ShellInfo 本机 shell 探测结果。
+type ShellInfo struct {
+	Found   bool   `json:"found"`
+	Path    string `json:"path,omitempty"`
+	Version string `json:"version,omitempty"`
 }
 
 // platformPty 平台终端抽象。
@@ -72,24 +80,47 @@ func ListWsl() ([]string, error) {
 	return names, nil
 }
 
-func buildCommandLine(opt SpawnOption) string {
-	switch strings.ToLower(opt.Shell) {
-	case "powershell":
-		return "powershell.exe"
-	case "wsl":
-		if opt.Distro != "" {
-			return "wsl.exe -d " + opt.Distro
+func buildCommandLine(opt SpawnOption) (string, error) {
+	shell := strings.TrimSpace(opt.Shell)
+	switch strings.ToLower(shell) {
+	case "", "cmd", "cmd.exe":
+		return "cmd.exe", nil
+	case "powershell", "powershell.exe":
+		return "powershell.exe", nil
+	case "wsl", "wsl.exe":
+		if d := strings.TrimSpace(opt.Distro); d != "" {
+			return "wsl.exe -d " + quoteArg(d), nil
 		}
-		return "wsl.exe"
+		return "wsl.exe", nil
+	case "gitbash", "git-bash":
+		info := DetectGitBash()
+		if !info.Found || info.Path == "" {
+			return "", errors.New("未检测到 Git Bash, 请先安装 Git for Windows 或设置 GIT_BASH 环境变量")
+		}
+		return bashCommandLine(info.Path), nil
 	default:
-		if strings.EqualFold(opt.Shell, "cmd") {
-			return "cmd.exe"
+		base := strings.ToLower(filepath.Base(shell))
+		if base == "bash.exe" || base == "bash" {
+			return bashCommandLine(shell), nil
 		}
-		if opt.Shell != "" {
-			return opt.Shell
-		}
-		return "cmd.exe"
+		return quoteArg(shell), nil
 	}
+}
+
+// bashCommandLine 组装交互式登录 bash 命令行(Git Bash / Cygwin / MSYS2 通用)。
+func bashCommandLine(path string) string {
+	return quoteArg(path) + " --login -i"
+}
+
+// quoteArg Windows 命令行参数引用(仅在含空白时加引号)。
+func quoteArg(s string) string {
+	if s == "" {
+		return `""`
+	}
+	if strings.ContainsAny(s, " \t") {
+		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+	}
+	return s
 }
 
 // Spawn 启动本地终端并开始读循环。
@@ -100,7 +131,12 @@ func (m *Manager) Spawn(id string, opt SpawnOption) error {
 	if opt.Rows <= 0 {
 		opt.Rows = 30
 	}
-	pty, err := platformSpawn(buildCommandLine(opt), opt)
+	cmdLine, err := buildCommandLine(opt)
+	if err != nil {
+		m.emitStatus(id, "error", err.Error(), -1)
+		return err
+	}
+	pty, err := platformSpawn(cmdLine, opt)
 	if err != nil {
 		m.emitStatus(id, "error", err.Error(), -1)
 		return err
@@ -119,7 +155,10 @@ func (m *Manager) Spawn(id string, opt SpawnOption) error {
 				m.emitter.Emit(events.LocalTermData, events.LocalTermDataPayload{TerminalID: id, Data: data})
 			}
 			if rerr != nil {
-				m.closeByID(id)
+				// 进程自然退出: 主动通知前端切到停止态, 避免界面停留在已连接。
+				if m.closeByID(id) {
+					m.emitStatus(id, "exited", "", 0)
+				}
 				return
 			}
 		}
@@ -162,18 +201,23 @@ func (m *Manager) Resize(id string, cols, rows int) error {
 
 // Close 关闭终端。
 func (m *Manager) Close(id string) {
-	m.closeByID(id)
-	m.emitStatus(id, "exited", "", 0)
+	if m.closeByID(id) {
+		m.emitStatus(id, "exited", "", 0)
+	}
 }
 
-func (m *Manager) closeByID(id string) {
+func (m *Manager) closeByID(id string) bool {
 	m.mu.RLock()
 	t := m.sessions[id]
 	m.mu.RUnlock()
 	if t == nil {
-		return
+		return false
 	}
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return false
+	}
 	if t.pty != nil {
 		t.pty.Close()
 		t.pty = nil
@@ -181,6 +225,7 @@ func (m *Manager) closeByID(id string) {
 	t.closed = true
 	t.mu.Unlock()
 	m.remove(id)
+	return true
 }
 
 func (m *Manager) remove(id string) {
