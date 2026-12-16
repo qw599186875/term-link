@@ -8,7 +8,7 @@ import {useDialog, useMessage} from 'naive-ui'
 import {model} from '@/bridge/models'
 import {
   ClipboardSetText, GetSettings, PickLocalDir, PickLocalFile, PickSaveFile, RevealInFolder,
-  SftpDelete, SftpDeleteFast, SftpElevationError, SftpHomeDir, SftpListDir, SftpMkdir, SftpOpenEditorWindow, SftpRename,
+  SftpBeginDragOut, SftpDelete, SftpDeleteFast, SftpElevationError, SftpHomeDir, SftpListDir, SftpMkdir, SftpOpenEditorWindow, SftpRename,
   TransferStart, TransferStartDir, TransferStartTarDownload, TransferStartTarUpload, TransferUploadPaths,
   onSshStatus
 } from '@/bridge'
@@ -491,59 +491,70 @@ function onFilesDropped(ev: Event) {
   void uploadLocalPaths(detail.paths)
 }
 
-/* ---- 下载热区: 在面板内拖动远端条目, 松手后选择本地保存位置 ---- */
-/** 自定义 MIME 只用来标记来源; 不写 text/plain, 避免误拖进终端被粘贴成路径。 */
-const SFTP_DRAG_MIME = 'application/x-termlink-sftp'
-/** 列表中是否有条目正在被拖动(用于点亮热区)。 */
-const dragActive = ref(false)
-/** 指针是否压在热区上。 */
-const zoneHover = ref(false)
-/** 拖动中的条目: 个别 WebView 读不到自定义类型时以此兜底。 */
-const dragEntry = ref<FileEntry | null>(null)
+/* ---- 拖拽下载: 拖动远端条目超过阈值后, 由后端启动 Windows 原生 OLE 拖放拖出到资源管理器/桌面 ---- */
+/** 指针移动超过该距离(px)才判定为拖拽, 避免影响点击选中。 */
+const DRAG_THRESHOLD_PX = 5
 
-function onRowDragStart(ev: DragEvent, e: FileEntry) {
-  if (!ev.dataTransfer) return
-  dragEntry.value = e
-  dragActive.value = true
-  ev.dataTransfer.effectAllowed = 'copy'
-  ev.dataTransfer.setData(SFTP_DRAG_MIME, e.path)
+interface PendingRowDrag {
+  entry: FileEntry
+  x: number
+  y: number
+  pointerId: number
 }
 
-function onRowDragEnd() {
-  dragActive.value = false
-  zoneHover.value = false
-  dragEntry.value = null
+let pendingRowDrag: PendingRowDrag | null = null
+
+function clearPendingRowDrag() {
+  pendingRowDrag = null
+  window.removeEventListener('pointermove', onRowPointerMove)
+  window.removeEventListener('pointerup', cancelPendingRowDrag)
+  window.removeEventListener('pointercancel', cancelPendingRowDrag)
+  window.removeEventListener('blur', cancelPendingRowDrag)
 }
 
-function onZoneDragEnter() {
-  if (dragActive.value) zoneHover.value = true
+function cancelPendingRowDrag() {
+  clearPendingRowDrag()
 }
 
-function onZoneDragLeave(ev: DragEvent) {
-  // 在热区子元素之间移动也会触发 dragleave, 判断 relatedTarget 是否仍在热区内
-  const next = ev.relatedTarget as Node | null
-  const el = ev.currentTarget as HTMLElement | null
-  if (next && el?.contains(next)) return
-  zoneHover.value = false
+/** 行上按下左键: 仅记录起点, 等待移动超过阈值再发起原生拖拽。 */
+function onRowPointerDown(ev: PointerEvent, e: FileEntry) {
+  if (ev.button !== 0 || !connId.value) return
+  clearPendingRowDrag()
+  pendingRowDrag = {entry: e, x: ev.clientX, y: ev.clientY, pointerId: ev.pointerId}
+  window.addEventListener('pointermove', onRowPointerMove)
+  window.addEventListener('pointerup', cancelPendingRowDrag)
+  window.addEventListener('pointercancel', cancelPendingRowDrag)
+  window.addEventListener('blur', cancelPendingRowDrag)
 }
 
-async function onZoneDrop(ev: DragEvent) {
-  const dropped = ev.dataTransfer?.getData(SFTP_DRAG_MIME) || ''
-  const entry = sortedEntries.value.find((x) => x.path === dropped) || dragEntry.value
-  zoneHover.value = false
-  dragActive.value = false
-  dragEntry.value = null
-  if (!entry) return
+function onRowPointerMove(ev: PointerEvent) {
+  const pending = pendingRowDrag
+  if (!pending) return
+  if (ev.pointerId !== pending.pointerId) return
+  const dx = ev.clientX - pending.x
+  const dy = ev.clientY - pending.y
+  if (dx * dx + dy * dy < DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) return
+  const entry = pending.entry
+  clearPendingRowDrag()
+  void beginDragOut(entry)
+}
+
+/** 发起系统原生拖出: 文件/文件夹由后端枚举清单并流式提供 IStream, 松手后落到资源管理器或桌面。 */
+async function beginDragOut(entry: FileEntry) {
+  const cid = connId.value
+  if (!cid) return
   if (entry.isSymlink && entry.linkBroken) {
     showOperationError({
-      title: '下载失败',
+      title: '拖拽下载失败',
       reason: `链接「${entry.name}」的目标不存在, 无法下载`,
       target: entry.path
     })
     return
   }
-  if (entryIsDir(entry)) await downloadFolder(entry)
-  else await downloadEntry(entry)
+  await safeCall(
+    () => SftpBeginDragOut(cid, entry.path, entry.name),
+    '拖拽下载', false, entry.name
+  )
 }
 
 async function downloadEntry(e: FileEntry) {
@@ -973,6 +984,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearPendingRowDrag()
   offSshStatus?.()
   offSshStatus = null
   window.removeEventListener(FILES_DROPPED_EVENT, onFilesDropped)
@@ -1121,14 +1133,12 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
           <div
             v-for="e in sortedEntries"
             :key="e.path"
-            class="group flex items-center border-b border-line/40 py-[3px] text-[11px] hover:bg-white/5"
+            class="group flex select-none items-center border-b border-line/40 py-[3px] text-[11px] hover:bg-white/5"
             :class="selected === e.path ? 'bg-primary/10' : ''"
-            draggable="true"
             @click="selected = e.path"
             @dblclick="openEntry(e)"
             @contextmenu.stop.prevent="ctxMenu($event, e)"
-            @dragstart="onRowDragStart($event, e)"
-            @dragend="onRowDragEnd"
+            @pointerdown="onRowPointerDown($event, e)"
           >
             <div
               class="flex shrink-0 items-center gap-1 px-2"
@@ -1171,17 +1181,13 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
       </div>
     </div>
 
-    <!-- 下载热区: 把上方条目拖到这里, 松手后选择本地保存位置(文件/整目录) -->
+    <!-- 拖拽下载提示: 直接拖动上方文件/文件夹到桌面或资源管理器, 松手即按需流式下载 -->
     <div
-      class="download-zone flex h-[19px] shrink-0 items-center justify-center gap-1 border-t border-line/60 text-[10px] transition-colors"
-      :class="zoneHover ? 'bg-primary/20 text-primary' : dragActive ? 'bg-primary/10 text-primary' : 'text-text-dim'"
-      @dragenter.prevent="onZoneDragEnter"
-      @dragover.prevent="onZoneDragEnter"
-      @dragleave="onZoneDragLeave"
-      @drop.prevent="onZoneDrop"
+      class="download-zone flex h-[19px] shrink-0 items-center justify-center gap-1 border-t border-line/60 text-[10px] text-text-dim"
+      title="拖动文件/文件夹到桌面或资源管理器即可下载(文件夹支持空目录)"
     >
       <Download :size="10"/>
-      <span>{{ zoneHover ? '松开鼠标开始下载' : '拖动文件/文件夹到此处下载' }}</span>
+      <span>拖动文件/文件夹到桌面或资源管理器即可下载</span>
     </div>
 
     <!-- 传输队列(SFTP 文件列表下方, 标题可拖拽调高) -->

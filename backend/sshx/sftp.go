@@ -448,6 +448,19 @@ func (m *ConnManager) SftpListDir(connID, remotePath string) ([]model.FileEntry,
 	return out, nil
 }
 
+// SftpOpenRead 打开远端文件供按需流式读取(拖拽下载 IStream 使用)。
+func (m *ConnManager) SftpOpenRead(connID, remotePath string) (io.ReadSeekCloser, error) {
+	sc, err := m.GetSFTP(connID)
+	if err != nil {
+		return nil, err
+	}
+	f, err := sc.Open(remotePath)
+	if err != nil {
+		return nil, sftpFriendlyError(err)
+	}
+	return f, nil
+}
+
 // SftpReadAt 从 offset 读取 length 字节(供传输/浏览器下载)。
 func (m *ConnManager) SftpReadAt(connID, remotePath string, offset, length int64) ([]byte, error) {
 	sc, err := m.GetSFTP(connID)
