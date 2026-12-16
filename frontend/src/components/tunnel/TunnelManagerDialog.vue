@@ -2,7 +2,7 @@
 import {computed, onBeforeUnmount, reactive, watch} from 'vue'
 import {NButton, useDialog, useMessage} from 'naive-ui'
 import {
-  Copy, Globe, GripVertical, Pencil, Play, Plus, Power, RefreshCw, Trash2
+  Copy, Globe, GripVertical, Pencil, Play, Plus, Power, RefreshCw, Trash2, Zap
 } from 'lucide-vue-next'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import TunnelEditDialog from './TunnelEditDialog.vue'
@@ -22,6 +22,7 @@ const message = useMessage()
 const dialog = useDialog()
 
 const edit = reactive<{show: boolean; item: TunnelConfig | null}>({show: false, item: null})
+const flagBusy = reactive<Record<string, boolean>>({})
 let timer: number | undefined
 
 const typeText: Record<string, string> = {
@@ -126,6 +127,21 @@ async function toggleT(t: TunnelConfig) {
   }
 }
 
+/** 操作列快捷切换自动启动/自动重连。 */
+async function toggleFlag(t: TunnelConfig, key: 'autoStart' | 'autoReconnect') {
+  const busyKey = `${t.id}:${key}`
+  if (flagBusy[busyKey]) return
+  flagBusy[busyKey] = true
+  try {
+    await tunnel.updateFlags(t, {[key]: !t[key]})
+    await tunnel.refreshStates()
+  } catch (e) {
+    message.error(String(e))
+  } finally {
+    flagBusy[busyKey] = false
+  }
+}
+
 // ---- 拖动排序 ----
 function startDrag(t: TunnelConfig, ev: PointerEvent) {
   startPointerDrag(ev, {type: 'tunnel', id: t.id, label: t.name})
@@ -207,7 +223,7 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
 
     <!-- 隧道列表(表格布局, MobaXterm 风格) -->
     <div class="overflow-x-auto rounded border border-line/60">
-      <div class="min-w-[900px]">
+      <div class="min-w-[930px]">
         <!-- 表头 -->
         <div class="tunnel-grid border-b border-line bg-raised/60 px-2 py-1.5 text-[11px] font-semibold text-text-sub">
           <span></span>
@@ -309,6 +325,24 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
               >
                 <component :is="tunnel.states[t.id]?.running ? Power : Play" :size="12"/>
               </button>
+              <button
+                class="icon-btn"
+                :class="t.autoStart ? 'icon-btn-on' : ''"
+                :disabled="flagBusy[`${t.id}:autoStart`]"
+                :title="t.autoStart ? '自动启动：已开启（点击关闭）' : '自动启动：已关闭（点击开启）'"
+                @click="toggleFlag(t, 'autoStart')"
+              >
+                <Zap :size="12"/>
+              </button>
+              <button
+                class="icon-btn"
+                :class="t.autoReconnect ? 'icon-btn-on' : ''"
+                :disabled="flagBusy[`${t.id}:autoReconnect`]"
+                :title="t.autoReconnect ? '自动重连：已开启（点击关闭）' : '自动重连：已关闭（点击开启）'"
+                @click="toggleFlag(t, 'autoReconnect')"
+              >
+                <RefreshCw :size="12"/>
+              </button>
               <button class="icon-btn" title="复制隧道" @click="duplicate(t)">
                 <Copy :size="12"/>
               </button>
@@ -337,7 +371,7 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
 <style scoped>
 .tunnel-grid {
   display: grid;
-  grid-template-columns: 14px 10px minmax(108px, 1.1fr) 72px minmax(118px, 1.05fr) minmax(140px, 1.25fr) minmax(128px, 1.1fr) minmax(90px, 0.85fr) 108px;
+  grid-template-columns: 14px 10px minmax(108px, 1.1fr) 72px minmax(118px, 1.05fr) minmax(140px, 1.25fr) minmax(128px, 1.1fr) minmax(90px, 0.85fr) 144px;
   column-gap: 6px;
 }
 .tunnel-row {
@@ -372,6 +406,15 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
 }
 .icon-btn:hover {
   background: rgb(var(--tl-primary-rgb) / 0.15);
+  color: var(--tl-primary);
+}
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.icon-btn-on,
+.icon-btn-on:hover {
+  background: rgb(var(--tl-primary-rgb) / 0.16);
   color: var(--tl-primary);
 }
 </style>

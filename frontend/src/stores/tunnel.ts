@@ -28,6 +28,31 @@ export const useTunnelStore = defineStore('tunnel', () => {
     await loadConfig()
   }
 
+  /** 仅更新隧道的自动启动/自动重连开关, 其余配置保持不变。 */
+  async function updateFlags(item: TunnelConfig, patch: Partial<Pick<TunnelConfig, 'autoStart' | 'autoReconnect'>>) {
+    const payload = new model.TunnelConfig({
+      id: item.id,
+      name: item.name,
+      tunnelType: item.tunnelType,
+      sshSessionId: item.sshSessionId,
+      localHost: item.localHost,
+      localPort: item.localPort,
+      remoteHost: item.remoteHost,
+      remotePort: item.remotePort,
+      autoStart: item.autoStart,
+      autoReconnect: item.autoReconnect,
+      reconnectInterval: item.reconnectInterval,
+      active: item.active,
+      proxyRules: item.proxyRules,
+      proxyDefaultAction: item.proxyDefaultAction,
+      sortOrder: item.sortOrder,
+      createdAt: item.createdAt,
+      updatedAt: new Date().toISOString(),
+      ...patch
+    })
+    await save(payload, false)
+  }
+
   async function remove(id: string) {
     await TunnelDelete(id)
     await loadConfig()
@@ -83,6 +108,6 @@ export const useTunnelStore = defineStore('tunnel', () => {
 
   return {
     list, states, ready, runningCount,
-    loadConfig, save, remove, duplicate, reorder, refreshStates, toggle, startAll, stopAll
+    loadConfig, save, updateFlags, remove, duplicate, reorder, refreshStates, toggle, startAll, stopAll
   }
 })
