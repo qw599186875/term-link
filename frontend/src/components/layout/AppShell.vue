@@ -10,6 +10,7 @@ import StatusBar from './StatusBar.vue'
 import WelcomeView from '@/views/WelcomeView.vue'
 import TabArea from '@/components/tab/TabArea.vue'
 import BatchExecuteDialog from '@/components/tab/BatchExecuteDialog.vue'
+import MultiExecDialog from '@/components/multi/MultiExecDialog.vue'
 import SessionEditDialog from '@/components/session/SessionEditDialog.vue'
 import TransferDrawer from '@/components/transfer/TransferDrawer.vue'
 import TunnelManagerDialog from '@/components/tunnel/TunnelManagerDialog.vue'
@@ -27,14 +28,16 @@ import {useUiStore} from '@/stores/ui'
 import {useCredentialStore} from '@/stores/credential'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
+import {useMultiExecStore} from '@/stores/multiExec'
 import {useTransferStore} from '@/stores/transfer'
 import {useCryptoStore} from '@/stores/crypto'
 import {CryptoAutoUnlock} from '@/bridge'
 import {reconcileFolderPaths} from '@/utils/tree'
 import {promptForInput} from '@/utils/prompt'
 import {matchShortcut} from '@/utils/shortcuts'
-import {hasOpenModal, isEditingFocus} from '@/utils/focusGuard'
+import {hasOpenModal, isEditingFocus, isTypingFocus} from '@/utils/focusGuard'
 import {useTabClose} from '@/composables/useTabClose'
+import {useMultiPaste} from '@/composables/useMultiPaste'
 import {registerTarget} from '@/utils/transient'
 import {uid} from '@/utils/uid'
 import {model} from '@/bridge/models'
@@ -45,6 +48,8 @@ type Folder = model.SessionFolder
 const ui = useUiStore()
 const session = useSessionStore()
 const tabStore = useTabStore()
+const multi = useMultiExecStore()
+const {pasteToGroup: pasteToMultiGroup} = useMultiPaste()
 const transfer = useTransferStore()
 const cryptoStore = useCryptoStore()
 const credentialStore = useCredentialStore()
@@ -57,6 +62,7 @@ const newSessionOpen = ref(false)
 const quickOpen = ref(false)
 const editSession = ref<Session | null>(null)
 const batchOpen = ref(false)
+const multiDialogOpen = ref(false)
 const tunnelOpen = ref(false)
 const netOpen = ref(false)
 const monitorOpen = ref(false)
@@ -209,14 +215,27 @@ function onDataDirChanged() {
 
 /** 关闭当前标签: 走统一入口, 有活动连接时二次确认, 避免误断会话。 */
 function closeActiveTab() {
+  if (multi.active) {
+    message.info('当前处于多窗口批量执行模式, 请先退出多窗口批量执行模式再关闭标签')
+    return
+  }
   const key = tabStore.activeKey
   if (!key) return message.info('当前没有打开的标签')
   closeTabWithConfirm(key)
 }
 
+function openMultiExecDialog() {
+  if (multi.active) {
+    message.info('已在多窗口批量执行模式, 请先退出多窗口批量执行模式再重新选择窗口')
+    return
+  }
+  multiDialogOpen.value = true
+}
+
 function onMenuAction(action: string) {
   if (action === 'terminal-new-ssh') openNewSession()
   else if (action === 'terminal-batch') batchOpen.value = true
+  else if (action === 'terminal-multiexec') openMultiExecDialog()
   else if (action === 'terminal-close-tab') closeActiveTab()
   else if (action.startsWith('local-')) {
     void openLocal(action.slice('local-'.length) as 'cmd' | 'powershell' | 'wsl' | 'gitbash' | 'cygwin')
@@ -270,6 +289,21 @@ function onGlobalKey(ev: KeyboardEvent) {
   if (action === 'app-quit') {
     ev.preventDefault()
     requestQuit()
+    return
+  }
+  // 多窗口批量执行: 多重粘贴在多窗口模式下即使焦点在终端内也要响应; 输入框/弹窗内除外。
+  if (action === 'terminal-multi-paste') {
+    if (!multi.active || hasOpenModal()) return
+    const inXterm = ev.target instanceof Element && ev.target.closest('.xterm') !== null
+    if (!inXterm && isTypingFocus(ev.target)) return
+    ev.preventDefault()
+    void pasteToMultiGroup()
+    return
+  }
+  // 多窗口模式下标签栏已隐藏, 拦截关闭标签快捷键避免误关隐藏标签。
+  if (multi.active && action === 'terminal-close-tab') {
+    ev.preventDefault()
+    message.info('当前处于多窗口批量执行模式, 请先退出多窗口批量执行模式再关闭标签')
     return
   }
   if (isEditingFocus(ev.target) || hasOpenModal()) return
@@ -328,6 +362,7 @@ onBeforeUnmount(() => {
     <CryptoGate/>
     <CryptoSetupDialog v-model:show="cryptoSetupOpen"/>
     <BatchExecuteDialog v-model:show="batchOpen"/>
+    <MultiExecDialog v-model:show="multiDialogOpen"/>
     <TunnelManagerDialog v-model:show="tunnelOpen"/>
     <NetToolsDialog v-model:show="netOpen"/>
     <MonitorDialog v-model:show="monitorOpen"/>

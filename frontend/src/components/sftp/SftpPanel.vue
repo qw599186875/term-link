@@ -66,6 +66,8 @@ async function safeCall<T>(fn: () => Promise<T>, actionLabel: string, silent = f
 const pathBuf = ref('/')
 const loading = ref(false)
 const selected = ref<string | null>(null)
+/** `..` 行选中态: 与普通目录一致, 单击选中、双击返回上一级。 */
+const parentSelected = ref(false)
 const bookmarks = ref<PathBookmark[]>([])
 const menuRef = ref<InstanceType<typeof ContextMenu> | null>()
 const showTransfers = ref(true)
@@ -263,6 +265,7 @@ async function load(dir?: string, silent = false): Promise<boolean> {
   }
   loading.value = true
   selected.value = null
+  parentSelected.value = false
   try {
     const data = await safeCall(() => SftpListDir(connId.value, path.value), '列目录', silent, path.value)
     if (data) {
@@ -383,7 +386,10 @@ async function openLinkTarget(e: FileEntry) {
   if (!e.linkTarget) return
   if (e.linkBroken) return message.warning('链接目标不存在')
   if (e.linkIsDir) await load(e.linkTarget)
-  else selected.value = e.path
+  else {
+    selected.value = e.path
+    parentSelected.value = false
+  }
 }
 
 function copyLinkTarget(e: FileEntry) {
@@ -955,6 +961,7 @@ function toggleBookmark(entry: FileEntry) {
 function ctxMenu(e: MouseEvent, entry: FileEntry) {
   e.preventDefault()
   selected.value = entry.path
+  parentSelected.value = false
   const items: MenuItem[] = []
   if (entry.isSymlink) {
     if (entry.linkIsDir && !entry.linkBroken) {
@@ -1310,14 +1317,15 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
           </div>
         </div>
 
-        <!-- 上级目录: 固定首行, 根目录不显示; 独立于 sortedEntries, 不参与排序/拖拽/右键/选中 -->
+        <!-- 上级目录: 固定首行, 根目录不显示; 独立于 sortedEntries, 不参与排序/拖拽/右键 -->
         <div
           v-if="connId && path !== '/'"
           class="sftp-drop-row flex cursor-pointer items-center border-b border-line/40 py-[3px] text-[11px] hover:bg-white/5"
-          title="返回上一级(可拖入此移动到此目录)"
+          :class="parentSelected ? 'bg-primary/10' : ''"
+          title="双击返回上一级(可拖入此移动到此目录)"
           :data-sftp-drop="parentOf(path) || '/'"
-          @click="goUp"
-          @dblclick.stop
+          @click="selected = null; parentSelected = true"
+          @dblclick.stop="goUp"
           @contextmenu.stop.prevent
         >
           <div class="flex shrink-0 items-center gap-1 px-2" :style="{width: colWidth.name + 'px'}">
@@ -1338,7 +1346,7 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
             :class="[selected === e.path ? 'bg-primary/10' : '', canDropInto(e) ? 'sftp-drop-row' : '']"
             :data-sftp-drop="canDropInto(e) ? e.path : null"
             :title="canDropInto(e) ? '可拖入此文件夹移动' : undefined"
-            @click="selected = e.path"
+            @click="parentSelected = false; selected = e.path"
             @dblclick="openEntry(e)"
             @contextmenu.stop.prevent="ctxMenu($event, e)"
             @pointerdown="onRowPointerDown($event, e)"

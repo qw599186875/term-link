@@ -52,15 +52,19 @@ import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import CompletionLayer from '@/components/terminal/CompletionLayer.vue'
 import GhostSuggestion from '@/components/terminal/GhostSuggestion.vue'
 import {useTerminalCompletions} from '@/composables/useTerminalCompletions'
+import {useMultiExecStore} from '@/stores/multiExec'
+import {useMultiPaste} from '@/composables/useMultiPaste'
 import {bufferToText} from '@/utils/terminalBuffer'
 
-const props = defineProps<{pane: TabPane; active: boolean}>()
+const props = defineProps<{pane: TabPane; active: boolean; hideSidePanel?: boolean}>()
 
 const sessionStore = useSessionStore()
 const tabStore = useTabStore()
 const macroRec = useMacroStore()
 const monitorStore = useMonitorStore()
 const ui = useUiStore()
+const multi = useMultiExecStore()
+const {pasteToGroup: pasteToMultiGroup} = useMultiPaste()
 /** 监控采集间隔(秒), 取自全局设置, 仅用于按钮提示文案。 */
 const monitorIntervalSecs = computed(() => Number(ui.settings?.monitorInterval) || 3)
 const message = useMessage()
@@ -148,6 +152,12 @@ function engine(): 'ssh' | 'telnet' | 'serial' | 'local' {
   return 'ssh'
 }
 
+/** 终端内指针按下: 记录最近交互窗格, 多窗口模式下同时更新同步焦点。 */
+function onPanePointerDown() {
+  setActiveTermPane(connId)
+  multi.setFocused(connId)
+}
+
 function patchStatus(s: typeof state.value) {
   tabStore.patchPane(connId, {status: s})
 }
@@ -168,6 +178,9 @@ function sendInput(d: string) {
   macroRec.capture(d)
   noteInput(d)
   sendRaw(d)
+  // 多窗口批量执行: 当前窗口的原始输入转发到同组未排除窗口
+  if (multi.active) multi.setFocused(connId)
+  multi.dispatchInput(connId, d)
   // 输入后光标右移, 触发内联建议重新定位
   ghostTick.value++
 }
@@ -666,6 +679,21 @@ function openTermMenu(ev: MouseEvent) {
     {divider: true},
     {label: '保存输出到文件…', icon: Save, onClick: () => void saveOutput()}
   ]
+  if (multi.active) {
+    items.push(
+      {divider: true},
+      {
+        label: '多重粘贴到同组窗口',
+        icon: ClipboardPaste,
+        shortcut: 'Ctrl+Shift+Insert',
+        onClick: () => {
+          multi.setFocused(connId)
+          void pasteToMultiGroup()
+        }
+      },
+      {label: '退出多窗口批量执行', icon: X, onClick: () => multi.exit()}
+    )
+  }
   if (stopped) {
     items.push({divider: true}, {label: '重新连接', icon: RotateCw, onClick: () => void retry()})
   }
@@ -688,6 +716,15 @@ function onTermKey(ev: KeyboardEvent): boolean {
   if (ev.type === 'keydown' && ev.key === 'ArrowRight' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey) {
     if (acceptGhost()) {
       ev.preventDefault()
+      return false
+    }
+  }
+  if (ev.type === 'keydown' && ev.ctrlKey && ev.shiftKey && !ev.altKey
+    && (ev.code === 'Insert' || ev.key === 'Insert')) {
+    if (multi.active) {
+      ev.preventDefault()
+      multi.setFocused(connId)
+      void pasteToMultiGroup()
       return false
     }
   }
@@ -955,7 +992,7 @@ if (typeof ResizeObserver !== 'undefined') {
   <!-- 纵向: 上(终端+右侧栏) + 下(可选的简版监控条), 监控条挤压终端高度由 ResizeObserver 自动 fit -->
   <div
     class="relative flex h-full w-full flex-col overflow-hidden bg-term-bg"
-    @pointerdown.capture="setActiveTermPane(connId)"
+    @pointerdown.capture="onPanePointerDown"
   >
     <div class="relative flex min-h-0 flex-1 flex-row overflow-hidden">
       <!-- 终端主体 -->
@@ -1088,7 +1125,7 @@ if (typeof ResizeObserver !== 'undefined') {
     </div>
 
       <!-- 右侧分栏(SFTP/快速/AI) — 仅 SSH 显示 -->
-      <SshSidePanel v-if="engine() === 'ssh'" :session-id="groupId" :conn-id="connId"/>
+      <SshSidePanel v-show="engine() === 'ssh' && !props.hideSidePanel" :session-id="groupId" :conn-id="connId"/>
     </div>
 
     <!-- 底部简版监控条(仅 SSH 开启后显示) -->

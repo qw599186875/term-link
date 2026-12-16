@@ -6,17 +6,99 @@ import {
 } from 'lucide-vue-next'
 import {NModal, NButton, useMessage} from 'naive-ui'
 import {useTabStore} from '@/stores/tab'
-import type {TabItem} from '@/stores/tab'
+import type {TabItem, TabPane} from '@/stores/tab'
+import {useMultiExecStore} from '@/stores/multiExec'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import PaneView from '@/components/tab/PaneView.vue'
+import MultiExecToolbar from '@/components/multi/MultiExecToolbar.vue'
+import MultiPaneFooter from '@/components/multi/MultiPaneFooter.vue'
+import {cellStyle} from '@/utils/multiLayout'
 import {promptForInput} from '@/utils/prompt'
 import {useTabClose} from '@/composables/useTabClose'
 
 const tabStore = useTabStore()
+const multi = useMultiExecStore()
 const {closeTab: closeTabWithConfirm, closeTabs} = useTabClose()
 const menuRef = ref<InstanceType<typeof ContextMenu>>()
 const message = useMessage()
+
+interface PaneRenderItem {
+  pane: TabPane
+  tabKey: string
+  visible: boolean
+  active: boolean
+  hideSidePanel: boolean
+  focused: boolean
+  style: Record<string, string>
+}
+
+/** 普通标签内单窗格几何: 水平/垂直分屏均分, 单窗格铺满。 */
+function normalPaneStyle(t: TabItem, idx: number): Record<string, string> {
+  const n = Math.max(1, t.panes.length)
+  if (t.splitDir === 'h' && n > 1) {
+    return {left: `${(idx * 100) / n}%`, top: '0%', width: `${100 / n}%`, height: '100%'}
+  }
+  if (t.splitDir === 'v' && n > 1) {
+    return {left: '0%', top: `${(idx * 100) / n}%`, width: '100%', height: `${100 / n}%`}
+  }
+  return {left: '0%', top: '0%', width: '100%', height: '100%'}
+}
+
+/**
+ * 全部标签的窗格始终在同一层级按 pane.id 常驻渲染,
+ * 仅切换绝对定位几何/可见性, 进入或退出多窗口模式不会卸载 TerminalView。
+ */
+const paneItems = computed<PaneRenderItem[]>(() => {
+  const items: PaneRenderItem[] = []
+  const multiActive = multi.active
+  const selectedIndex = new Map<string, number>()
+  if (multiActive) {
+    multi.selectedPanes.forEach((p, i) => selectedIndex.set(p.id, i))
+  }
+  for (const t of tabStore.tabs) {
+    const tabActive = t.key === tabStore.activeKey
+    t.panes.forEach((p, idx) => {
+      if (multiActive) {
+        const gi = selectedIndex.get(p.id)
+        if (gi !== undefined) {
+          items.push({
+            pane: p,
+            tabKey: t.key,
+            visible: true,
+            active: true,
+            hideSidePanel: true,
+            focused: multi.focusedPaneId === p.id,
+            style: cellStyle(multi.grid.cells[gi])
+          })
+        } else {
+          items.push({
+            pane: p,
+            tabKey: t.key,
+            visible: false,
+            active: false,
+            hideSidePanel: true,
+            focused: false,
+            style: normalPaneStyle(t, idx)
+          })
+        }
+        return
+      }
+      const paneVisible = tabActive && (t.splitDir !== 'none' || idx === 0)
+      const paneActive = tabActive && (t.splitDir !== 'none' || idx === 0)
+      items.push({
+        pane: p,
+        tabKey: t.key,
+        visible: paneVisible,
+        active: paneActive,
+        hideSidePanel: false,
+        focused: false,
+        style: normalPaneStyle(t, idx)
+      })
+    })
+  }
+  return items
+})
 
 const activeTab = computed<TabItem | undefined>(() =>
   tabStore.tabs.find((t) => t.key === tabStore.activeKey)
@@ -139,8 +221,9 @@ function tabContext(e: MouseEvent, t: TabItem) {
 
 <template>
   <div class="flex h-full w-full flex-col">
-    <!-- 标签栏 -->
-    <div class="flex h-[32px] shrink-0 items-center border-b border-line bg-panel pl-1">
+    <!-- 顶部栏: 多窗口模式显示批量执行工具栏, 普通模式显示标签栏 -->
+    <MultiExecToolbar v-if="multi.active"/>
+    <div v-else class="flex h-[32px] shrink-0 items-center border-b border-line bg-panel pl-1">
       <div class="flex h-full min-w-0 flex-1 items-end overflow-x-auto">
         <button
           v-for="t in tabStore.tabs"
@@ -172,43 +255,23 @@ function tabContext(e: MouseEvent, t: TabItem) {
       </div>
     </div>
 
-    <!-- 窗格区: 所有标签常驻挂载, 仅激活标签可见, 保活远程会话 -->
+    <!-- 窗格区: 所有标签的窗格常驻挂载于同一层, 仅切换几何与可见性, 保活远程会话 -->
     <div class="relative min-h-0 flex-1 overflow-hidden bg-term-bg">
-      <template v-for="t in tabStore.tabs" :key="t.key">
-        <div
-          v-if="t.splitDir === 'h' && t.panes.length > 1"
-          class="absolute inset-0 flex"
-          :class="t.key === tabStore.activeKey ? '' : 'invisible'"
-        >
-          <div
-            v-for="p in t.panes"
-            :key="p.id"
-            class="h-full flex-1 overflow-hidden border-r border-line/50 last:border-r-0"
-          >
-            <PaneView :pane="p" :active="t.key === tabStore.activeKey"/>
-          </div>
+      <div
+        v-for="it in paneItems"
+        :key="it.pane.id"
+        class="absolute flex flex-col overflow-hidden border border-line/40"
+        :class="[
+          it.visible ? '' : 'invisible pointer-events-none',
+          multi.active && it.focused ? 'z-[1] ring-1 ring-inset ring-primary' : ''
+        ]"
+        :style="it.style"
+      >
+        <div class="min-h-0 flex-1 overflow-hidden">
+          <PaneView :pane="it.pane" :active="it.active" :hide-side-panel="it.hideSidePanel"/>
         </div>
-        <div
-          v-else-if="t.splitDir === 'v' && t.panes.length > 1"
-          class="absolute inset-0 flex flex-col"
-          :class="t.key === tabStore.activeKey ? '' : 'invisible'"
-        >
-          <div
-            v-for="p in t.panes"
-            :key="p.id"
-            class="w-full flex-1 overflow-hidden border-b border-line/50 last:border-b-0"
-          >
-            <PaneView :pane="p" :active="t.key === tabStore.activeKey"/>
-          </div>
-        </div>
-        <div
-          v-else
-          class="absolute inset-0"
-          :class="t.key === tabStore.activeKey ? '' : 'invisible'"
-        >
-          <PaneView :pane="t.panes[0]" :active="t.key === tabStore.activeKey"/>
-        </div>
-      </template>
+        <MultiPaneFooter v-if="multi.active" :pane="it.pane" :focused="it.focused"/>
+      </div>
     </div>
     <ContextMenu ref="menuRef"/>
 

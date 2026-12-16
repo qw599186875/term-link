@@ -9,6 +9,7 @@ export interface AppShortcut {
   /** 菜单栏展示文案, 同时用于提示。 */
   label: string
   ctrl?: boolean
+  shift?: boolean
   alt?: boolean
   /** 单键(小写或 F1-F12), 匹配时统一转小写比较。 */
   key: string
@@ -18,6 +19,8 @@ export interface AppShortcut {
 export const APP_SHORTCUTS: readonly AppShortcut[] = [
   {action: 'terminal-new-ssh', label: 'Ctrl+T', ctrl: true, key: 't'},
   {action: 'terminal-close-tab', label: 'Ctrl+W', ctrl: true, key: 'w'},
+  {action: 'terminal-multiexec', label: 'Ctrl+Shift+M', ctrl: true, shift: true, key: 'm'},
+  {action: 'terminal-multi-paste', label: 'Ctrl+Shift+Insert', ctrl: true, shift: true, key: 'insert'},
   {action: 'session-new', label: 'Ctrl+N', ctrl: true, key: 'n'},
   {action: 'session-quick', label: 'Ctrl+K', ctrl: true, key: 'k'},
   {action: 'view-toggle-left', label: 'Ctrl+B', ctrl: true, key: 'b'},
@@ -31,15 +34,17 @@ export function shortcutHint(action: string): string {
 
 /**
  * 把键盘事件匹配为 action key, 未命中返回空串。
- * 只认 Ctrl(Windows 下 Meta 等价)与 Alt, 带 Shift 的组合一律不匹配。
+ * 只认 Ctrl(Windows 下 Meta 等价)与 Alt; Shift 按注册项精确匹配。
  */
 export function matchShortcut(ev: KeyboardEvent): string {
-  if (ev.isComposing || ev.shiftKey) return ''
+  if (ev.isComposing) return ''
   const ctrl = ev.ctrlKey || ev.metaKey
+  const shift = ev.shiftKey
   const key = ev.key.toLowerCase()
   for (const s of APP_SHORTCUTS) {
     if (!!s.ctrl !== ctrl) continue
     if (!!s.alt !== ev.altKey) continue
+    if (!!s.shift !== shift) continue
     if (s.key.toLowerCase() !== key) continue
     return s.action
   }

@@ -8,7 +8,7 @@ import ExternalEditPane from '@/components/editor/ExternalEditPane.vue'
 import ExternalPaneView from '@/components/tab/ExternalPaneView.vue'
 import type {TabPane} from '@/stores/tab'
 
-const props = defineProps<{pane: TabPane; active: boolean}>()
+const props = defineProps<{pane: TabPane; active: boolean; hideSidePanel?: boolean}>()
 
 /** 窗格视图类型: term=终端族 | sftp/ftp/rdp=专有视图 | editor=远程编辑器 | ext=外部/待接入 */
 const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'editor' | 'ext'>(() => {
@@ -28,7 +28,7 @@ const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'editor' | 'ext'>(() => 
 </script>
 
 <template>
-  <TerminalView v-if="view === 'term'" :pane="pane" :active="active"/>
+  <TerminalView v-if="view === 'term'" :pane="pane" :active="active" :hide-side-panel="props.hideSidePanel"/>
   <SftpPanel v-else-if="view === 'sftp'" :session-id="pane.sessionId || ''" :conn-id="pane.connectionId"/>
   <ExternalEditPane v-else-if="view === 'editor'" :pane="pane"/>
   <FtpView v-else-if="view === 'ftp'" :pane="pane"/>
