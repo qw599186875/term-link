@@ -26,6 +26,7 @@ import {
 import {nowISO, uid} from '@/utils/uid'
 import {protocolMeta} from '@/utils/protocol'
 import {promptForInput} from '@/utils/prompt'
+import {startPointerDrag, type DropDetail} from '@/utils/pointerDrag'
 
 type Session = model.SessionConfig
 type Folder = model.SessionFolder
@@ -49,7 +50,6 @@ const menuRef = ref<InstanceType<typeof ContextMenu>>()
 const expanded = ref<Record<string, boolean>>({})
 const selected = ref('')
 const filter = ref('')
-const dropTarget = ref('')
 const clipboard = ref<{kind: 'session' | 'folder'; id: string} | null>(null)
 
 interface Row {
@@ -110,10 +110,6 @@ const rows = computed<Row[]>(() => {
 function toggle(row: Row) {
   if (row.kind !== 'folder' || !row.folder) return
   expanded.value[row.id] = expanded.value[row.id] !== true
-}
-
-function setExpanded(row: Row, open: boolean) {
-  if (row.kind === 'folder') expanded.value[row.id] = open
 }
 
 // ---- 打开/编辑 ----
@@ -394,17 +390,22 @@ function onSaved() {
 }
 
 // ---- 拖拽 ----
-function onDragStart(row: Row, ev: DragEvent) {
-  ev.dataTransfer?.setData('text/x-tl', `${row.kind}:${row.id}`)
-  ev.dataTransfer!.effectAllowed = 'move'
+function onRowPointerDown(row: Row, ev: PointerEvent) {
+  startPointerDrag(ev, {
+    type: row.kind === 'folder' ? 'session-folder' : 'session',
+    id: row.id,
+    label: row.name
+  })
 }
 
-async function onDropInto(folderId: string, ev: DragEvent) {
-  ev.preventDefault()
-  ev.stopPropagation()
-  const raw = ev.dataTransfer?.getData('text/x-tl')
-  if (!raw) return
-  const [kind, id] = raw.split(':')
+async function onDropInto(folderId: string, ev: Event) {
+  const detail = (ev as CustomEvent<DropDetail>).detail
+  const payload = detail?.payload
+  if (!payload) return
+  const id = typeof payload.id === 'string' ? payload.id : ''
+  if (!id) return
+  const kind = payload.type === 'session' ? 'session' : payload.type === 'session-folder' ? 'folder' : ''
+  if (!kind) return
   if (kind === 'session') {
     const list = (sessionStore.sessions as Session[]).map((s) =>
       s.id === id ? model.SessionConfig.createFrom({...s, parentFolderId: folderId || undefined}) : s
@@ -412,7 +413,7 @@ async function onDropInto(folderId: string, ev: DragEvent) {
     const paths = deriveFolderPaths(sessionStore.folders as Folder[])
     await SaveSessions(reconcileLeafPaths(list, paths))
     void sessionStore.refreshSessions()
-  } else if (kind === 'folder') {
+  } else {
     if (id === folderId || collectSubtreeIds(sessionStore.folders as Folder[], id).has(folderId)) return
     const list = (sessionStore.folders as Folder[]).map((f) =>
       f.id === id ? {...f, parentFolderId: folderId || undefined} : f
@@ -489,9 +490,11 @@ async function onDropInto(folderId: string, ev: DragEvent) {
           class="group flex cursor-pointer items-center gap-1 rounded px-1 py-[2px] text-xs"
           :class="selected === row.id ? 'bg-primary/10' : 'hover:bg-white/5'"
           :style="{marginLeft: `${row.depth * 14}px`}"
-          :draggable="true"
+          data-tl-drop="session-folder"
+          data-tl-drop-accept="session,session-folder"
+          @pointerdown="onRowPointerDown(row, $event)"
           @click="selected = row.id"
-          @dragstart="onDragStart(row, $event)"
+          @tl-drop="onDropInto(row.id, $event)"
           @contextmenu.stop.prevent="ctx($event, row)"
         >
           <span
@@ -521,10 +524,9 @@ async function onDropInto(folderId: string, ev: DragEvent) {
           class="group flex cursor-pointer items-center gap-1.5 rounded px-1 py-[2px] text-xs"
           :class="selected === row.id ? 'bg-primary/10' : 'hover:bg-white/5'"
           :style="{marginLeft: `${row.depth * 14 + 16}px`}"
-          :draggable="true"
+          @pointerdown="onRowPointerDown(row, $event)"
           @click="selected = row.id"
           @dblclick="connect(row.id)"
-          @dragstart="onDragStart(row, $event)"
           @contextmenu.stop.prevent="ctx($event, row)"
         >
           <span
@@ -544,18 +546,11 @@ async function onDropInto(folderId: string, ev: DragEvent) {
             @click.stop="void sessionStore.toggleStar('session', row.id)"
           />
         </div>
-        <!-- 文件夹: 作为"移入其中"的放置目标, 悬停时高亮落点线 -->
+        <!-- 文件夹行下方保留间距 -->
         <div
           v-if="row.kind === 'folder'"
-          class="h-[5px] w-full rounded transition-all"
-          :class="dropTarget === row.id
-            ? 'bg-primary/80 scale-y-150'
-            : 'opacity-0 hover:opacity-100'"
+          class="h-[5px] w-full"
           :style="{marginLeft: `${row.depth * 14 + 16}px`}"
-          @dragenter.prevent="dropTarget = row.id"
-          @dragleave="dropTarget = ''"
-          @dragover.prevent="setExpanded(row, true); dropTarget = row.id"
-          @drop.prevent="onDropInto(row.id, $event); dropTarget = ''"
         />
       </div>
 
@@ -565,14 +560,11 @@ async function onDropInto(folderId: string, ev: DragEvent) {
       <!-- 根放置区 -->
       <div
         class="mt-1 flex h-7 items-center justify-center rounded border border-dashed text-[11px] transition-colors"
-        :class="dropTarget === '__root__'
-          ? 'border-primary/70 bg-primary/10 text-primary'
-          : 'border-line text-text-dim hover:border-primary/40 hover:text-text-sub'"
+        :class="'border-line text-text-dim hover:border-primary/40 hover:text-text-sub'"
         :style="{display: rows.length ? 'flex' : 'none'}"
-        @dragenter.prevent="dropTarget = '__root__'"
-        @dragleave="dropTarget = ''"
-        @dragover.prevent
-        @drop.prevent="onDropInto('', $event); dropTarget = ''"
+        data-tl-drop="session-root"
+        data-tl-drop-accept="session,session-folder"
+        @tl-drop="onDropInto('', $event)"
       >
         拖放到根目录
       </div>

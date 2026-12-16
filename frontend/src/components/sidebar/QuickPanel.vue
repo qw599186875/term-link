@@ -256,8 +256,10 @@ function removeItem(l: LeafLike) {
   setItems(items.value.filter((x) => x.id !== l.id))
 }
 
-function moveLeaf(id: string, folderPath: string) {
+function moveLeaf(id: string, folderPath: string): boolean {
+  if (!items.value.some((x) => x.id === id)) return false
   setItems(items.value.map((x) => (x.id === id ? {...x, folderPath: folderPath || ''} : x)))
+  return true
 }
 
 /** 引用型条目是否已存在(避免重复添加)。 */
@@ -369,18 +371,11 @@ function confirmPick() {
   pick.show = false
 }
 
-/* ---- 拖入: 左侧命令/宏/笔记树使用 application/x-tl-tree, 按 id 反查来源 ---- */
-function onDropPayload(ev: DragEvent) {
-  let raw: {k?: string; id?: string} | null = null
-  try {
-    raw = JSON.parse(ev.dataTransfer?.getData('application/x-tl-tree') || 'null')
-  } catch {
-    raw = null
-  }
-  if (!raw || raw.k !== 'l' || !raw.id) {
-    if (raw && raw.k === 'f') message.info('文件夹不能拖入快速面板, 请拖入具体条目')
-    return
-  }
+/* ---- 拖入: 左侧命令/宏/笔记树拖出 tree-leaf 负载, 按 id 反查来源 ---- */
+function onDropPayload(ev: Event) {
+  const detail = (ev as CustomEvent<{payload?: {type?: string; id?: unknown}}>).detail
+  const raw = detail?.payload
+  if (!raw || raw.type !== 'tree-leaf' || typeof raw.id !== 'string' || !raw.id) return
   const id = raw.id
   // 面板内部拖动已由 ContentTree 处理(移动/排序), 这里只接收外部树拖入
   if (items.value.some((x) => x.id === id)) return
@@ -436,8 +431,9 @@ async function saveNote(payload: model.NoteRecord, isNew: boolean) {
 <template>
   <div
     class="flex h-full flex-col"
-    @dragover.prevent
-    @drop.prevent="onDropPayload"
+    data-tl-drop="quick-root"
+    data-tl-drop-accept="tree-leaf"
+    @tl-drop="onDropPayload"
   >
     <div v-if="!sessionRef" class="flex flex-1 items-center justify-center px-4 text-center text-[11px] text-text-dim">
       会话未保存, 快速面板不可用

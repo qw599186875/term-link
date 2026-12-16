@@ -9,6 +9,7 @@ import {useDialog, useMessage} from 'naive-ui'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import {promptForInput} from '@/utils/prompt'
+import {startPointerDrag, type DropDetail} from '@/utils/pointerDrag'
 import {useSessionStore} from '@/stores/session'
 
 /** 叶子条目的最小字段形态(命令/宏/笔记映射为统一的 id+name+folderPath)。 */
@@ -51,8 +52,8 @@ const props = defineProps<{
   onRename?: (leaf: LeafLike, newName: string) => Promise<void> | void
   onRemove?: (leaf: LeafLike) => void | Promise<void>
   onRun?: (leaf: LeafLike) => void | Promise<void>
-  /** 把叶子移到某文件夹下(targetFolderPath='' 表示根) */
-  onMoveLeaf?: (leafId: string, targetFolderPath: string) => Promise<void> | void
+  /** 把叶子移到某文件夹下(targetFolderPath='' 表示根); 返回 false 表示未处理(交给上层) */
+  onMoveLeaf?: (leafId: string, targetFolderPath: string) => Promise<void | boolean> | void | boolean
   onImport?: () => void
   onExport?: () => void
   /** 手动刷新数据(重新读盘), 传入后在按钮行显示刷新按钮 */
@@ -69,7 +70,6 @@ const menuRef = ref<InstanceType<typeof ContextMenu>>()
 const expanded = ref<Record<string, boolean>>({})
 const selected = ref('')
 const filter = ref('')
-const dropTarget = ref('')
 
 /** 归一化文件夹路径: '' 表示根, 否则形如 '/a/b'。 */
 function norm(p?: string): string {
@@ -155,9 +155,6 @@ const rows = computed<Row[]>(() => {
 function toggle(row: Row) {
   if (row.kind !== 'f') return
   expanded.value[row.id] = expanded.value[row.id] !== true
-}
-function setExpanded(row: Row, open: boolean) {
-  if (row.kind === 'f') expanded.value[row.id] = open
 }
 function nameOf(path: string) {
   return path.slice(path.lastIndexOf('/') + 1)
@@ -309,41 +306,46 @@ function doRefresh() {
 }
 
 // ---- 拖拽(移入文件夹 / 根) ----
-interface DragData {k: 'f' | 'l'; id?: string; path?: string}
-function onDragStart(row: Row, ev: DragEvent) {
-  ev.dataTransfer?.setData('application/x-tl-tree', JSON.stringify(
-    row.kind === 'f' ? {k: 'f', path: row.id} : {k: 'l', id: row.id}
-  ))
-  if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move'
+function onRowPointerDown(row: Row, ev: PointerEvent) {
+  if (row.kind === 'l' && !(props.onMoveLeaf || props.folderApi)) return
+  startPointerDrag(ev, {
+    type: row.kind === 'f' ? 'tree-folder' : 'tree-leaf',
+    id: row.id,
+    label: row.name
+  })
 }
-async function onDropTo(target: string, ev: DragEvent) {
-  let raw: DragData | null = null
-  try {
-    raw = JSON.parse(ev.dataTransfer?.getData('application/x-tl-tree') || 'null') as DragData
-  } catch {
-    raw = null
-  }
-  if (!raw) return
+
+async function onDropTo(target: string, ev: Event) {
+  const detail = (ev as CustomEvent<DropDetail>).detail
+  const payload = detail?.payload
+  if (!payload) return
   const targetFolder = target === '__root__' ? '' : target
-  if (raw.k === 'l' && raw.id) {
+  if (payload.type === 'tree-leaf') {
+    const id = typeof payload.id === 'string' ? payload.id : ''
+    if (!id) return
     if (props.onMoveLeaf) {
       try {
-        await props.onMoveLeaf(raw.id, targetFolder)
+        const handled = await props.onMoveLeaf(id, targetFolder)
+        if (handled === false) return
+        ev.stopPropagation()
         message.success('已移动')
       } catch (e) {
+        ev.stopPropagation()
         message.error(String(e))
       }
     }
-  } else if (raw.k === 'f' && raw.path && props.folderApi) {
-    if (raw.path === targetFolder || isSelfOrAncestorOf(raw.path, targetFolder)) {
+  } else if (payload.type === 'tree-folder' && props.folderApi) {
+    const path = typeof payload.id === 'string' ? payload.id : ''
+    if (!path) return
+    if (path === targetFolder || isSelfOrAncestorOf(path, targetFolder)) {
       message.warning('不能移动到自身或子文件夹下')
       return
     }
-    const toPath = joinPath(targetFolder, nameOf(raw.path))
+    const toPath = joinPath(targetFolder, nameOf(path))
     try {
-      await props.folderApi.move(raw.path, toPath)
-      if (expanded.value[raw.path] !== undefined) expanded.value[toPath] = expanded.value[raw.path]
-      delete expanded.value[raw.path]
+      await props.folderApi.move(path, toPath)
+      if (expanded.value[path] !== undefined) expanded.value[toPath] = expanded.value[path]
+      delete expanded.value[path]
       message.success('已移动')
     } catch (e) {
       message.error(String(e))
@@ -414,9 +416,11 @@ async function onDropTo(target: string, ev: DragEvent) {
           class="group flex cursor-pointer items-center gap-1 rounded px-1 py-[2px] text-xs"
           :class="selected === row.id ? 'bg-primary/10' : 'hover:bg-white/5'"
           :style="{marginLeft: `${row.depth * 14}px`}"
-          :draggable="true"
+          data-tl-drop="tree-folder"
+          data-tl-drop-accept="tree-leaf,tree-folder"
+          @pointerdown="onRowPointerDown(row, $event)"
           @click="selected = row.id"
-          @dragstart="onDragStart(row, $event)"
+          @tl-drop="onDropTo(row.id, $event)"
           @contextmenu.stop.prevent="ctx($event, row)"
         >
           <span
@@ -441,10 +445,9 @@ async function onDropTo(target: string, ev: DragEvent) {
           class="group flex cursor-pointer items-center gap-1.5 rounded px-1 py-[2px] text-xs"
           :class="selected === row.id ? 'bg-primary/10' : 'hover:bg-white/5'"
           :style="{marginLeft: `${row.depth * 14 + 16}px`}"
-          :draggable="!!(onMoveLeaf || folderApi)"
+          @pointerdown="onRowPointerDown(row, $event)"
           @click="selected = row.id"
           @dblclick="void runLeaf(row)"
-          @dragstart="onDragStart(row, $event)"
           @contextmenu.stop.prevent="ctx($event, row)"
         >
           <component :is="leafIcon" :size="13" class="shrink-0 text-text-sub"/>
@@ -459,18 +462,11 @@ async function onDropTo(target: string, ev: DragEvent) {
             @click.stop="starCb(row)"
           />
         </div>
-        <!-- 文件夹下方落点线: 移入该文件夹 -->
+        <!-- 文件夹行下方保留间距 -->
         <div
           v-if="row.kind === 'f'"
-          class="h-[5px] w-full rounded transition-all"
-          :class="dropTarget === row.id
-            ? 'bg-primary/80 scale-y-150'
-            : 'opacity-0 hover:opacity-100'"
+          class="h-[5px] w-full"
           :style="{marginLeft: `${row.depth * 14 + 16}px`}"
-          @dragenter.prevent="dropTarget = row.id"
-          @dragleave="dropTarget = ''"
-          @dragover.prevent="setExpanded(row, true); dropTarget = row.id"
-          @drop.prevent="dropTarget = ''; void onDropTo(row.id, $event)"
         />
       </div>
 
@@ -480,14 +476,11 @@ async function onDropTo(target: string, ev: DragEvent) {
       <!-- 根目录放置区 -->
       <div
         class="mt-1 flex h-7 items-center justify-center rounded border border-dashed text-[11px] transition-colors"
-        :class="dropTarget === '__root__'
-          ? 'border-primary/70 bg-primary/10 text-primary'
-          : 'border-line text-text-dim hover:border-primary/40 hover:text-text-sub'"
+        :class="'border-line text-text-dim hover:border-primary/40 hover:text-text-sub'"
         :style="{display: rows.length ? 'flex' : 'none'}"
-        @dragenter.prevent="dropTarget = '__root__'"
-        @dragleave="dropTarget = ''"
-        @dragover.prevent
-        @drop.prevent="dropTarget = ''; void onDropTo('__root__', $event)"
+        data-tl-drop="tree-root"
+        data-tl-drop-accept="tree-leaf,tree-folder"
+        @tl-drop="onDropTo('__root__', $event)"
       >
         <ClipboardPaste :size="11" class="mr-1"/>
         拖放到根目录

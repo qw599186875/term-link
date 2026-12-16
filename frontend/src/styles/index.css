@@ -95,6 +95,41 @@ input,
   -webkit-app-region: no-drag;
 }
 
+/* 应用内指针拖拽(会话/命令/宏/笔记树、收藏排序、快速面板) */
+[data-tl-drop].tl-drop-hover {
+  outline: 1px dashed var(--tl-primary);
+  outline-offset: -1px;
+  background-color: rgb(var(--tl-primary-rgb) / 0.16);
+}
+[data-tl-drop].tl-drop-hover[data-tl-drop-pos='before'] {
+  box-shadow: inset 0 2px 0 0 var(--tl-primary);
+}
+[data-tl-drop].tl-drop-hover[data-tl-drop-pos='after'] {
+  box-shadow: inset 0 -2px 0 0 var(--tl-primary);
+}
+.tl-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 9999;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  pointer-events: none;
+  color: var(--tl-text-main);
+  background: var(--tl-raised);
+  border: 1px solid var(--tl-primary);
+  box-shadow: 0 6px 16px rgb(var(--tl-overlay-rgb) / 0.55);
+}
+body.tl-pointer-dragging,
+body.tl-pointer-dragging * {
+  cursor: grabbing !important;
+}
+
 /* 滚动条 */
 ::-webkit-scrollbar {
   width: 8px;

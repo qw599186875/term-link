@@ -11,6 +11,7 @@ import {useMacroReplay} from '@/composables/useMacroReplay'
 import {protocolMeta} from '@/utils/protocol'
 import {NoteUpdate} from '@/bridge'
 import {model} from '@/bridge/models'
+import {startPointerDrag, type DropDetail} from '@/utils/pointerDrag'
 
 type Favorite = model.Favorite
 type Session = model.SessionConfig
@@ -122,45 +123,25 @@ function unstar(it: Item) {
   void session.toggleStar(it.type, it.refId)
 }
 
-// ---- 列表拖拽排序(同类型内) ----
-const dragId = ref('')
-const dropId = ref('')
-const dropAt = ref<'before' | 'after'>('before')
+// ---- 列表拖拽排序(同类型内, 指针拖拽) ----
+function onPointerDown(it: Item, ev: PointerEvent) {
+  startPointerDrag(ev, {type: 'favorite', id: it.id, itemType: it.type, label: it.title})
+}
 
-function onDragStart(it: Item, ev: DragEvent) {
-  dragId.value = it.id
-  ev.dataTransfer?.setData('text/x-tl-fav', it.id)
-  if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move'
-}
-function onDragOver(it: Item, ev: DragEvent) {
-  if (!dragId.value || dragId.value === it.id) return
-  ev.preventDefault()
-  const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect()
-  dropId.value = it.id
-  dropAt.value = ev.clientY - rect.top < rect.height / 2 ? 'before' : 'after'
-}
-function clearDrop() {
-  dropId.value = ''
-}
-async function onDrop(it: Item, ev: DragEvent) {
-  ev.preventDefault()
-  ev.stopPropagation()
-  const srcId = ev.dataTransfer?.getData('text/x-tl-fav') || dragId.value
-  if (!srcId || srcId === it.id) {
-    clearDrop()
-    return
-  }
+async function onDrop(it: Item, ev: Event) {
+  const detail = (ev as CustomEvent<DropDetail>).detail
+  const payload = detail?.payload
+  if (!payload || payload.type !== 'favorite') return
+  const srcId = typeof payload.id === 'string' ? payload.id : ''
+  if (!srcId || srcId === it.id) return
   const type = it.type
   const list = [...listOf(type)]
   const from = list.findIndex((x) => x.id === srcId)
-  if (from < 0) {
-    clearDrop()
-    return
-  }
+  if (from < 0) return
   const [src] = list.splice(from, 1)
   let to = list.findIndex((x) => x.id === it.id)
   if (to < 0) to = list.length
-  if (dropAt.value === 'after') to += 1
+  if (detail.position === 'after') to += 1
   list.splice(Math.max(0, to), 0, src)
   // 组装全局顺序: 固定四段(会话/命令/宏/笔记), 当前类型用重排后的 list
   const groupOrder = ['session', 'command', 'macro', 'note'] as const
@@ -179,7 +160,6 @@ async function onDrop(it: Item, ev: DragEvent) {
   } catch (e) {
     message.error(String(e))
   }
-  clearDrop()
 }
 </script>
 
@@ -221,17 +201,13 @@ async function onDrop(it: Item, ev: DragEvent) {
           <div
             v-for="it in listOf(d.type)"
             :key="it.id"
-            class="group flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-[11px] transition"
-            :class="[
-              dropId === it.id ? (dropAt === 'before' ? 'shadow-[inset_0_2px_0_var(--tl-primary)]' : 'shadow-[inset_0_-2px_0_var(--tl-primary)]') : '',
-              'hover:bg-white/5'
-            ]"
-            draggable="true"
+            class="group flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-[11px] transition hover:bg-white/5"
+            data-tl-drop="favorite"
+            data-tl-drop-accept="favorite"
+            data-tl-drop-sort="y"
+            @pointerdown="onPointerDown(it, $event)"
             @click="onClick(it)"
-            @dragstart="onDragStart(it, $event)"
-            @dragover="onDragOver(it, $event)"
-            @drop="onDrop(it, $event)"
-            @dragend="clearDrop"
+            @tl-drop="onDrop(it, $event)"
           >
             <span class="flex min-w-0 flex-1 items-center gap-1">
               <span class="truncate text-text-main">{{ it.title }}</span>
