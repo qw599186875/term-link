@@ -16,6 +16,7 @@ const (
 	fdAttributes = 0x00000004
 	fdWriteSTime = 0x00000020
 	fdFileSize   = 0x00000040
+	// fdProgressUI 保留常量仅用于断言描述符未设置该标志。
 	fdProgressUI = 0x00004000
 )
 
@@ -49,7 +50,8 @@ func buildFileGroupDescriptor(entries []ManifestEntry) ([]byte, error) {
 
 	for i, e := range entries {
 		off := 4 + i*filedescriptorWSize
-		flags := uint32(fdAttributes | fdFileSize | fdProgressUI)
+		// 不带 FD_PROGRESSUI: 避免壳层为该项额外弹出系统复制进度框(传输进度由应用队列展示)。
+		flags := uint32(fdAttributes | fdFileSize)
 		if !e.ModTime.IsZero() {
 			flags |= fdWriteSTime
 		}

@@ -109,10 +109,16 @@ func (s *streamState) read(pv uintptr, cb uint32, pcbRead *uint32) uintptr {
 	if s.closed {
 		return hrFail
 	}
+	// 首次读取时创建拖出任务; n=0 用于在阻塞读取前检查用户是否已取消。
+	if err := s.ctx.addBytes(0); err != nil {
+		slog.Info("sftpdrag: 拖出任务已取消, 中止读取", "path", s.entry.RemotePath)
+		return hrFail
+	}
 	if s.file == nil {
 		f, err := s.fs.Open(s.connID, s.entry.RemotePath)
 		if err != nil {
 			slog.Error("sftpdrag: 打开远端文件失败", "conn", s.connID, "path", s.entry.RemotePath, "err", err)
+			s.ctx.recordTaskError(err)
 			return hrFail
 		}
 		s.file = f
@@ -126,6 +132,10 @@ func (s *streamState) read(pv uintptr, cb uint32, pcbRead *uint32) uintptr {
 	buf := unsafe.Slice((*byte)(unsafe.Pointer(pv)), int(cb))
 	n, err := s.file.Read(buf)
 	if n > 0 {
+		if aerr := s.ctx.addBytes(int64(n)); aerr != nil {
+			slog.Info("sftpdrag: 拖出任务已取消, 中止读取", "path", s.entry.RemotePath)
+			return hrFail
+		}
 		s.pos += int64(n)
 		if pcbRead != nil {
 			*pcbRead = uint32(n)
@@ -133,6 +143,7 @@ func (s *streamState) read(pv uintptr, cb uint32, pcbRead *uint32) uintptr {
 		s.ctx.touch()
 		if err != nil && err != io.EOF {
 			slog.Warn("sftpdrag: 读取远端文件部分失败", "path", s.entry.RemotePath, "read", n, "err", err)
+			s.ctx.recordTaskError(err)
 		}
 		return hrOK
 	}
@@ -140,6 +151,7 @@ func (s *streamState) read(pv uintptr, cb uint32, pcbRead *uint32) uintptr {
 		return hrOK
 	}
 	slog.Error("sftpdrag: 读取远端文件失败", "conn", s.connID, "path", s.entry.RemotePath, "pos", s.pos, "err", err)
+	s.ctx.recordTaskError(err)
 	return hrFail
 }
 

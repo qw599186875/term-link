@@ -27,7 +27,7 @@ func TestBuildFileGroupDescriptorLayout(t *testing.T) {
 
 	// 第一条: 目录
 	off := 4
-	if flags := binary.LittleEndian.Uint32(buf[off+fdOffFlags : off+fdOffFlags+4]); flags&fdAttributes == 0 || flags&fdProgressUI == 0 || flags&fdFileSize == 0 {
+	if flags := binary.LittleEndian.Uint32(buf[off+fdOffFlags : off+fdOffFlags+4]); flags&fdAttributes == 0 || flags&fdFileSize == 0 || flags&fdProgressUI != 0 {
 		t.Fatalf("dir flags=0x%08X", flags)
 	}
 	if attrs := binary.LittleEndian.Uint32(buf[off+fdOffAttributes : off+fdOffAttributes+4]); attrs != fileAttributeDirectory {

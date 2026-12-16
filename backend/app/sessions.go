@@ -1,6 +1,8 @@
 package app
 
 import (
+	"log/slog"
+
 	"termlink/backend/model"
 )
 
@@ -26,7 +28,11 @@ func (a *App) SaveSessions(list []model.SessionConfig) error {
 			return err
 		}
 	}
-	return a.store.SaveSessions(list)
+	if err := a.store.SaveSessions(list); err != nil {
+		slog.Error("app: 保存会话失败", "count", len(list), "err", err)
+		return err
+	}
+	return nil
 }
 
 // AddSession 新增会话。
@@ -68,7 +74,11 @@ func (a *App) GetFolders() ([]model.SessionFolder, error) {
 }
 
 func (a *App) SaveFolders(list []model.SessionFolder) error {
-	return a.store.SaveFolders(list)
+	if err := a.store.SaveFolders(list); err != nil {
+		slog.Error("app: 保存会话文件夹失败", "count", len(list), "err", err)
+		return err
+	}
+	return nil
 }
 
 func (a *App) AddFolder(item model.SessionFolder) error {

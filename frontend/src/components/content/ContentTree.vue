@@ -45,7 +45,26 @@ const props = defineProps<{
   leaves: LeafLike[]
   folders?: string[]
   starKind?: string
-  leafIcon: Component
+  /** 叶子图标(固定组件) */
+  leafIcon?: Component
+  /** 可选: 按叶子动态返回图标(如会话按协议取图标); 优先于 leafIcon */
+  leafIconOf?: (leaf: LeafLike) => Component
+  /** 可选: 叶子图标颜色与提示(传入后按叶子动态渲染) */
+  leafIconColor?: (leaf: LeafLike) => string
+  leafIconTitle?: (leaf: LeafLike) => string
+  leafIconSize?: number
+  /** 可选: 文件夹同级排序(参数为完整路径), 默认保持输入顺序 */
+  folderCompare?: (a: string, b: string) => number
+  /** 可选: 追加到右键菜单的条目(分别插入在删除项之前) */
+  extraLeafMenu?: (leaf: LeafLike) => MenuItem[]
+  extraFolderMenu?: (path: string) => MenuItem[]
+  extraRootMenu?: () => MenuItem[]
+  /** 可选: 覆盖删除文件夹确认文案 */
+  folderDeleteText?: (path: string) => {content: string; positiveText?: string}
+  /** 可选: 覆盖默认菜单文案(会话/命令等叫法不同) */
+  newLeafLabel?: string
+  newLeafHereLabel?: string
+  runLabel?: string
   folderApi?: FolderApi
   onCreate?: (folderPath: string) => void
   onEdit?: (leaf: LeafLike) => void
@@ -132,7 +151,8 @@ const rows = computed<Row[]>(() => {
 
   const out: Row[] = []
   const walk = (parent: string, depth: number) => {
-    const folders = fChild.get(parent) || []
+    const folders = [...(fChild.get(parent) || [])]
+    if (props.folderCompare) folders.sort(props.folderCompare)
     for (const fp of folders) {
       const open = forceOpen || expanded.value[fp] === true
       out.push({kind: 'f', key: 'f:' + fp, id: fp, name: fp.slice(fp.lastIndexOf('/') + 1), folderPath: fp, depth, open})
@@ -158,6 +178,9 @@ function toggle(row: Row) {
 }
 function nameOf(path: string) {
   return path.slice(path.lastIndexOf('/') + 1)
+}
+function resolveLeafIcon(leaf: LeafLike): Component | undefined {
+  return props.leafIconOf ? props.leafIconOf(leaf) : props.leafIcon
 }
 
 // ---- 文件夹操作 ----
@@ -194,12 +217,13 @@ function renameFolder(path: string) {
 function removeFolder(path: string) {
   const api = props.folderApi
   if (!api) return
+  const custom = props.folderDeleteText?.(path)
   dialog.warning({
     title: '删除文件夹',
-    content: props.plainDelete
+    content: custom?.content ?? (props.plainDelete
       ? `确定删除文件夹「${nameOf(path)}」? 其下条目会移到上一级, 此操作不可撤销。`
-      : `将把文件夹「${nameOf(path)}」移入回收站, 其下内容可整体还原或彻底删除。`,
-    positiveText: props.plainDelete ? '删除' : '移入回收站',
+      : `将把文件夹「${nameOf(path)}」移入回收站, 其下内容可整体还原或彻底删除。`),
+    positiveText: custom?.positiveText ?? (props.plainDelete ? '删除' : '移入回收站'),
     negativeText: '取消',
     onPositiveClick: () =>
       api.remove(path)
@@ -260,15 +284,20 @@ function ctx(e: MouseEvent, row?: Row) {
   const items: MenuItem[] = []
   const api = props.folderApi
   if (row?.kind === 'f') {
-    if (props.onCreate) items.push({label: '在此新建条目', icon: Plus, onClick: () => newLeaf(row.id)})
+    if (props.onCreate) items.push({label: props.newLeafHereLabel || '在此新建条目', icon: Plus, onClick: () => newLeaf(row.id)})
     if (api) {
       items.push({label: '新建子文件夹', icon: FolderPlus, onClick: () => newFolder(row.id)})
       items.push({divider: true})
       items.push({label: '重命名', icon: Pencil, onClick: () => renameFolder(row.id)})
+    }
+    const extra = props.extraFolderMenu?.(row.id) || []
+    if (extra.length) items.push(...extra)
+    if (api) {
+      items.push({divider: true})
       items.push({label: '删除文件夹', icon: Trash2, danger: true, onClick: () => removeFolder(row.id)})
     }
   } else if (row?.kind === 'l' && row.leaf) {
-    if (props.onRun) items.push({label: '运行', icon: Play, onClick: () => void runLeaf(row)})
+    if (props.onRun) items.push({label: props.runLabel || '运行', icon: Play, onClick: () => void runLeaf(row)})
     if (props.onEdit) items.push({label: '编辑', icon: Pencil, onClick: () => editLeaf(row)})
     if (props.onRename) items.push({label: '改名', icon: Pencil, onClick: () => renameLeaf(row)})
     if (props.starKind) {
@@ -278,16 +307,20 @@ function ctx(e: MouseEvent, row?: Row) {
         onClick: () => void session.toggleStar(props.starKind!, row.id)
       })
     }
+    const extra = props.extraLeafMenu?.(row.leaf) || []
+    if (extra.length) items.push(...extra)
     if (props.onRemove) {
       items.push({divider: true})
       items.push({label: '删除', icon: Trash2, danger: true, onClick: () => removeLeaf(row)})
     }
   } else {
-    if (props.onCreate) items.push({label: '新建条目…', icon: Plus, onClick: () => newLeaf('')})
+    if (props.onCreate) items.push({label: props.newLeafLabel || '新建条目…', icon: Plus, onClick: () => newLeaf('')})
     if (api) items.push({label: '新建文件夹…', icon: FolderPlus, onClick: () => newFolder('')})
     if (props.onImport || props.onExport) items.push({divider: true})
     if (props.onImport) items.push({label: '导入…', icon: Upload, onClick: () => props.onImport!()})
     if (props.onExport) items.push({label: '导出…', icon: Download, onClick: () => props.onExport!()})
+    const extra = props.extraRootMenu?.() || []
+    if (extra.length) items.push(...extra)
   }
   if (!items.length) return
   void menuRef.value?.show(e, items)
@@ -342,6 +375,7 @@ async function onDropTo(target: string, ev: Event) {
       return
     }
     const toPath = joinPath(targetFolder, nameOf(path))
+    if (toPath === path) return
     try {
       await props.folderApi.move(path, toPath)
       if (expanded.value[path] !== undefined) expanded.value[toPath] = expanded.value[path]
@@ -450,7 +484,16 @@ async function onDropTo(target: string, ev: Event) {
           @dblclick="void runLeaf(row)"
           @contextmenu.stop.prevent="ctx($event, row)"
         >
-          <component :is="leafIcon" :size="13" class="shrink-0 text-text-sub"/>
+          <template v-if="leafIconColor || leafIconTitle">
+            <span
+              class="flex h-4 w-4 shrink-0 items-center justify-center"
+              :title="row.leaf ? leafIconTitle?.(row.leaf) : undefined"
+              :style="row.leaf && leafIconColor ? {color: leafIconColor(row.leaf)} : undefined"
+            >
+              <component :is="resolveLeafIcon(row.leaf!)" :size="leafIconSize || 13"/>
+            </span>
+          </template>
+          <component v-else :is="resolveLeafIcon(row.leaf!)" :size="leafIconSize || 13" class="shrink-0 text-text-sub"/>
           <span class="tl-ellipsis flex-1 text-text-2">{{ row.name }}</span>
           <Star
             v-if="starKind"

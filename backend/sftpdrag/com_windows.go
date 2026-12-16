@@ -22,6 +22,8 @@ var (
 	procOleInitialize             = modOle32.NewProc("OleInitialize")
 	procOleUninitialize           = modOle32.NewProc("OleUninitialize")
 	procDoDragDrop                = modOle32.NewProc("DoDragDrop")
+	procCoMarshalInterThread      = modOle32.NewProc("CoMarshalInterThreadInterfaceInStream")
+	procCoGetInterfaceAndRelease  = modOle32.NewProc("CoGetInterfaceAndReleaseStream")
 	procReleaseStgMedium          = modOle32.NewProc("ReleaseStgMedium")
 	procRegisterClipboardFormatW  = modUser32.NewProc("RegisterClipboardFormatW")
 	procMsgWaitForMultipleObjects = modUser32.NewProc("MsgWaitForMultipleObjects")
@@ -249,6 +251,16 @@ func readHGlobal(h uintptr) []byte {
 	return out
 }
 
+// comRelease 调用任意 COM 接口指针的 IUnknown::Release(vtable 槽 2)。
+func comRelease(ptr uintptr) {
+	if ptr == 0 {
+		return
+	}
+	vtbl := *(*uintptr)(unsafe.Pointer(ptr))
+	release := *(*uintptr)(unsafe.Add(unsafe.Pointer(vtbl), 2*ptrSize))
+	_, _, _ = syscall.SyscallN(release, ptr)
+}
+
 // releaseStgMedium 释放平台分配的数据媒介(测试/异常清理用)。
 func releaseStgMedium(m *stgMedium) {
 	if m != nil {
@@ -369,6 +381,15 @@ func initVtables() {
 type dragContext struct {
 	live         atomic.Int32
 	lastActivity atomic.Int64
+
+	// 拖出下载任务(可选): 壳层首次读取文件流时惰性创建, 用于进度/失败/完成上报。
+	taskMu        sync.Mutex
+	taskCreated   bool
+	taskFactory   func(DragTaskInfo) DragTask
+	taskInfo      DragTaskInfo
+	task          DragTask
+	taskErr       error
+	taskFinalized bool
 }
 
 func newDragContext() *dragContext {

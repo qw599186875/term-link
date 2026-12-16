@@ -13,6 +13,8 @@ import {
   onSshStatus
 } from '@/bridge'
 import {FILES_DROPPED_EVENT, type FilesDroppedDetail} from '@/composables/useNativeFileDrop'
+import {beginNativeDragOut as beginNativeDragOutGuard, isNativeDragOutActive} from '@/utils/nativeDragOut'
+import {suppressNextClick} from '@/utils/pointerDrag'
 import {getSessionConn} from '@/utils/sessionConn'
 import {useTabStore} from '@/stores/tab'
 import {useSessionStore} from '@/stores/session'
@@ -97,7 +99,7 @@ const colDefs: ColDef[] = [
   {key: 'size', label: '大小', def: 70, align: 'right', sort: true},
   {key: 'modified', label: '修改时间', def: 150, align: 'right', sort: true},
   {key: 'permissions', label: '权限', def: 80, align: 'right', sort: true},
-  {key: 'owner', label: '所属', def: 80, align: 'right'}
+  {key: 'owner', label: '所属', def: 110, align: 'right'}
 ]
 
 function loadSize(k: string, def: number): number {
@@ -236,6 +238,21 @@ function fmtSize(s: number) {
     i++
   }
   return v.toFixed(v >= 100 || i === 0 ? 0 : 1) + ' ' + u[i]
+}
+
+/** 所属列文本: 同时显示所属用户与所属组(owner:group), 缺失部分省略, 都没有显示 '-'。 */
+function formatOwnerGroup(e: FileEntry): string {
+  const owner = (e.owner || '').trim()
+  const group = (e.group || '').trim()
+  if (owner && group) return `${owner}:${group}`
+  return owner || group || '-'
+}
+
+function ownerGroupTitle(e: FileEntry): string {
+  const owner = (e.owner || '').trim()
+  const group = (e.group || '').trim()
+  if (!owner && !group) return '无所属信息'
+  return `所属用户: ${owner || '-'}，所属组: ${group || '-'}`
 }
 
 async function load(dir?: string, silent = false): Promise<boolean> {
@@ -485,62 +502,240 @@ function openUploadMenu(ev: MouseEvent) {
 const rootEl = ref<HTMLElement | null>(null)
 
 function onFilesDropped(ev: Event) {
+  if (isNativeDragOutActive()) return
   const detail = (ev as CustomEvent<FilesDroppedDetail>).detail
   if (!detail?.target || !rootEl.value) return
   if (!rootEl.value.contains(detail.target)) return
   void uploadLocalPaths(detail.paths)
 }
 
-/* ---- 拖拽下载: 拖动远端条目超过阈值后, 由后端启动 Windows 原生 OLE 拖放拖出到资源管理器/桌面 ---- */
-/** 指针移动超过该距离(px)才判定为拖拽, 避免影响点击选中。 */
+/* ---- 列表内拖拽移动 / 拖出面板下载 ----
+ * 手势状态机: pending(按下未超阈值) → internal(面板内拖拽, 落点=文件夹或 ..)
+ *             ↘ native(指针移出面板, 切换为系统原生拖出下载)
+ */
 const DRAG_THRESHOLD_PX = 5
+const GHOST_OFFSET_PX = 12
 
-interface PendingRowDrag {
+type RowDragMode = 'pending' | 'internal' | 'native'
+
+interface RowDragState {
   entry: FileEntry
-  x: number
-  y: number
   pointerId: number
+  startX: number
+  startY: number
+  mode: RowDragMode
+  ghost: HTMLElement | null
+  hoverEl: HTMLElement | null
+  sourceEl: Element | null
 }
 
-let pendingRowDrag: PendingRowDrag | null = null
+let rowDrag: RowDragState | null = null
 
-function clearPendingRowDrag() {
-  pendingRowDrag = null
-  window.removeEventListener('pointermove', onRowPointerMove)
-  window.removeEventListener('pointerup', cancelPendingRowDrag)
-  window.removeEventListener('pointercancel', cancelPendingRowDrag)
-  window.removeEventListener('blur', cancelPendingRowDrag)
+/** 是否允许作为“移入文件夹”的落点: 真实目录(不含目录软链接, 避免经链接移入自身)。 */
+function canDropInto(e: FileEntry): boolean {
+  return e.isDir && !e.isSymlink
 }
 
-function cancelPendingRowDrag() {
-  clearPendingRowDrag()
+function isInsidePanel(ev: PointerEvent): boolean {
+  const el = rootEl.value
+  if (!el) return false
+  // 指针移出应用窗口时 client 坐标可能被钳制到窗口边界, 同样视为拖出面板
+  if (ev.clientX <= 0 || ev.clientY <= 0 || ev.clientX >= window.innerWidth - 1 || ev.clientY >= window.innerHeight - 1) {
+    return false
+  }
+  const r = el.getBoundingClientRect()
+  return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom
 }
 
-/** 行上按下左键: 仅记录起点, 等待移动超过阈值再发起原生拖拽。 */
+function dropTargetElAt(x: number, y: number): HTMLElement | null {
+  const under = document.elementFromPoint(x, y)
+  if (!(under instanceof Element)) return null
+  const el = under.closest<HTMLElement>('[data-sftp-drop]')
+  if (!el || !rootEl.value?.contains(el)) return null
+  return el
+}
+
+/** 校验移动目标: same=已在目标目录; self=移入自身/子目录; ok=允许。 */
+function moveTargetState(entry: FileEntry, targetDir: string): 'same' | 'self' | 'ok' {
+  const dir = normRemoteDir(targetDir)
+  if (dir === normRemoteDir(path.value)) return 'same'
+  const p = entry.path.replace(/\/+$/, '')
+  if (entryIsDir(entry) && (dir === p || dir.startsWith(p + '/'))) return 'self'
+  return 'ok'
+}
+
+function setDragHover(st: RowDragState, el: HTMLElement | null) {
+  if (st.hoverEl === el) return
+  if (st.hoverEl) st.hoverEl.classList.remove('tl-drop-hover')
+  st.hoverEl = el
+  if (el) el.classList.add('tl-drop-hover')
+}
+
+function moveGhost(ghost: HTMLElement, x: number, y: number) {
+  ghost.style.transform = `translate3d(${x + GHOST_OFFSET_PX}px, ${y + GHOST_OFFSET_PX}px, 0)`
+}
+
+/** 仅清理拖拽视觉/监听/指针捕获与状态, 不发起任何移动或下载。 */
+function detachRowDrag(st: RowDragState) {
+  if (rowDrag === st) rowDrag = null
+  window.removeEventListener('pointermove', onRowPointerMove, true)
+  window.removeEventListener('pointerup', onRowPointerUp, true)
+  window.removeEventListener('pointercancel', onRowPointerCancel, true)
+  window.removeEventListener('keydown', onRowDragKey, true)
+  window.removeEventListener('blur', onRowDragCancel, true)
+  setDragHover(st, null)
+  st.ghost?.remove()
+  document.body.classList.remove('tl-pointer-dragging')
+  if (st.sourceEl && st.sourceEl.hasPointerCapture?.(st.pointerId)) {
+    try {
+      st.sourceEl.releasePointerCapture(st.pointerId)
+    } catch {
+      // 指针捕获已释放时忽略
+    }
+  }
+}
+
+function cancelRowDrag(suppressClick = false) {
+  const st = rowDrag
+  if (!st) return
+  detachRowDrag(st)
+  if (suppressClick) suppressNextClick()
+}
+
+/** 行上按下左键: 记录起点, 移动超过阈值后再判断是面板内移动还是拖出面板下载。 */
 function onRowPointerDown(ev: PointerEvent, e: FileEntry) {
   if (ev.button !== 0 || !connId.value) return
-  clearPendingRowDrag()
-  pendingRowDrag = {entry: e, x: ev.clientX, y: ev.clientY, pointerId: ev.pointerId}
-  window.addEventListener('pointermove', onRowPointerMove)
-  window.addEventListener('pointerup', cancelPendingRowDrag)
-  window.addEventListener('pointercancel', cancelPendingRowDrag)
-  window.addEventListener('blur', cancelPendingRowDrag)
+  const target = ev.target instanceof Element ? ev.target : null
+  if (target?.closest('button, input, textarea, select, [data-no-drag]')) return
+  cancelRowDrag()
+  rowDrag = {
+    entry: e, pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY,
+    mode: 'pending', ghost: null, hoverEl: null,
+    sourceEl: ev.currentTarget instanceof Element ? ev.currentTarget : null
+  }
+  window.addEventListener('pointermove', onRowPointerMove, {capture: true, passive: false})
+  window.addEventListener('pointerup', onRowPointerUp, true)
+  window.addEventListener('pointercancel', onRowPointerCancel, true)
+  window.addEventListener('keydown', onRowDragKey, true)
+  window.addEventListener('blur', onRowDragCancel, true)
+}
+
+function updateInternalHover(st: RowDragState, x: number, y: number) {
+  const el = dropTargetElAt(x, y)
+  if (!el) {
+    setDragHover(st, null)
+    return
+  }
+  const dir = el.dataset.sftpDrop || ''
+  setDragHover(st, dir && moveTargetState(st.entry, dir) === 'ok' ? el : null)
 }
 
 function onRowPointerMove(ev: PointerEvent) {
-  const pending = pendingRowDrag
-  if (!pending) return
-  if (ev.pointerId !== pending.pointerId) return
-  const dx = ev.clientX - pending.x
-  const dy = ev.clientY - pending.y
-  if (dx * dx + dy * dy < DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) return
-  const entry = pending.entry
-  clearPendingRowDrag()
-  void beginDragOut(entry)
+  const st = rowDrag
+  if (!st || ev.pointerId !== st.pointerId || st.mode === 'native') return
+  if (st.mode === 'pending') {
+    if (Math.hypot(ev.clientX - st.startX, ev.clientY - st.startY) < DRAG_THRESHOLD_PX) return
+    // 刚超过阈值时已离开面板(快速拖出): 直接切换系统拖出, 不创建应用内浮层
+    if (!isInsidePanel(ev)) {
+      void switchToNativeDrag(st)
+      return
+    }
+    st.mode = 'internal'
+    const ghost = document.createElement('div')
+    ghost.className = 'tl-drag-ghost'
+    ghost.textContent = st.entry.name
+    document.body.appendChild(ghost)
+    st.ghost = ghost
+    document.body.classList.add('tl-pointer-dragging')
+    if (st.sourceEl) {
+      try {
+        st.sourceEl.setPointerCapture?.(st.pointerId)
+      } catch {
+        // 不支持指针捕获时退化为普通 window 监听
+      }
+    }
+  }
+  ev.preventDefault()
+  if (!isInsidePanel(ev)) {
+    setDragHover(st, null)
+    void switchToNativeDrag(st)
+    return
+  }
+  if (st.ghost) moveGhost(st.ghost, ev.clientX, ev.clientY)
+  updateInternalHover(st, ev.clientX, ev.clientY)
 }
 
-/** 发起系统原生拖出: 文件/文件夹由后端枚举清单并流式提供 IStream, 松手后落到资源管理器或桌面。 */
-async function beginDragOut(entry: FileEntry) {
+/** 指针移出 SFTP 面板: 取消面板内拖拽并切换为系统原生拖出下载。 */
+async function switchToNativeDrag(st: RowDragState) {
+  if (st.mode === 'native' || rowDrag !== st) return
+  st.mode = 'native'
+  const entry = st.entry
+  detachRowDrag(st)
+  suppressNextClick()
+  await beginNativeDragOut(entry)
+}
+
+function onRowPointerUp(ev: PointerEvent) {
+  const st = rowDrag
+  if (!st || ev.pointerId !== st.pointerId) return
+  if (st.mode === 'pending') {
+    cancelRowDrag()
+    return
+  }
+  if (st.mode !== 'internal') return
+  ev.preventDefault()
+  const under = dropTargetElAt(ev.clientX, ev.clientY)
+  const targetDir = under?.dataset.sftpDrop || ''
+  const entry = st.entry
+  detachRowDrag(st)
+  suppressNextClick()
+  if (!targetDir) return
+  const state = moveTargetState(entry, targetDir)
+  if (state === 'self') {
+    message.warning('不能移动到自身或子文件夹下')
+    return
+  }
+  if (state === 'same') return
+  void moveEntryToDir(entry, targetDir)
+}
+
+function onRowPointerCancel(ev: PointerEvent) {
+  if (!rowDrag || ev.pointerId !== rowDrag.pointerId) return
+  cancelRowDrag(true)
+}
+
+function onRowDragKey(ev: KeyboardEvent) {
+  if (ev.key !== 'Escape' || !rowDrag) return
+  ev.preventDefault()
+  cancelRowDrag(true)
+}
+
+function onRowDragCancel() {
+  cancelRowDrag(true)
+}
+
+/** 面板内移动: 用 SFTP 重命名把条目移动到目标目录(同名/权限等错误由后端返回)。 */
+async function moveEntryToDir(entry: FileEntry, targetDir: string) {
+  const cid = connId.value
+  if (!cid) return
+  const dir = normRemoteDir(targetDir)
+  const dst = joinRemote(dir, entry.name)
+  if (dst === entry.path) return
+  const ok = await safeCall(
+    async () => {
+      await SftpRename(cid, entry.path, dst)
+      return true
+    },
+    '移动', false, entry.name
+  )
+  if (ok) {
+    message.success(`已移动「${entry.name}」到 ${dir}`)
+    await refresh()
+  }
+}
+
+/** 发起系统原生拖出: 期间隔离上传遮罩与外部文件拖入事件, 结束后恢复。 */
+async function beginNativeDragOut(entry: FileEntry) {
   const cid = connId.value
   if (!cid) return
   if (entry.isSymlink && entry.linkBroken) {
@@ -551,10 +746,15 @@ async function beginDragOut(entry: FileEntry) {
     })
     return
   }
-  await safeCall(
-    () => SftpBeginDragOut(cid, entry.path, entry.name),
-    '拖拽下载', false, entry.name
-  )
+  const release = beginNativeDragOutGuard(rootEl.value)
+  try {
+    await safeCall(
+      () => SftpBeginDragOut(cid, entry.path, entry.name),
+      '拖拽下载', false, entry.name
+    )
+  } finally {
+    release()
+  }
 }
 
 async function downloadEntry(e: FileEntry) {
@@ -984,7 +1184,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  clearPendingRowDrag()
+  cancelRowDrag()
   offSshStatus?.()
   offSshStatus = null
   window.removeEventListener(FILES_DROPPED_EVENT, onFilesDropped)
@@ -1113,8 +1313,9 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
         <!-- 上级目录: 固定首行, 根目录不显示; 独立于 sortedEntries, 不参与排序/拖拽/右键/选中 -->
         <div
           v-if="connId && path !== '/'"
-          class="flex cursor-pointer items-center border-b border-line/40 py-[3px] text-[11px] hover:bg-white/5"
-          title="返回上一级"
+          class="sftp-drop-row flex cursor-pointer items-center border-b border-line/40 py-[3px] text-[11px] hover:bg-white/5"
+          title="返回上一级(可拖入此移动到此目录)"
+          :data-sftp-drop="parentOf(path) || '/'"
           @click="goUp"
           @dblclick.stop
           @contextmenu.stop.prevent
@@ -1134,7 +1335,9 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
             v-for="e in sortedEntries"
             :key="e.path"
             class="group flex select-none items-center border-b border-line/40 py-[3px] text-[11px] hover:bg-white/5"
-            :class="selected === e.path ? 'bg-primary/10' : ''"
+            :class="[selected === e.path ? 'bg-primary/10' : '', canDropInto(e) ? 'sftp-drop-row' : '']"
+            :data-sftp-drop="canDropInto(e) ? e.path : null"
+            :title="canDropInto(e) ? '可拖入此文件夹移动' : undefined"
             @click="selected = e.path"
             @dblclick="openEntry(e)"
             @contextmenu.stop.prevent="ctxMenu($event, e)"
@@ -1171,9 +1374,10 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
               :style="{width: colWidth.permissions + 'px'}"
             >{{ e.permissions || '-' }}</div>
             <div
-              class="shrink-0 px-2 text-right text-text-dim"
+              class="shrink-0 truncate px-2 text-right text-text-dim"
               :style="{width: colWidth.owner + 'px'}"
-            >{{ e.owner || '-' }}</div>
+              :title="ownerGroupTitle(e)"
+            >{{ formatOwnerGroup(e) }}</div>
           </div>
         </template>
         <div v-else-if="!connId" class="py-10 text-center text-xs text-text-dim">连接建立后可用</div>
@@ -1187,7 +1391,7 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
       title="拖动文件/文件夹到桌面或资源管理器即可下载(文件夹支持空目录)"
     >
       <Download :size="10"/>
-      <span>拖动文件/文件夹到桌面或资源管理器即可下载</span>
+      <span>拖到文件夹或 .. 移动；拖出面板到桌面/资源管理器下载</span>
     </div>
 
     <!-- 传输队列(SFTP 文件列表下方, 标题可拖拽调高) -->
@@ -1238,13 +1442,13 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
               {{ statusText(t.status) }}
             </span>
             <button
-              v-if="t.status === 'completed' && t.direction === 'download'"
+              v-if="t.status === 'completed' && t.direction === 'download' && t.kind !== 'dragDownload' && t.localPath"
               class="shrink-0 rounded px-0.5 text-[10px] text-primary hover:bg-primary/10"
               title="在资源管理器中定位文件"
               @click="revealDownload(t)"
             >定位</button>
             <button
-              v-if="t.status === 'transferring' || t.status === 'queued'"
+              v-if="(t.status === 'transferring' || t.status === 'queued') && t.kind !== 'dragDownload'"
               class="icon-btn shrink-0"
               style="width: 14px; height: 14px"
               title="暂停(稍后可继续)"
@@ -1317,6 +1521,16 @@ watch(bookmarks, (v) => saveBookmarks(props.sessionId, v))
 /* 系统文件拖入落区: Wails v3 依据 data-file-drop-target 判定可放置, 悬停时自动加 file-drop-target-active 类 */
 .sftp-root {
   position: relative;
+}
+/* 应用内拖出下载期间不显示上传遮罩(拖出不是上传) */
+:global(body.tl-native-drag-out) .sftp-root.file-drop-target-active::after {
+  display: none;
+}
+/* 列表内拖拽移动: 可落点文件夹/.. 高亮 */
+.sftp-drop-row.tl-drop-hover {
+  outline: 1px dashed var(--tl-primary);
+  outline-offset: -1px;
+  background-color: rgb(var(--tl-primary-rgb) / 0.16);
 }
 .sftp-root.file-drop-target-active::after {
   content: '松开鼠标上传到当前目录';

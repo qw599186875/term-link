@@ -292,3 +292,57 @@ func TestCancelPausedTask(t *testing.T) {
 		t.Fatal("已取消的任务不应允许继续")
 	}
 }
+
+// TestDragTaskLifecycle 拖出下载任务: 登记/进度累加封顶/取消回调/终态只落一次。
+func TestDragTaskLifecycle(t *testing.T) {
+	q := NewQueue(nil, nil)
+	id, err := q.StartDrag("c1", "s1", "大文件.bin", "/tmp/大文件.bin", 100)
+	if err != nil {
+		t.Fatalf("StartDrag: %v", err)
+	}
+	if err := q.AddDragBytes(id, 60); err != nil {
+		t.Fatalf("AddDragBytes(60): %v", err)
+	}
+	if err := q.AddDragBytes(id, 80); err != nil {
+		t.Fatalf("AddDragBytes(80): %v", err)
+	}
+	list := q.List()
+	if len(list) != 1 || list[0].Kind != model.TransferKindDragDownload || list[0].Transferred != 100 {
+		t.Fatalf("进度未按总字节封顶: %+v", list)
+	}
+	// 暂停对拖出任务无效, 状态保持 transferring。
+	q.Pause(id)
+	if list = q.List(); list[0].Status != StatusTransferring {
+		t.Fatalf("拖出任务不应被暂停: %s", list[0].Status)
+	}
+	// 取消后后续读取应收到取消错误, 并落 cancelled 终态。
+	q.Cancel(id)
+	if err := q.AddDragBytes(id, 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消后 AddDragBytes err=%v, want context.Canceled", err)
+	}
+	if list = q.List(); list[0].Status != StatusCancelled {
+		t.Fatalf("取消后状态=%s", list[0].Status)
+	}
+	// 取消后迟到的 FinishDrag 不应覆盖终态。
+	q.FinishDrag(id, nil)
+	if list = q.List(); list[0].Status != StatusCancelled {
+		t.Fatalf("迟到 FinishDrag 覆盖了终态: %s", list[0].Status)
+	}
+
+	// 正常完成/失败路径。
+	id2, _ := q.StartDrag("c1", "", "a.txt", "/a.txt", 10)
+	if err := q.AddDragBytes(id2, 4); err != nil {
+		t.Fatalf("AddDragBytes: %v", err)
+	}
+	q.FinishDrag(id2, nil)
+	list = q.List()
+	if list[1].Status != StatusCompleted || list[1].Transferred != 4 {
+		t.Fatalf("完成状态异常: %+v", list[1])
+	}
+	id3, _ := q.StartDrag("c1", "", "b.txt", "/b.txt", 10)
+	q.FinishDrag(id3, errors.New("断线"))
+	list = q.List()
+	if list[2].Status != StatusFailed || list[2].Error != "断线" {
+		t.Fatalf("失败状态异常: %+v", list[2])
+	}
+}

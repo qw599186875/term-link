@@ -16,11 +16,12 @@ const (
 
 // 传输任务类型。
 const (
-	TransferKindFile        = "file"        // 单文件
-	TransferKindDirDownload = "dirDownload" // 目录递归下载(聚合进度)
-	TransferKindDirUpload   = "dirUpload"   // 目录递归上传(聚合进度)
-	TransferKindTarDownload = "tarDownload" // 目录压缩下载(远端打包 tar.gz → 下载 → 本地解包)
-	TransferKindTarUpload   = "tarUpload"   // 目录压缩上传(本地打包 tar.gz → 上传 → 远端解包)
+	TransferKindFile         = "file"         // 单文件
+	TransferKindDirDownload  = "dirDownload"  // 目录递归下载(聚合进度)
+	TransferKindDirUpload    = "dirUpload"    // 目录递归上传(聚合进度)
+	TransferKindTarDownload  = "tarDownload"  // 目录压缩下载(远端打包 tar.gz → 下载 → 本地解包)
+	TransferKindTarUpload    = "tarUpload"    // 目录压缩上传(本地打包 tar.gz → 上传 → 远端解包)
+	TransferKindDragDownload = "dragDownload" // 拖出下载(壳层按需读取 IStream, 后台流式传输)
 )
 
 // RemoteFile 远端文件枚举结果(目录下载用, RelPath 相对下载根目录)。

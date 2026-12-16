@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"io"
+	"log/slog"
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -10,6 +11,7 @@ import (
 	"termlink/backend/model"
 	"termlink/backend/sftpdrag"
 	"termlink/backend/sshx"
+	"termlink/backend/transfer"
 )
 
 // sftpDragFS 把 sshx.ConnManager 适配为 sftpdrag.RemoteFS。
@@ -31,7 +33,8 @@ func (f sftpDragFS) Open(connID, remotePath string) (io.ReadSeekCloser, error) {
 
 // SftpBeginDragOut 以 Windows 原生 OLE 拖放把 SFTP 远端文件/文件夹拖出到资源管理器或桌面。
 // 目标壳层读取 IStream 时按需从 SFTP 流式下载, 不预下载也不落临时文件;
-// 此方法阻塞到用户松开鼠标且壳层完成/放弃读取, 失败原因经 Promise 返回前端提示。
+// 数据读取与对象留在后台 STA 线程执行(不阻塞界面), 本方法在拖放交互结束(松手)后返回,
+// 传输进度/取消由传输队列跟踪, 启动失败原因经 Promise 返回前端提示。
 func (a *App) SftpBeginDragOut(connID, remotePath, name string) error {
 	if a.ssh == nil {
 		return errNoService
@@ -48,5 +51,38 @@ func (a *App) SftpBeginDragOut(connID, remotePath, name string) error {
 		RemotePath: remotePath,
 		Name:       name,
 		RunOnUI:    func(fn func()) { application.InvokeSync(fn) },
+		NewTask:    a.newDragTask,
 	})
+}
+
+// queueDragTask 把 sftpdrag 的进度/终态回调适配到传输队列。
+type queueDragTask struct {
+	q  *transfer.Queue
+	id string
+}
+
+func (t *queueDragTask) AddBytes(n int64) error { return t.q.AddDragBytes(t.id, n) }
+func (t *queueDragTask) Fail(err error)         { t.q.FinishDrag(t.id, err) }
+func (t *queueDragTask) Done()                  { t.q.FinishDrag(t.id, nil) }
+
+// failedDragTask 队列不可用时返回固定错误, 让壳层读取立即失败。
+type failedDragTask struct{ err error }
+
+func (t *failedDragTask) AddBytes(int64) error { return t.err }
+func (t *failedDragTask) Fail(error)           {}
+func (t *failedDragTask) Done()                {}
+
+// newDragTask 在壳层开始读取文件流时登记一个拖出下载任务(复用传输队列进度与取消)。
+func (a *App) newDragTask(info sftpdrag.DragTaskInfo) sftpdrag.DragTask {
+	if a.transfer == nil {
+		return nil
+	}
+	id, err := a.transfer.StartDrag("", "", info.Name, info.RemotePath, info.TotalBytes)
+	if err != nil {
+		slog.Warn("sftpdrag: 创建拖出下载任务失败", "name", info.Name, "path", info.RemotePath, "err", err)
+		return &failedDragTask{err: err}
+	}
+	slog.Info("sftpdrag: 创建拖出下载任务", "id", id, "name", info.Name, "path", info.RemotePath,
+		"bytes", info.TotalBytes, "files", info.FileCount, "dirs", info.DirCount)
+	return &queueDragTask{q: a.transfer, id: id}
 }

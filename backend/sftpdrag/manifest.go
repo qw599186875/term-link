@@ -65,6 +65,26 @@ type Request struct {
 	// RunOnUI 把回调派发到拥有窗口与消息循环的 UI 主线程执行(Windows OLE 拖放要求)。
 	// 为空时退化为在独立锁定的 OS 线程上执行(仅用于非 Wails 环境/测试)。
 	RunOnUI func(func())
+	// NewTask 在壳层首次读取文件流时创建拖出下载任务(可选)。
+	// 返回的任务用于上报进度/失败/完成; 为空表示不跟踪进度。
+	NewTask func(DragTaskInfo) DragTask
+}
+
+// DragTaskInfo 拖出下载任务创建信息。
+type DragTaskInfo struct {
+	Name       string
+	RemotePath string
+	TotalBytes int64
+	FileCount  int
+	DirCount   int
+}
+
+// DragTask 拖出下载任务句柄(由 app 层用传输队列实现)。
+// AddBytes 返回错误表示任务已被取消, 流读取应立即中止。
+type DragTask interface {
+	AddBytes(n int64) error
+	Fail(err error)
+	Done()
 }
 
 // BuildManifest 根据远端路径生成拖出清单。

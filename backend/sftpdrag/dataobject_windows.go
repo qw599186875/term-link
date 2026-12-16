@@ -5,6 +5,7 @@ package sftpdrag
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -408,6 +409,11 @@ func dobjAsyncEndOperation(this, hr, pbc, effects uintptr) uintptr {
 		d.ctx.touch()
 		d.inOp.Store(0)
 		slog.Info("sftpdrag: 壳层异步取数结束", "hr", uint32(hr), "effects", uint32(effects))
+		if int32(uint32(hr)) < 0 {
+			d.ctx.recordTaskError(fmt.Errorf("系统复制失败: 0x%08X", uint32(hr)))
+		}
+		// 壳层异步操作结束: 立即落任务终态, 避免队列长期停留在 transferring。
+		d.ctx.finalizeTask()
 	}
 	return hrOK
 }

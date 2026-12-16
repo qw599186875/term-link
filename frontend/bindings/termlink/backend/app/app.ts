@@ -862,7 +862,8 @@ export function SetDataDir(newDir: string): $CancellablePromise<model$0.SetDataD
 /**
  * SftpBeginDragOut 以 Windows 原生 OLE 拖放把 SFTP 远端文件/文件夹拖出到资源管理器或桌面。
  * 目标壳层读取 IStream 时按需从 SFTP 流式下载, 不预下载也不落临时文件;
- * 此方法阻塞到用户松开鼠标且壳层完成/放弃读取, 失败原因经 Promise 返回前端提示。
+ * 数据读取与对象留在后台 STA 线程执行(不阻塞界面), 本方法在拖放交互结束(松手)后返回,
+ * 传输进度/取消由传输队列跟踪, 启动失败原因经 Promise 返回前端提示。
  */
 export function SftpBeginDragOut(connID: string, remotePath: string, name: string): $CancellablePromise<void> {
     return $Call.ByID(33295389, connID, remotePath, name);

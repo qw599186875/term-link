@@ -9,6 +9,7 @@
  */
 import {onBeforeUnmount, onMounted} from 'vue'
 import {on, EVT} from '@/bridge'
+import {isNativeDragOutActive} from '@/utils/nativeDragOut'
 
 export const FILES_DROPPED_EVENT = 'tl-files-dropped'
 
@@ -32,6 +33,8 @@ export function useNativeFileDrop() {
   let off: (() => void) | null = null
   onMounted(() => {
     off = on<BackendFilesDroppedPayload>(EVT.filesDropped, (p) => {
+      // 应用内拖出下载触发的拖拽事件不是外部上传, 期间(含宽限期)忽略
+      if (isNativeDragOutActive()) return
       const paths = p?.paths
       if (!paths?.length) return
       let target: HTMLElement | null = null

@@ -96,7 +96,7 @@ function moveGhost(ghost: HTMLElement, x: number, y: number) {
 }
 
 /** 真正发生拖拽后拦截紧随其后的 click/dblclick, 避免误触发行点击/打开。 */
-function suppressNextClick() {
+export function suppressNextClick() {
   let timer = 0
   const remove = () => {
     window.removeEventListener('click', blocker, true)

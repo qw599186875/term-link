@@ -70,7 +70,9 @@ type Task struct {
 	ItemsDone   int
 	CurrentFile string
 
-	cancel  context.CancelFunc
+	cancel context.CancelFunc
+	// ctx 仅拖出下载任务使用: 壳层按需读取时据此判断是否已被用户取消。
+	ctx     context.Context
 	mu      sync.Mutex
 	Status  string
 	Error   string
@@ -151,6 +153,81 @@ func (q *Queue) Start(connID, sessionID, serverIP, direction, name, localPath, r
 
 	go q.run(ctx, task, offset)
 	return id, nil
+}
+
+// StartDrag 登记一个“拖出下载”任务(壳层通过 IStream 按需读取, 由后台线程提供数据)。
+// 该任务没有队列 goroutine: 进度由 AddDragBytes 累加, 终态由 FinishDrag/Cancel 驱动。
+func (q *Queue) StartDrag(connID, sessionID, name, remotePath string, totalBytes int64) (string, error) {
+	if totalBytes < 0 {
+		totalBytes = 0
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	q.mu.Lock()
+	id := q.nextID()
+	task := &Task{
+		ID: id, ConnID: connID, SessionID: sessionID, Direction: DirDownload,
+		Name: name, RemotePath: remotePath, TotalBytes: totalBytes,
+		Kind: model.TransferKindDragDownload, Status: StatusTransferring,
+		cancel: cancel, ctx: ctx,
+	}
+	q.tasks = append(q.tasks, task)
+	q.mu.Unlock()
+
+	q.emit(task, StatusTransferring)
+	return id, nil
+}
+
+// AddDragBytes 累加拖出任务已流式交给壳层的字节数; 任务已取消时返回取消错误以中止读取。
+func (q *Queue) AddDragBytes(id string, n int64) error {
+	t := q.findTask(id)
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	if t.ctx != nil && t.ctx.Err() != nil {
+		err := t.ctx.Err()
+		t.mu.Unlock()
+		return err
+	}
+	if t.finished {
+		t.mu.Unlock()
+		return nil
+	}
+	if n > 0 {
+		t.Transferred += n
+		if t.TotalBytes > 0 && t.Transferred > t.TotalBytes {
+			t.Transferred = t.TotalBytes
+		}
+	}
+	t.mu.Unlock()
+	if n > 0 {
+		q.report(t)
+	}
+	return nil
+}
+
+// FinishDrag 结束拖出任务: err 非空记为失败, 否则记为完成。重复调用会被终态标记忽略。
+func (q *Queue) FinishDrag(id string, err error) {
+	t := q.findTask(id)
+	if t == nil {
+		return
+	}
+	if err != nil {
+		q.finish(t, StatusFailed, err.Error())
+		return
+	}
+	q.finish(t, StatusCompleted, "")
+}
+
+func (q *Queue) findTask(id string) *Task {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, t := range q.tasks {
+		if t.ID == id {
+			return t
+		}
+	}
+	return nil
 }
 
 // StartDir 添加并启动“整目录下载”任务(远端目录 → 本地目录, 保持相对结构)。
@@ -793,6 +870,15 @@ func (q *Queue) Cancel(id string) {
 		return
 	}
 	t.mu.Lock()
+	if t.Kind == model.TransferKindDragDownload {
+		cancel := t.cancel
+		t.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		q.finish(t, StatusCancelled, "")
+		return
+	}
 	paused := t.Status == StatusPaused
 	cancel := t.cancel
 	t.mu.Unlock()
@@ -821,6 +907,10 @@ func (q *Queue) Pause(id string) {
 		return
 	}
 	t.mu.Lock()
+	if t.Kind == model.TransferKindDragDownload {
+		t.mu.Unlock()
+		return
+	}
 	active := t.Status == StatusQueued || t.Status == StatusTransferring
 	if active {
 		t.paused = true
@@ -854,6 +944,10 @@ func (q *Queue) Resume(id string) error {
 	}
 
 	t.mu.Lock()
+	if t.Kind == model.TransferKindDragDownload {
+		t.mu.Unlock()
+		return errors.New("transfer: 拖出任务不支持暂停续传")
+	}
 	if t.finished {
 		t.mu.Unlock()
 		return errors.New("transfer: 任务已结束, 无法继续")

@@ -1,11 +1,9 @@
 <script lang="ts" setup>
-import {computed, reactive, ref} from 'vue'
-import {
-  ChevronRight, ClipboardPaste, Copy, Download, Folder, FolderPlus, Pencil, Plug, Plus,
-  RefreshCw, Search, Star, Trash2, Upload
-} from 'lucide-vue-next'
-import {useDialog, useMessage} from 'naive-ui'
-import ContextMenu from '@/components/common/ContextMenu.vue'
+import {computed, onMounted, reactive, ref} from 'vue'
+import type {Component} from 'vue'
+import {ClipboardPaste, Copy, Plus} from 'lucide-vue-next'
+import {useMessage} from 'naive-ui'
+import ContentTree, {type FolderApi, type LeafLike} from '@/components/content/ContentTree.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import SessionEditDialog from './SessionEditDialog.vue'
 import HostKeyTrustDialog from '@/components/common/HostKeyTrustDialog.vue'
@@ -13,7 +11,7 @@ import {useHostKeyTrust} from '@/composables/useHostKeyTrust'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {
-  AddFolder, AddSession, DeleteFolder, DeleteSession,
+  AddSession, DeleteFolder, DeleteSession,
   ExportAllDataToFile, ImportAllDataFromFile, SftpSessionConnect,
   SaveFolders, SaveSessions
 } from '@/bridge'
@@ -25,8 +23,6 @@ import {
 } from '@/utils/tree'
 import {nowISO, uid} from '@/utils/uid'
 import {protocolMeta} from '@/utils/protocol'
-import {promptForInput} from '@/utils/prompt'
-import {startPointerDrag, type DropDetail} from '@/utils/pointerDrag'
 
 type Session = model.SessionConfig
 type Folder = model.SessionFolder
@@ -34,7 +30,6 @@ type Folder = model.SessionFolder
 const sessionStore = useSessionStore()
 const tabStore = useTabStore()
 const message = useMessage()
-const naiveDialog = useDialog()
 
 /* 独立 SFTP 建连时的主机密钥指纹确认(首次连接 TOFU)。 */
 const {
@@ -46,80 +41,199 @@ const {
 } = useHostKeyTrust()
 
 const dialog = reactive({show: false, session: null as Session | null, parentFolderId: ''})
-const menuRef = ref<InstanceType<typeof ContextMenu>>()
-const expanded = ref<Record<string, boolean>>({})
-const selected = ref('')
-const filter = ref('')
 const clipboard = ref<{kind: 'session' | 'folder'; id: string} | null>(null)
 
-interface Row {
-  kind: 'folder' | 'session'
-  id: string
-  name: string
-  protocol?: string
-  depth: number
-  folder?: Folder
-  leaf?: Session
-  expanded?: boolean
-  starred?: boolean
+/** 统一错误文案(用于给 ContentTree 抛错展示)。 */
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+function wrapErr(prefix: string, e: unknown): Error {
+  return new Error(`${prefix}: ${errText(e)}`)
 }
 
-function sorted<T>(arr: T[], key: (x: T) => number): T[] {
-  return [...arr].sort((a, b) => key(a) - key(b))
+const folders = computed(() => sessionStore.folders as Folder[])
+
+/** 文件夹 id → 后端存储的相对路径(如 'a/b', 根为 '')。 */
+const derivedFolderPaths = computed(() => deriveFolderPaths(folders.value))
+
+/** 把后端相对路径转成 ContentTree 使用的完整路径('' 根, 否则 '/a/b')。 */
+function toTreePath(raw?: string): string {
+  const s = (raw || '').trim().replace(/\/+/g, '/').replace(/^\/+|\/+$/g, '')
+  return s ? '/' + s : ''
+}
+function normTreePath(p: string): string {
+  const s = (p || '').trim().replace(/\/+/g, '/').replace(/^\/+|\/+$/g, '')
+  return s ? '/' + s : ''
+}
+function parentTreePath(p: string): string {
+  if (!p) return ''
+  const i = p.lastIndexOf('/')
+  return i <= 0 ? '' : p.slice(0, i)
+}
+function baseTreePath(p: string): string {
+  return p.slice(p.lastIndexOf('/') + 1)
 }
 
-const rows = computed<Row[]>(() => {
-  const q = filter.value.trim().toLowerCase()
-  const forceOpen = q !== ''
-  const foldersBy = new Map<string, Folder[]>()
-  const leavesBy = new Map<string, Session[]>()
-  for (const f of sessionStore.folders as Folder[]) {
-    const k = f.parentFolderId || ''
-    foldersBy.set(k, [...(foldersBy.get(k) || []), f])
+/** 路径 → 文件夹(同父级同名文件夹会冲突, 挂载时提示用户重命名)。 */
+const folderByPath = computed(() => {
+  const m = new Map<string, Folder>()
+  for (const f of folders.value) {
+    const tp = toTreePath(derivedFolderPaths.value[f.id] || '')
+    if (tp && !m.has(tp)) m.set(tp, f)
   }
-  for (const s of sessionStore.sessions as Session[]) {
-    const k = s.parentFolderId || ''
-    leavesBy.set(k, [...(leavesBy.get(k) || []), s])
-  }
-  const matches = (name: string) => !q || name.toLowerCase().includes(q)
-
-  const out: Row[] = []
-  const appendFolder = (f: Folder, depth: number) => {
-    const kids = sorted(foldersBy.get(f.id) || [], (x) => x.sortOrder || 0)
-    const leaves = sorted(leavesBy.get(f.id) || [], (x) => x.sortOrder || 0)
-    const open = forceOpen || expanded.value[f.id] === true
-    out.push({
-      kind: 'folder', id: f.id, name: f.name, depth, folder: f,
-      expanded: open
-    })
-    if (open) {
-      for (const k of kids) appendFolder(k, depth + 1)
-      for (const s of leaves) {
-        if (!q || matches(s.name)) out.push({kind: 'session', id: s.id, name: s.name, protocol: s.protocol, depth: depth + 1, leaf: s, starred: sessionStore.isStarred('session', s.id)})
-      }
-    }
-  }
-
-  for (const f of sorted(foldersBy.get('') || [], (x) => x.sortOrder || 0)) appendFolder(f, 0)
-  for (const s of sorted(leavesBy.get('') || [], (x) => x.sortOrder || 0)) {
-    if (!q || matches(s.name)) out.push({kind: 'session', id: s.id, name: s.name, protocol: s.protocol, depth: 0, leaf: s, starred: sessionStore.isStarred('session', s.id)})
-  }
-  return out
+  return m
 })
 
-function toggle(row: Row) {
-  if (row.kind !== 'folder' || !row.folder) return
-  expanded.value[row.id] = expanded.value[row.id] !== true
+/** ContentTree 文件夹路径列表(去重)。 */
+const folderPaths = computed(() => {
+  const seen = new Set<string>()
+  for (const f of folders.value) {
+    const tp = toTreePath(derivedFolderPaths.value[f.id] || '')
+    if (tp) seen.add(tp)
+  }
+  return [...seen]
+})
+
+/** 会话映射为 ContentTree 叶子(路径取父文件夹完整路径, 排序保留 sortOrder)。 */
+const leafItems = computed<LeafLike[]>(() =>
+  (sessionStore.sessions as Session[]).map((s) => ({
+    id: s.id,
+    name: s.name,
+    folderPath: toTreePath(derivedFolderPaths.value[s.parentFolderId || ''] || ''),
+    sortOrder: s.sortOrder ?? 0
+  }))
+)
+
+const folderOrder = computed(() => {
+  const m = new Map<string, number>()
+  for (const f of folders.value) {
+    const tp = toTreePath(derivedFolderPaths.value[f.id] || '')
+    if (tp) m.set(tp, f.sortOrder ?? 0)
+  }
+  return m
+})
+function folderCompare(a: string, b: string): number {
+  return (folderOrder.value.get(a) ?? 0) - (folderOrder.value.get(b) ?? 0) || a.localeCompare(b)
 }
 
-// ---- 打开/编辑 ----
-function openNew(parentFolderId: string) {
+// ---- 会话/协议图标与颜色(复用协议元数据) ----
+function sessionOf(leaf: LeafLike): Session | undefined {
+  return sessionStore.sessionById(leaf.id) as Session | undefined
+}
+function protocolOf(leaf: LeafLike): string {
+  return sessionOf(leaf)?.protocol || 'ssh'
+}
+function leafIconOf(leaf: LeafLike): Component {
+  return protocolMeta(protocolOf(leaf)).icon as Component
+}
+function leafIconColorOf(leaf: LeafLike): string {
+  return protocolMeta(protocolOf(leaf)).color
+}
+function leafIconTitleOf(leaf: LeafLike): string {
+  return protocolMeta(protocolOf(leaf)).label
+}
+
+onMounted(() => {
+  const seen = new Map<string, string>()
+  let dup = false
+  for (const f of folders.value) {
+    const tp = toTreePath(derivedFolderPaths.value[f.id] || '')
+    if (!tp) continue
+    const first = seen.get(tp)
+    if (first && first !== f.id) dup = true
+    else seen.set(tp, f.id)
+  }
+  if (dup) message.warning('存在同父级同名文件夹, 路径无法区分, 建议重命名后再拖拽移动')
+})
+
+// ---- 文件夹操作(适配文件夹 id 模型 ↔ ContentTree 路径模型) ----
+const folderApi: FolderApi = {
+  async create(parentPath, name) {
+    const nm = name.trim()
+    if (!nm) throw new Error('文件夹名称不能为空')
+    if (nm.includes('/')) throw new Error('文件夹名称不能包含 /')
+    const tp = normTreePath(parentPath)
+    const parent = tp ? folderByPath.value.get(tp) : undefined
+    if (tp && !parent) throw new Error('目标父文件夹不存在')
+    const parentId = parent?.id || ''
+    if (folders.value.some((f) => (f.parentFolderId || '') === parentId && f.name === nm)) {
+      throw new Error(`同目录下已存在文件夹「${nm}」`)
+    }
+    const maxOrder = folders.value
+      .filter((f) => (f.parentFolderId || '') === parentId)
+      .reduce((m, f) => Math.max(m, f.sortOrder || 0), -1)
+    const f = {
+      id: uid(), name: nm, parentFolderId: parentId || undefined,
+      folderPath: '', sortOrder: maxOrder + 1
+    } as Folder
+    const reconciled = reconcileFolderPaths([...folders.value, f])
+    try {
+      await SaveFolders(reconciled)
+    } catch (e) {
+      throw wrapErr('保存文件夹失败', e)
+    }
+    await sessionStore.refreshFolders()
+  },
+  async move(path, toPath) {
+    const src = folderByPath.value.get(normTreePath(path))
+    if (!src) throw new Error('源文件夹不存在, 请刷新后重试')
+    const targetPath = normTreePath(toPath)
+    const targetParentPath = parentTreePath(targetPath)
+    const targetParent = targetParentPath ? folderByPath.value.get(targetParentPath) : undefined
+    if (targetParentPath && !targetParent) throw new Error('目标父文件夹不存在')
+    const newName = baseTreePath(targetPath)
+    if (!newName || newName.includes('/')) throw new Error('文件夹名称无效')
+    const parentId = targetParent?.id || ''
+    if (parentId === src.id) throw new Error('不能移动到自身或子文件夹下')
+    if (folders.value.some((f) => f.id !== src.id && (f.parentFolderId || '') === parentId && f.name === newName)) {
+      throw new Error(`同目录下已存在文件夹「${newName}」`)
+    }
+    const list = folders.value.map((f) =>
+      f.id === src.id ? ({...f, name: newName, parentFolderId: parentId || undefined} as Folder) : f
+    )
+    const reconciled = reconcileFolderPaths(list)
+    try {
+      await SaveFolders(reconciled)
+    } catch (e) {
+      throw wrapErr('保存文件夹失败', e)
+    }
+    await sessionStore.refreshFolders()
+  },
+  async remove(path) {
+    const src = folderByPath.value.get(normTreePath(path))
+    if (!src) throw new Error('文件夹不存在, 请刷新后重试')
+    try {
+      await DeleteFolder(src.id)
+    } catch (e) {
+      throw wrapErr('删除文件夹失败', e)
+    }
+    await Promise.all([sessionStore.refreshFolders(), sessionStore.refreshSessions()])
+  }
+}
+
+function folderDeleteText(path: string) {
+  const f = folderByPath.value.get(normTreePath(path))
+  const n = f ? collectSubtreeIds(folders.value, f.id).size : 1
+  return {
+    content: `将把文件夹「${f?.name || baseTreePath(path)}」及其下 ${n} 个文件夹与关联会话移入回收站, 可随时整棵还原或彻底删除。`,
+    positiveText: '移入回收站'
+  }
+}
+
+// ---- 打开/编辑/连接 ----
+function openNew(folderPath: string) {
+  const tp = normTreePath(folderPath)
+  const folder = tp ? folderByPath.value.get(tp) : undefined
+  if (tp && !folder) {
+    message.error('目标文件夹不存在')
+    return
+  }
   dialog.session = null
-  dialog.parentFolderId = parentFolderId
+  dialog.parentFolderId = folder?.id || ''
   dialog.show = true
 }
-function openEdit(id: string) {
-  const s = sessionStore.sessionById(id)
+function openEditLeaf(leaf: LeafLike) {
+  const s = sessionOf(leaf)
   if (!s) return
   dialog.session = s
   dialog.parentFolderId = s.parentFolderId || ''
@@ -211,378 +325,189 @@ async function connect(id: string, forceNew = false) {
 }
 
 async function exportAll() {
-  const path = await ExportAllDataToFile()
-  if (path) message.success(`已导出到 ${path}`)
-  else message.info('已取消导出')
+  try {
+    const path = await ExportAllDataToFile()
+    if (path) message.success(`已导出到 ${path}`)
+    else message.info('已取消导出')
+  } catch (e) {
+    throw wrapErr('导出失败', e)
+  }
 }
 
 async function importAll() {
-  const path = await ImportAllDataFromFile()
-  if (path) {
-    await sessionStore.loadAll()
-    message.success(`已导入 ${path}`)
-  } else message.info('已取消导入')
+  try {
+    const path = await ImportAllDataFromFile()
+    if (path) {
+      await sessionStore.loadAll()
+      message.success(`已导入 ${path}`)
+    } else message.info('已取消导入')
+  } catch (e) {
+    throw wrapErr('导入失败', e)
+  }
 }
 
 /** 手动刷新会话与文件夹(重新读盘)。 */
 async function refreshAll() {
+  await Promise.all([sessionStore.refreshSessions(), sessionStore.refreshFolders()])
+}
+
+// ---- 叶子(会话)操作 ----
+function onRunLeaf(leaf: LeafLike) {
+  void connect(leaf.id)
+}
+
+async function onMoveLeaf(leafId: string, targetFolderPath: string): Promise<boolean> {
+  const moved = sessionStore.sessionById(leafId)
+  if (!moved) throw new Error('会话不存在, 请刷新后重试')
+  const tp = normTreePath(targetFolderPath)
+  let targetId = ''
+  if (tp) {
+    const target = folderByPath.value.get(tp)
+    if (!target) throw new Error('目标文件夹不存在')
+    targetId = target.id
+  }
+  if ((moved.parentFolderId || '') === targetId) return false
+  const paths = deriveFolderPaths(folders.value)
+  const list = (sessionStore.sessions as Session[]).map((s) =>
+    s.id === leafId ? ({...s, parentFolderId: targetId || undefined} as Session) : s
+  )
   try {
-    await Promise.all([sessionStore.refreshSessions(), sessionStore.refreshFolders()])
-    message.success('会话数据已刷新')
+    await SaveSessions(reconcileLeafPaths(list, paths))
   } catch (e) {
-    message.error(String(e))
+    console.error('[SessionTree] 移动会话保存失败', {sessionId: leafId, targetFolderId: targetId, err: e})
+    throw wrapErr('移动会话失败', e)
+  }
+  await sessionStore.refreshSessions()
+  return true
+}
+
+async function onRemoveLeaf(leaf: LeafLike) {
+  try {
+    await DeleteSession(leaf.id)
+    await sessionStore.refreshSessions()
+  } catch (e) {
+    throw wrapErr('删除会话失败', e)
   }
 }
 
-// ---- 文件夹操作 ----
-function newFolder(parentId: string) {
-  promptForInput({title: '新建文件夹', placeholder: '文件夹名称'})
-    .then((name) => {
-      if (!name) return
-      const maxOrder = (sessionStore.folders as Folder[])
-        .filter((f) => (f.parentFolderId || '') === (parentId || ''))
-        .reduce((m, f) => Math.max(m, f.sortOrder || 0), -1)
-      const f = {
-        id: uid(), name: name, parentFolderId: parentId || undefined,
-        folderPath: '', sortOrder: maxOrder + 1
-      } as Folder
-      const reconciled = reconcileFolderPaths([...sessionStore.folders, f] as Folder[])
-      void SaveFolders(reconciled)
-      void sessionStore.refreshFolders()
-    })
+// ---- 复制/粘贴 ----
+function copyItem(kind: 'session' | 'folder', id: string) {
+  clipboard.value = {kind, id}
+  message.success('已复制, 可在目标文件夹或根目录右键粘贴')
 }
 
-function renameFolder(id: string) {
-  const f = sessionStore.folderById(id)
-  if (!f) return
-  promptForInput({title: '重命名文件夹', defaultValue: f.name, placeholder: '新的名称'})
-    .then((name) => {
-      if (!name || name === f.name) return
-      const all = (sessionStore.folders as Folder[]).map((x) =>
-        x.id === id ? {...x, name} : x
-      )
-      const reconciled = reconcileFolderPaths(all)
-      void SaveFolders(reconciled)
-      void sessionStore.refreshFolders()
-    })
-}
-
-function removeFolder(id: string) {
-  const f = sessionStore.folderById(id)
-  const n = collectSubtreeIds(sessionStore.folders as Folder[], id).size
-  naiveDialog.warning({
-    title: '删除文件夹',
-    content: `将把文件夹「${f?.name}」及其下 ${n} 个文件夹与关联会话移入回收站, 可随时整棵还原或彻底删除。`,
-    positiveText: '移入回收站',
-    negativeText: '取消',
-    onPositiveClick: () => {
-      void DeleteFolder(id)
-      void sessionStore.refreshFolders()
-      void sessionStore.refreshSessions()
-      message.success('已移入回收站')
-    }
-  })
-}
-
-function removeSession(id: string) {
-  const s = sessionStore.sessionById(id)
-  naiveDialog.warning({
-    title: '删除会话',
-    content: `确定删除会话「${s?.name || id}」? 将先移入回收站, 可还原或彻底删除。`,
-    positiveText: '移入回收站',
-    negativeText: '取消',
-    onPositiveClick: () => {
-      void DeleteSession(id)
-      void sessionStore.refreshSessions()
-      message.success('已移入回收站')
-    }
-  })
-}
-
-function pasteInto(folderId: string) {
+async function pasteInto(folderId: string) {
   const c = clipboard.value
   if (!c) return
   clipboard.value = null
-  if (c.kind === 'session') {
-    const src = sessionStore.sessionById(c.id)
-    if (!src) return
-    const copy = {
-      ...src,
-      id: uid(),
-      name: src.name + ' 副本',
-      parentFolderId: folderId || undefined,
-      createdAt: nowISO(),
-      updatedAt: nowISO()
-    } as Session
-    void AddSession(copy)
-    void sessionStore.refreshSessions()
-  } else {
-    const src = sessionStore.folderById(c.id)
-    if (!src) return
-    if (folderId === src.id) return
-    if (collectSubtreeIds(sessionStore.folders as Folder[], src.id).has(folderId)) {
-      message.warning('不能移动到自身或子文件夹下')
-      return
+  try {
+    if (c.kind === 'session') {
+      const src = sessionStore.sessionById(c.id)
+      if (!src) throw new Error('源会话不存在, 请重新复制')
+      const copy = {
+        ...src,
+        id: uid(),
+        name: src.name + ' 副本',
+        parentFolderId: folderId || undefined,
+        createdAt: nowISO(),
+        updatedAt: nowISO()
+      } as Session
+      await AddSession(copy)
+      await sessionStore.refreshSessions()
+      message.success(`已粘贴会话「${copy.name}」`)
+    } else {
+      const source = folders.value.find((f) => f.id === c.id)
+      if (!source) throw new Error('源文件夹不存在, 请重新复制')
+      if (folderId === source.id) throw new Error('不能粘贴到自身')
+      if (collectSubtreeIds(folders.value, source.id).has(folderId)) {
+        throw new Error('不能粘贴到自身或子文件夹下')
+      }
+      const clone = (f: Folder, parentId: string | undefined): Folder[] => {
+        const nid = uid()
+        const node = {...f, id: nid, parentFolderId: parentId, folderPath: ''} as Folder
+        const kids = folders.value.filter((x) => (x.parentFolderId || '') === f.id)
+        const children: Folder[] = []
+        for (const k of kids) children.push(...clone(k, nid))
+        return [node, ...children]
+      }
+      const cloned = clone(source, folderId || undefined)
+      const reconciled = reconcileFolderPaths([...folders.value, ...cloned])
+      await SaveFolders(reconciled)
+      await sessionStore.refreshFolders()
+      message.success(`已粘贴文件夹「${source.name}」`)
     }
-    const clone = (f: Folder, parentId: string | undefined): Folder[] => {
-      const nid = uid()
-      const node = {...f, id: nid, parentFolderId: parentId, folderPath: ''}
-      const kids = (sessionStore.folders as Folder[]).filter(
-        (x) => (x.parentFolderId || '') === f.id
-      )
-      const children: Folder[] = []
-      for (const k of kids) children.push(...clone(k, nid))
-      return [node, ...children]
-    }
-    const cloned = clone(src, folderId || undefined)
-    const reconciled = reconcileFolderPaths([...sessionStore.folders, ...cloned] as Folder[])
-    void SaveFolders(reconciled)
-    void sessionStore.refreshFolders()
+  } catch (e) {
+    message.error(errText(e))
   }
 }
 
-// ---- 菜单 ----
-function ctx(e: MouseEvent, row?: Row) {
-  const items: MenuItem[] = []
-  if (row?.kind === 'folder') {
-    items.push(
-      {label: '在此新建会话', icon: Plus, onClick: () => openNew(row.id)},
-      {label: '新建子文件夹', icon: Plus, onClick: () => newFolder(row.id)},
-      {divider: true},
-      {label: '重命名', icon: Pencil, onClick: () => renameFolder(row.id)},
-      {label: '复制', icon: Copy, onClick: () => (clipboard.value = {kind: 'folder', id: row.id})},
-      {divider: true},
-      {label: '删除文件夹', icon: Trash2, danger: true, onClick: () => removeFolder(row.id)}
-    )
-  } else if (row?.kind === 'session') {
-    items.push(
-      {label: '连接', icon: Plug, onClick: () => void connect(row.id)},
-      {label: '在新标签中打开', icon: Plus, onClick: () => void connect(row.id, true)},
-      {label: '编辑', icon: Pencil, onClick: () => openEdit(row.id)},
-      {divider: true},
-      {label: '复制', icon: Copy, onClick: () => (clipboard.value = {kind: 'session', id: row.id})},
-      {label: '收藏', icon: Star, onClick: () => void sessionStore.toggleStar('session', row.id)},
-      {divider: true},
-      {label: '删除会话', icon: Trash2, danger: true, onClick: () => removeSession(row.id)}
-    )
-  } else {
-    items.push(
-      {label: '新建会话…', icon: Plus, onClick: () => openNew('')},
-      {label: '新建文件夹…', icon: Plus, onClick: () => newFolder('')}
-    )
+// ---- 右键菜单扩展 ----
+function extraLeafMenu(leaf: LeafLike): MenuItem[] {
+  const items: MenuItem[] = [
+    {label: '在新标签中打开', icon: Plus, onClick: () => void connect(leaf.id, true)},
+    {label: '复制', icon: Copy, onClick: () => copyItem('session', leaf.id)}
+  ]
+  if (clipboard.value) {
+    items.push({divider: true})
+    items.push({label: '粘贴到此处', icon: ClipboardPaste, onClick: () => void pasteInto('')})
   }
-  if (clipboard.value && row) {
-    items.push(
-      {divider: true},
-      {
-        label: '粘贴到此处',
-        icon: ClipboardPaste,
-        onClick: () => pasteInto(row.kind === 'folder' ? row.id : '')
-      }
-    )
+  return items
+}
+
+function extraFolderMenu(path: string): MenuItem[] {
+  const f = folderByPath.value.get(normTreePath(path))
+  if (!f) return []
+  const items: MenuItem[] = [{label: '复制', icon: Copy, onClick: () => copyItem('folder', f.id)}]
+  if (clipboard.value) {
+    items.push({divider: true})
+    items.push({label: '粘贴到此处', icon: ClipboardPaste, onClick: () => void pasteInto(f.id)})
   }
-  void menuRef.value?.show(e, items)
+  return items
+}
+
+function extraRootMenu(): MenuItem[] {
+  if (!clipboard.value) return []
+  return [
+    {divider: true},
+    {label: '粘贴到此处', icon: ClipboardPaste, onClick: () => void pasteInto('')}
+  ]
 }
 
 function onSaved() {
   const id = dialog.session?.id
   if (id) connect(id)
 }
-
-// ---- 拖拽 ----
-function onRowPointerDown(row: Row, ev: PointerEvent) {
-  startPointerDrag(ev, {
-    type: row.kind === 'folder' ? 'session-folder' : 'session',
-    id: row.id,
-    label: row.name
-  })
-}
-
-async function onDropInto(folderId: string, ev: Event) {
-  const detail = (ev as CustomEvent<DropDetail>).detail
-  const payload = detail?.payload
-  if (!payload) return
-  const id = typeof payload.id === 'string' ? payload.id : ''
-  if (!id) return
-  const kind = payload.type === 'session' ? 'session' : payload.type === 'session-folder' ? 'folder' : ''
-  if (!kind) return
-  try {
-    if (kind === 'session') {
-      const moved = sessionStore.sessionById(id)
-      if (!moved || (moved.parentFolderId || '') === (folderId || '')) return
-      const list = (sessionStore.sessions as Session[]).map((s) =>
-        s.id === id ? model.SessionConfig.createFrom({...s, parentFolderId: folderId || undefined}) : s
-      )
-      const paths = deriveFolderPaths(sessionStore.folders as Folder[])
-      await SaveSessions(reconcileLeafPaths(list, paths))
-      await sessionStore.refreshSessions()
-      message.success(`已移动会话「${moved.name}」`)
-    } else {
-      if (id === folderId) return
-      if (collectSubtreeIds(sessionStore.folders as Folder[], id).has(folderId)) {
-        message.warning('不能移动到自身或子文件夹下')
-        return
-      }
-      const moved = sessionStore.folderById(id)
-      if (!moved || (moved.parentFolderId || '') === (folderId || '')) return
-      const list = (sessionStore.folders as Folder[]).map((f) =>
-        f.id === id ? {...f, parentFolderId: folderId || undefined} : f
-      )
-      const reconciled = reconcileFolderPaths(list)
-      await SaveFolders(reconciled)
-      await sessionStore.refreshFolders()
-      message.success(`已移动文件夹「${moved.name}」`)
-    }
-  } catch (e) {
-    message.error(`移动失败: ${e instanceof Error ? e.message : String(e)}`)
-  }
-}
 </script>
 
 <template>
   <div class="flex h-full flex-col">
-    <!-- 第一行: 搜索(独立整行) -->
-    <div class="shrink-0 border-b border-line px-2 pt-1.5 pb-1">
-      <div class="relative">
-        <Search :size="12" class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-text-dim"/>
-        <input
-          v-model="filter"
-          class="h-6 w-full rounded border border-line bg-canvas pl-7 pr-2 text-xs text-text-main outline-none placeholder:text-text-dim focus:border-primary/50"
-          placeholder="搜索会话..."
-        />
-      </div>
-    </div>
-    <!-- 第二行: 操作按钮(含刷新) -->
-    <div class="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1">
-      <button
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/10 hover:text-text-main"
-        title="刷新会话/文件夹"
-        @click="refreshAll"
-      >
-        <RefreshCw :size="13"/>
-      </button>
-      <span class="mx-0.5 h-4 w-px shrink-0 bg-line"/>
-      <button
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-primary/10 hover:text-primary"
-        title="新建会话"
-        @click="openNew('')"
-      >
-        <Plus :size="14"/>
-      </button>
-      <button
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/10 hover:text-text-main"
-        title="新建文件夹"
-        @click="newFolder('')"
-      >
-        <FolderPlus :size="14"/>
-      </button>
-      <button
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/10 hover:text-text-main"
-        title="导入会话"
-        @click="importAll()"
-      >
-        <Upload :size="14"/>
-      </button>
-      <button
-        class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/10 hover:text-text-main"
-        title="导出全部"
-        @click="exportAll()"
-      >
-        <Download :size="14"/>
-      </button>
-    </div>
-
-    <!-- 树区(根空白处可粘贴/新建; 拖放以文件夹行为落点) -->
-    <div
-      class="flex-1 overflow-y-auto py-1"
-      @contextmenu.prevent="ctx($event)"
-    >
-      <div v-for="row in rows" :key="`${row.kind}-${row.id}`">
-        <!-- 文件夹行 -->
-        <div
-          v-if="row.kind === 'folder'"
-          class="group flex cursor-pointer items-center gap-1 rounded px-1 py-[2px] text-xs"
-          :class="selected === row.id ? 'bg-primary/10' : 'hover:bg-white/5'"
-          :style="{marginLeft: `${row.depth * 14}px`}"
-          data-tl-drop="session-folder"
-          data-tl-drop-accept="session,session-folder"
-          @pointerdown="onRowPointerDown(row, $event)"
-          @click="selected = row.id"
-          @tl-drop="onDropInto(row.id, $event)"
-          @contextmenu.stop.prevent="ctx($event, row)"
-        >
-          <span
-            class="shrink-0 text-[12px] leading-none transition-transform"
-            :class="row.expanded ? 'text-warn' : 'text-text-dim'"
-            @click.stop="toggle(row)"
-          >{{ row.expanded ? '▾' : '▸' }}</span>
-          <Folder
-            :size="13"
-            class="shrink-0 text-warn/90"
-            :class="row.expanded ? '' : 'opacity-80'"
-          />
-          <span
-            class="tl-ellipsis flex-1 font-semibold text-text-main"
-            @click.stop="toggle(row)"
-            @dblclick.stop="toggle(row)"
-          >{{ row.name }}</span>
-          <Star
-            v-if="row.starred"
-            :size="12"
-            class="shrink-0 fill-warn text-warn"
-          />
-        </div>
-        <!-- 会话行 -->
-        <div
-          v-else
-          class="group flex cursor-pointer items-center gap-1.5 rounded px-1 py-[2px] text-xs"
-          :class="selected === row.id ? 'bg-primary/10' : 'hover:bg-white/5'"
-          :style="{marginLeft: `${row.depth * 14 + 16}px`}"
-          @pointerdown="onRowPointerDown(row, $event)"
-          @click="selected = row.id"
-          @dblclick="connect(row.id)"
-          @contextmenu.stop.prevent="ctx($event, row)"
-        >
-          <span
-            class="flex h-4 w-4 shrink-0 items-center justify-center"
-            :title="protocolMeta(row.protocol || 'ssh').label"
-            :style="{color: protocolMeta(row.protocol || 'ssh').color}"
-          >
-            <component :is="protocolMeta(row.protocol || 'ssh').icon" :size="14"/>
-          </span>
-          <span class="tl-ellipsis flex-1 text-text-2">{{ row.name }}</span>
-          <Star
-            :size="12"
-            class="shrink-0 cursor-pointer transition"
-            :class="row.starred
-              ? 'fill-warn text-warn'
-              : 'text-text-dim opacity-50 hover:!opacity-100 group-hover:opacity-80'"
-            @click.stop="void sessionStore.toggleStar('session', row.id)"
-          />
-        </div>
-        <!-- 文件夹行下方保留间距 -->
-        <div
-          v-if="row.kind === 'folder'"
-          class="h-[5px] w-full"
-          :style="{marginLeft: `${row.depth * 14 + 16}px`}"
-        />
-      </div>
-
-      <div v-if="!rows.length" class="px-2 py-6 text-center text-xs text-text-dim">
-        {{ filter ? '未找到匹配会话' : '暂无会话 — 新建或导入会话开始使用' }}
-      </div>
-      <!-- 根放置区 -->
-      <div
-        class="mt-1 flex h-7 items-center justify-center rounded border border-dashed text-[11px] transition-colors"
-        :class="'border-line text-text-dim hover:border-primary/40 hover:text-text-sub'"
-        :style="{display: rows.length ? 'flex' : 'none'}"
-        data-tl-drop="session-root"
-        data-tl-drop-accept="session,session-folder"
-        @tl-drop="onDropInto('', $event)"
-      >
-        拖放到根目录
-      </div>
-    </div>
+    <ContentTree
+      :leaves="leafItems"
+      :folders="folderPaths"
+      star-kind="session"
+      :leaf-icon-of="leafIconOf"
+      :leaf-icon-color="leafIconColorOf"
+      :leaf-icon-title="leafIconTitleOf"
+      :leaf-icon-size="14"
+      :folder-compare="folderCompare"
+      :folder-api="folderApi"
+      :folder-delete-text="folderDeleteText"
+      :extra-leaf-menu="extraLeafMenu"
+      :extra-folder-menu="extraFolderMenu"
+      :extra-root-menu="extraRootMenu"
+      new-leaf-label="新建会话…"
+      new-leaf-here-label="在此新建会话"
+      run-label="连接"
+      :on-create="openNew"
+      :on-edit="openEditLeaf"
+      :on-remove="onRemoveLeaf"
+      :on-run="onRunLeaf"
+      :on-move-leaf="onMoveLeaf"
+      :on-import="importAll"
+      :on-export="exportAll"
+      :on-refresh="refreshAll"
+      empty-text="暂无会话 — 新建或导入会话开始使用"
+    />
 
     <SessionEditDialog
       v-model:show="dialog.show"
@@ -601,7 +526,5 @@ async function onDropInto(folderId: string, ev: Event) {
       :busy="hostKeyBusy"
       @trust="trustHostKey"
     />
-
-    <ContextMenu ref="menuRef"/>
   </div>
 </template>

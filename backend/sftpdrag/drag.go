@@ -6,7 +6,7 @@ import (
 )
 
 // DragOut 生成远端清单并通过系统原生拖放把文件/文件夹拖出到资源管理器或桌面。
-// 该调用会阻塞到用户松开鼠标且系统壳层完成（或放弃）数据读取。
+// 该调用阻塞到系统拖放交互结束(松手); 壳层后续异步读取由后台线程继续服务。
 func DragOut(req Request) error {
 	m, err := BuildManifest(req.FS, req.ConnID, req.RemotePath, req.Name)
 	if err != nil {
@@ -16,7 +16,7 @@ func DragOut(req Request) error {
 	slog.Info("sftpdrag: 拖出清单就绪",
 		"conn", req.ConnID, "root", m.RootRemotePath, "name", m.RootName,
 		"files", m.FileCount, "dirs", m.DirCount, "bytes", m.TotalBytes)
-	if err := startNativeDrag(m, req.FS, req.ConnID, req.RunOnUI); err != nil {
+	if err := startNativeDrag(m, req); err != nil {
 		slog.Error("sftpdrag: 原生拖放失败", "root", m.RootRemotePath, "err", err)
 		return fmt.Errorf("拖拽下载失败: %w", err)
 	}

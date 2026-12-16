@@ -59,6 +59,7 @@ export function transferFailTitle(kind?: string, direction?: string): string {
     case 'dirUpload': return '上传文件夹失败'
     case 'tarDownload': return '压缩下载失败'
     case 'tarUpload': return '压缩上传失败'
+    case 'dragDownload': return '拖出下载失败'
     default: return isUpload ? '上传失败' : '下载失败'
   }
 }
@@ -138,8 +139,10 @@ export const useTransferStore = defineStore('transfer', () => {
       })
     }
     if (['completed', 'failed', 'cancelled'].includes(p.status)) {
-      // 3 秒后自动从栏中消失(completed 保留可点开路径, 保留在历史)
-      if (p.status === 'completed') return
+      // 拖出下载没有本地落点可定位, 完成后与失败/取消一样自动从栏中消失
+      const dragDone = p.status === 'completed' && p.kind === 'dragDownload'
+      // 4 秒后自动从栏中消失(completed 保留可点开路径, 保留在历史)
+      if (p.status === 'completed' && !dragDone) return
       setTimeout(() => {
         tasks.value = tasks.value.filter((t) => t.id !== p.id)
       }, 4000)
