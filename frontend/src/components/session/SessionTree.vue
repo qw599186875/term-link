@@ -156,6 +156,18 @@ function leafHoverInfoOf(leaf: LeafLike) {
     if (db) rows.push({label: '数据库', value: db})
     if (schema && schema !== db) rows.push({label: '模式', value: schema})
   }
+  if (dataFamilyOf(s.protocol) === 'nosql') {
+    const e = s.extra || {}
+    if (s.protocol === 'redis' && e['db'] !== undefined) rows.push({label: '逻辑库', value: `DB ${e['db']}`})
+    if (s.protocol === 'mongodb') {
+      if (e['authSource']) rows.push({label: '认证库', value: e['authSource']})
+      if (e['replicaSet']) rows.push({label: '副本集', value: e['replicaSet']})
+    }
+    if (s.protocol === 'elasticsearch') {
+      rows.push({label: '协议', value: e['scheme'] || 'http'})
+      if (e['pathPrefix']) rows.push({label: '路径前缀', value: e['pathPrefix']})
+    }
+  }
   if (s.tagColor) rows.push({label: '标签色', value: s.tagColor})
   const folder = folders.value.find((f) => f.id === (s.parentFolderId || ''))
   if (folder) rows.push({label: '分组', value: folder.name})

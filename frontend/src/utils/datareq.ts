@@ -40,3 +40,16 @@ export function buildSqlConnectDraft(s: DataSessionLike): model.SqlConnectReques
     extraSecrets: compactStringMap(s.extraSecrets)
   })
 }
+
+/** 由会话草稿构造 NoSQL 测试连接请求。 */
+export function buildNosqlConnectDraft(s: DataSessionLike): model.NosqlConnectRequest {
+  return new model.NosqlConnectRequest({
+    protocol: s.protocol || '',
+    host: s.host || '',
+    port: Number(s.port || 0),
+    username: s.username || '',
+    password: resolveDataPassword(s),
+    extra: compactStringMap(s.extra),
+    extraSecrets: compactStringMap(s.extraSecrets)
+  })
+}
