@@ -65,9 +65,12 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 			slog.Error("transfer: 写入传输历史失败", "id", e.ID, "file", e.FileName, "err", err)
 		}
 	})
-	a.tunnels = tunnelx.NewManager(func(sessionID string) *ssh.Client {
-		return a.ssh.ClientBySession(sessionID)
-	})
+	a.tunnels = tunnelx.NewManager(
+		func(sessionID string) *ssh.Client {
+			return a.ssh.ClientBySession(sessionID)
+		},
+		a.dialTunnelSession,
+	)
 	a.ftp = ftpx.NewManager()
 	a.servers = serversx.NewManager()
 	// 本机编辑器编辑会话: 复用同一套 SFTP 文本读写与全局设置(大小上限/编辑器路径)。

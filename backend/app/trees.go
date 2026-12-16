@@ -1,7 +1,12 @@
 package app
 
 import (
+	"fmt"
+	"log/slog"
+	"strings"
+
 	"termlink/backend/model"
+	"termlink/backend/store"
 	"termlink/backend/tunnelx"
 )
 
@@ -94,12 +99,64 @@ func (a *App) TunnelUpdate(v model.TunnelConfig) error {
 	return nil
 }
 func (a *App) TunnelDelete(id string) error {
+	// 运行中的隧道先停止, 避免删除配置后后台仍残留监听/连接。
+	if a.tunnels != nil && a.tunnels.IsRunning(id) {
+		if err := a.tunnels.Stop(id); err != nil {
+			slog.Warn("app: 删除隧道前停止失败", "id", id, "err", err)
+		}
+	}
 	if err := a.store.DeleteTunnel(id); err != nil {
 		return err
 	}
 	a.tunnels.Forget(id)
 	return nil
 }
+
+// TunnelDuplicate 复制一条隧道配置(新 ID、名称自动追加「(副本)」), 不自动启动。
+func (a *App) TunnelDuplicate(id string) (model.TunnelConfig, error) {
+	list := a.store.Tunnels()
+	src, ok := findTunnel(list, id)
+	if !ok {
+		return model.TunnelConfig{}, errTunnelNotFound
+	}
+	names := make(map[string]bool, len(list))
+	maxSort := uint32(0)
+	for _, t := range list {
+		names[t.Name] = true
+		if t.SortOrder > maxSort {
+			maxSort = t.SortOrder
+		}
+	}
+	base := strings.TrimSpace(src.Name)
+	if base == "" {
+		base = "隧道"
+	}
+	name := base + " (副本)"
+	for n := 2; names[name]; n++ {
+		name = fmt.Sprintf("%s (副本 %d)", base, n)
+	}
+	cp := src
+	cp.ID = store.NewID()
+	cp.Name = name
+	cp.Active = false
+	cp.SortOrder = maxSort + 1
+	now := model.NowISO()
+	cp.CreatedAt = now
+	cp.UpdatedAt = now
+	// 深拷贝规则列表并为规则生成新 ID, 避免与原隧道共用引用。
+	if len(src.ProxyRules) > 0 {
+		cp.ProxyRules = make([]model.ProxyRule, len(src.ProxyRules))
+		for i, r := range src.ProxyRules {
+			r.ID = store.NewID()
+			cp.ProxyRules[i] = r
+		}
+	}
+	if err := a.store.AddTunnel(cp); err != nil {
+		return model.TunnelConfig{}, err
+	}
+	return cp, nil
+}
+
 func (a *App) TunnelReorder(ids []string) error { return a.store.ReorderTunnels(ids) }
 
 // ---- Servers(CRUD; 启停见 M9) ----

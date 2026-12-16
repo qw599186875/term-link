@@ -41,7 +41,7 @@ const form = reactive({
   remoteHost: '',
   remotePort: 22 as number,
   autoStart: false,
-  autoReconnect: false,
+  autoReconnect: true,
   reconnectInterval: 5 as number,
   proxyRules: [] as RuleDraft[],
   proxyDefaultAction: 'proxy' as 'proxy' | 'direct'
@@ -50,6 +50,7 @@ const saving = ref(false)
 
 const isNew = computed(() => !props.item)
 const isDynamic = computed(() => form.tunnelType === 'dynamic')
+const isRemote = computed(() => form.tunnelType === 'remote')
 
 const actionOptions = [
   {label: '经 SSH 代理', value: 'proxy'},
@@ -69,7 +70,7 @@ watch(
     form.remoteHost = it?.remoteHost || ''
     form.remotePort = Number(it?.remotePort || 22)
     form.autoStart = it?.autoStart || false
-    form.autoReconnect = it?.autoReconnect || false
+    form.autoReconnect = it ? Boolean(it.autoReconnect) : true
     form.reconnectInterval = Number(it?.reconnectInterval || 5)
     // 深拷贝成编辑草稿, 避免直接改动 store 中的配置对象。
     form.proxyRules = toDrafts(it?.proxyRules)
@@ -79,14 +80,22 @@ watch(
 
 const typeOptions = [
   {label: '本地转发 (Local)', value: 'local'},
-  {label: '远程转发 (Remote，暂未实现)', value: 'remote', disabled: true},
+  {label: '远程转发 (Remote)', value: 'remote'},
   {label: '动态 SOCKS5 (Dynamic)', value: 'dynamic'}
 ]
 
 /** SSH 会话选择: 树形弹窗, 只列 SSH 协议会话。 */
 const sshPicker = reactive({show: false})
 const sshPickerData = computed(() => sessionPickerData({sshOnly: true}))
-const sshSessionName = computed(() => session.sessionById(form.sshSessionId)?.name || '')
+const selectedSession = computed(() => session.sessionById(form.sshSessionId))
+const sshSessionName = computed(() => selectedSession.value?.name || '')
+const sshSessionAddr = computed(() => {
+  const s = selectedSession.value
+  if (!s) return ''
+  const host = s.host || ''
+  const port = Number(s.port) || 22
+  return `${s.username || '-'}@${host}:${port}`
+})
 
 function addRule() {
   form.proxyRules.push({id: uid(), name: '', scope: '', action: 'proxy', application: ''})
@@ -101,30 +110,40 @@ function moveRule(index: number, delta: number) {
   form.proxyRules.splice(target, 0, rule)
 }
 
-/** 监听地址/端口/会话/类型变更后需要重启隧道才生效。 */
+/** 监听地址/端口/目标/会话/类型/重连等运行参数变更后需要重启隧道才生效。 */
 function needRestart(it: TunnelConfig | null): boolean {
   if (!it) return false
   return (
     form.localHost !== it.localHost ||
     Number(form.localPort) !== Number(it.localPort) ||
+    form.remoteHost !== it.remoteHost ||
+    Number(form.remotePort) !== Number(it.remotePort) ||
     form.sshSessionId !== it.sshSessionId ||
-    form.tunnelType !== it.tunnelType
+    form.tunnelType !== it.tunnelType ||
+    form.autoReconnect !== Boolean(it.autoReconnect) ||
+    Number(form.reconnectInterval) !== Number(it.reconnectInterval)
   )
+}
+
+function validPort(n: number) {
+  return Number.isInteger(n) && n >= 1 && n <= 65535
 }
 
 async function submit() {
   if (!form.name.trim()) return message.warning('请填写隧道名称')
   if (!form.sshSessionId) return message.warning('请选择承载隧道的 SSH 会话')
-  if (!Number(form.localPort) || form.localPort < 1 || form.localPort > 65535) {
-    return message.warning('本地端口不合法')
-  }
   if (form.tunnelType === 'local') {
-    if (!form.remoteHost || !Number(form.remotePort)) return message.warning('请填写远程目标 host:port')
-  }
-  if (form.tunnelType === 'remote') {
-    return message.warning('远程转发暂未实现, 请使用本地转发或动态 SOCKS')
-  }
-  if (isDynamic.value) {
+    if (!form.localHost.trim()) return message.warning('请填写本地监听地址')
+    if (!validPort(Number(form.localPort))) return message.warning('本地监听端口不合法')
+    if (!form.remoteHost.trim()) return message.warning('请填写远程目标主机')
+    if (!validPort(Number(form.remotePort))) return message.warning('远程目标端口不合法')
+  } else if (form.tunnelType === 'remote') {
+    if (!validPort(Number(form.remotePort))) return message.warning('远程监听端口不合法')
+    if (!form.localHost.trim()) return message.warning('请填写本地目标主机')
+    if (!validPort(Number(form.localPort))) return message.warning('本地目标端口不合法')
+  } else {
+    if (!form.localHost.trim()) return message.warning('请填写本地监听地址')
+    if (!validPort(Number(form.localPort))) return message.warning('本地监听端口不合法')
     for (let i = 0; i < form.proxyRules.length; i++) {
       const err = validateScope(form.proxyRules[i].scope)
       if (err) return message.warning(`第 ${i + 1} 条规则：${err}`)
@@ -140,9 +159,9 @@ async function submit() {
     name: form.name.trim(),
     tunnelType: form.tunnelType,
     sshSessionId: form.sshSessionId,
-    localHost: form.localHost || '127.0.0.1',
+    localHost: form.localHost.trim() || '127.0.0.1',
     localPort: Number(form.localPort),
-    remoteHost: form.remoteHost || '',
+    remoteHost: form.remoteHost.trim(),
     remotePort: Number(form.remotePort),
     autoStart: form.autoStart,
     autoReconnect: form.autoReconnect,
@@ -159,7 +178,7 @@ async function submit() {
   saving.value = true
   try {
     await tunnel.save(payload, isNew.value)
-    if (restartNeeded) message.info('已保存；监听参数变更需重启隧道生效')
+    if (restartNeeded) message.info('已保存；运行参数变更需重启隧道生效')
     else message.success('已保存')
     emit('saved')
     emit('update:show', false)
@@ -175,40 +194,78 @@ async function submit() {
   <ModalFrame
     :show="show"
     :title="isNew ? '新建 SSH 隧道' : '编辑 SSH 隧道'"
-    :width="720"
-    max-height="72vh"
+    :width="740"
+    max-height="76vh"
     @update:show="emit('update:show', $event)"
   >
-    <NForm label-placement="left" label-width="96" size="small">
+    <NForm label-placement="left" label-width="100" size="small">
       <NFormItem label="名称">
         <NInput v-model:value="form.name" placeholder="如: 内网数据库隧道"/>
       </NFormItem>
       <NFormItem label="类型">
-        <NSelect v-model:value="form.tunnelType" :options="typeOptions"/>
+        <div class="flex w-full items-center gap-2">
+          <NSelect v-model:value="form.tunnelType" :options="typeOptions" style="flex: 1"/>
+          <span class="shrink-0 text-[11px] text-text-dim">
+            {{ form.tunnelType === 'local' ? '本地监听 → 远程目标' : form.tunnelType === 'remote' ? '远程监听 → 本地目标' : '本地 SOCKS5 代理' }}
+          </span>
+        </div>
       </NFormItem>
       <NFormItem label="SSH 会话">
-        <NButton size="small" class="w-full justify-start" @click="sshPicker.show = true">
-          <span class="tl-ellipsis">{{ sshSessionName || '选择已保存的 SSH 会话' }}</span>
-        </NButton>
+        <div class="flex w-full flex-col gap-1">
+          <NButton size="small" class="w-full justify-start" @click="sshPicker.show = true">
+            <span class="tl-ellipsis">{{ sshSessionName || '选择已保存的 SSH 会话' }}</span>
+          </NButton>
+          <div v-if="selectedSession" class="truncate text-[11px] text-text-dim" :title="`${sshSessionName} · ${sshSessionAddr}`">
+            服务器：{{ sshSessionAddr }}
+            <span v-if="selectedSession.proxySessionId" class="ml-1 text-warn">（经跳板会话）</span>
+          </div>
+          <div v-else-if="form.sshSessionId" class="text-[11px] text-danger">所选会话已不存在，请重新选择</div>
+        </div>
       </NFormItem>
+
+      <!-- 本地转发: 本地监听 -> 远程目标 -->
       <template v-if="form.tunnelType === 'local'">
-        <NFormItem label="本地监听">
+        <NFormItem label="转发端口">
           <div class="flex w-full items-center gap-2">
-            <NInput v-model:value="form.localHost" style="flex: 1"/>
+            <NInput v-model:value="form.localHost" placeholder="本地监听地址，如 127.0.0.1" style="flex: 1"/>
             <NInputNumber v-model:value="form.localPort" :min="1" :max="65535" style="width: 110px"/>
           </div>
         </NFormItem>
-        <NFormItem label="远程目标">
+        <NFormItem label="目标服务器">
           <div class="flex w-full items-center gap-2">
-            <NInput v-model:value="form.remoteHost" placeholder="如 10.0.0.5" style="flex: 1"/>
+            <NInput v-model:value="form.remoteHost" placeholder="远程目标主机，如 10.0.0.5" style="flex: 1"/>
             <NInputNumber v-model:value="form.remotePort" :min="1" :max="65535" style="width: 110px"/>
           </div>
         </NFormItem>
+        <div class="-mt-2 mb-2 pl-[104px] text-[11px] text-text-dim">
+          访问本机 {{ form.localHost || '127.0.0.1' }}:{{ form.localPort }} 时，经 SSH 服务器转发到 {{ form.remoteHost || '目标主机' }}:{{ form.remotePort }}
+        </div>
       </template>
-      <template v-else>
-        <NFormItem label="本地监听">
+
+      <!-- 远程转发: 远程监听(SSH 服务器) -> 本地目标 -->
+      <template v-else-if="form.tunnelType === 'remote'">
+        <NFormItem label="转发端口">
           <div class="flex w-full items-center gap-2">
-            <NInput v-model:value="form.localHost" style="flex: 1"/>
+            <NInput v-model:value="form.remoteHost" placeholder="远程监听地址，留空默认 127.0.0.1，可填 0.0.0.0" style="flex: 1"/>
+            <NInputNumber v-model:value="form.remotePort" :min="1" :max="65535" style="width: 110px"/>
+          </div>
+        </NFormItem>
+        <NFormItem label="目标服务器">
+          <div class="flex w-full items-center gap-2">
+            <NInput v-model:value="form.localHost" placeholder="本地目标主机，如 127.0.0.1" style="flex: 1"/>
+            <NInputNumber v-model:value="form.localPort" :min="1" :max="65535" style="width: 110px"/>
+          </div>
+        </NFormItem>
+        <div class="-mt-2 mb-2 pl-[104px] text-[11px] text-text-dim">
+          在 SSH 服务器 {{ form.remoteHost || '127.0.0.1' }}:{{ form.remotePort }} 监听，收到的连接转发到本机可达的 {{ form.localHost || '127.0.0.1' }}:{{ form.localPort }}
+        </div>
+      </template>
+
+      <!-- 动态 SOCKS: 本地监听 + 分流规则 -->
+      <template v-else>
+        <NFormItem label="转发端口">
+          <div class="flex w-full items-center gap-2">
+            <NInput v-model:value="form.localHost" placeholder="本地监听地址，如 127.0.0.1" style="flex: 1"/>
             <NInputNumber v-model:value="form.localPort" :min="1" :max="65535" style="width: 110px"/>
           </div>
         </NFormItem>
@@ -270,15 +327,19 @@ async function submit() {
       </div>
 
       <NFormItem label="自动启动" class="mt-1">
-        <NSwitch v-model:value="form.autoStart"/>
+        <div class="flex items-center gap-2">
+          <NSwitch v-model:value="form.autoStart"/>
+          <span class="text-[11px] text-text-dim">启动软件时自动连接承载 SSH 会话并启动此隧道</span>
+        </div>
       </NFormItem>
       <NFormItem label="断线重连">
         <div class="flex items-center gap-3">
           <NSwitch v-model:value="form.autoReconnect"/>
           <template v-if="form.autoReconnect">
-            <span class="text-[11px] text-text-dim">间隔(秒)</span>
+            <span class="text-[11px] text-text-dim">重试间隔(秒)</span>
             <NInputNumber v-model:value="form.reconnectInterval" :min="1" :max="600" style="width: 90px"/>
           </template>
+          <span class="text-[11px] text-text-dim">SSH 会话断开后自动重新连接并恢复转发</span>
         </div>
       </NFormItem>
     </NForm>

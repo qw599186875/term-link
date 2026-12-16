@@ -1,8 +1,8 @@
 import {defineStore} from 'pinia'
 import {computed, reactive, ref} from 'vue'
 import {
-  TunnelAdd, TunnelDelete, TunnelList, TunnelStart, TunnelStartAll, TunnelStates,
-  TunnelStop, TunnelStopAll, TunnelUpdate
+  TunnelAdd, TunnelDelete, TunnelDuplicate, TunnelList, TunnelReorder, TunnelStart, TunnelStartAll,
+  TunnelStates, TunnelStop, TunnelStopAll, TunnelUpdate
 } from '@/bridge'
 import {model} from '@/bridge/models'
 
@@ -33,6 +33,28 @@ export const useTunnelStore = defineStore('tunnel', () => {
     await loadConfig()
   }
 
+  /** 复制隧道, 返回新建的配置。 */
+  async function duplicate(id: string) {
+    const created = await TunnelDuplicate(id)
+    await loadConfig()
+    return created
+  }
+
+  /** 按给定 id 顺序重排隧道; 先本地更新再落盘, 失败时重新加载。 */
+  async function reorder(ids: string[]) {
+    const byId = new Map(list.value.map((t) => [t.id, t]))
+    const idSet = new Set(ids)
+    const ordered = ids.map((id) => byId.get(id)).filter((t): t is TunnelConfig => Boolean(t))
+    const rest = list.value.filter((t) => !idSet.has(t.id))
+    list.value = [...ordered, ...rest]
+    try {
+      await TunnelReorder(ids)
+    } catch (e) {
+      await loadConfig().catch(() => undefined)
+      throw e
+    }
+  }
+
   async function refreshStates() {
     const arr = (await TunnelStates()) ?? []
     const keys = new Set(arr.map((s) => s.id))
@@ -61,6 +83,6 @@ export const useTunnelStore = defineStore('tunnel', () => {
 
   return {
     list, states, ready, runningCount,
-    loadConfig, save, remove, refreshStates, toggle, startAll, stopAll
+    loadConfig, save, remove, duplicate, reorder, refreshStates, toggle, startAll, stopAll
   }
 })

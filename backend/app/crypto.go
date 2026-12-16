@@ -46,7 +46,14 @@ func (a *App) CryptoUnlock(password string) error {
 	if err := a.crypto.Unlock(password, meta); err != nil {
 		return err
 	}
-	return a.maybeApplyRememberPreference()
+	if err := a.maybeApplyRememberPreference(); err != nil {
+		return err
+	}
+	// 解锁后可解密会话凭据: 尝试启动此前因锁定未能自动连接的隧道。
+	if a.tunnels != nil {
+		a.tunnels.StartAuto(a.store.Tunnels())
+	}
+	return nil
 }
 
 // CryptoLock 锁定。
@@ -231,7 +238,13 @@ func (a *App) CryptoAutoUnlock() error {
 		_ = a.maybeApplyRememberPreference()
 		return err
 	}
-	return a.maybeApplyRememberPreference()
+	if err := a.maybeApplyRememberPreference(); err != nil {
+		return err
+	}
+	if a.tunnels != nil {
+		a.tunnels.StartAuto(a.store.Tunnels())
+	}
+	return nil
 }
 
 // maybeApplyRememberPreference 使 settings.rememberMasterPassword 与后端一致。

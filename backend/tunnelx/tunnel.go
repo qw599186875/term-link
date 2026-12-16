@@ -12,6 +12,7 @@ import (
 	"net"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,10 +28,15 @@ const directDialTimeout = 10 * time.Second
 // SSHProvider 按会话记录 id 提供已连接客户端。
 type SSHProvider func(sessionID string) *ssh.Client
 
+// SSHConnector 在承载 SSH 会话尚未建立时建立专用连接(用于自动启动/断线重连)。
+// 返回的客户端由隧道管理器独占并在本次运行结束时关闭。
+type SSHConnector func(ctx context.Context, sessionID string) (*ssh.Client, error)
+
 // Manager 隧道运行时管理器。
 type Manager struct {
 	mu     sync.Mutex
 	prov   SSHProvider
+	conn   SSHConnector
 	runs   map[string]*runState
 	failed map[string]failedInfo
 }
@@ -45,6 +51,8 @@ type runState struct {
 	id  string
 	cfg model.TunnelConfig // 启动快照, 之后只读(热更新字段用独立原子量表达)
 	rs  atomic.Pointer[ruleSet]
+	// sshCli 本次运行选定的承载客户端(已连接会话或自动建立的专用连接)。
+	sshCli atomic.Pointer[ssh.Client]
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -61,8 +69,13 @@ type runState struct {
 }
 
 // NewManager 创建隧道管理器。
-func NewManager(prov SSHProvider) *Manager {
-	return &Manager{prov: prov, runs: make(map[string]*runState), failed: make(map[string]failedInfo)}
+// connector 可选: 提供时在会话未连接/断开后自动建立隧道专用 SSH 连接。
+func NewManager(prov SSHProvider, connector ...SSHConnector) *Manager {
+	m := &Manager{prov: prov, runs: make(map[string]*runState), failed: make(map[string]failedInfo)}
+	if len(connector) > 0 {
+		m.conn = connector[0]
+	}
+	return m
 }
 
 // Start 启动一个隧道。已运行则返回错误。
@@ -88,7 +101,9 @@ func (m *Manager) Start(cfg model.TunnelConfig) error {
 
 	slog.Info("tunnel start", "id", cfg.ID, "name", cfg.Name, "type", cfg.TunnelType,
 		"listen", net.JoinHostPort(cfg.LocalHost, strconv.Itoa(int(cfg.LocalPort))),
-		"rules", len(st.rs.Load().rules), "default", st.rs.Load().def)
+		"remote", net.JoinHostPort(cfg.RemoteHost, strconv.Itoa(int(cfg.RemotePort))),
+		"rules", len(st.rs.Load().rules), "default", st.rs.Load().def,
+		"autoReconnect", cfg.AutoReconnect)
 	go m.supervise(st, ctx)
 	return nil
 }
@@ -162,8 +177,24 @@ func (m *Manager) Forget(id string) {
 func (m *Manager) runOnce(st *runState, ctx context.Context) error {
 	st.setErr(nil)
 
+	// 承载客户端: 优先复用已建立的 SSH 会话; 否则自动建立隧道专用连接。
+	// 自动重连时每次重试都会重新获取, 因此 SSH 会话断开后也能恢复。
+	client, owned, err := m.acquireClient(ctx, st.cfg.SSHSessionID)
+	if err != nil {
+		return err
+	}
+	if owned {
+		defer func() { _ = client.Close() }()
+	}
+	st.sshCli.Store(client)
+	defer st.sshCli.Store(nil)
+
+	// 专用连接由隧道管理器负责保活探测, 及时感知断线并触发重连。
+	if owned {
+		go keepAliveClient(ctx, client)
+	}
+
 	var ln net.Listener
-	var err error
 	switch st.cfg.TunnelType {
 	case model.TunnelLocal:
 		ln, err = net.Listen("tcp", net.JoinHostPort(st.cfg.LocalHost, strconv.Itoa(int(st.cfg.LocalPort))))
@@ -175,11 +206,41 @@ func (m *Manager) runOnce(st *runState, ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("SOCKS 监听失败: %w", err)
 		}
+	case model.TunnelRemote:
+		bindHost := strings.TrimSpace(st.cfg.RemoteHost)
+		if bindHost == "" {
+			bindHost = "127.0.0.1"
+		}
+		if st.cfg.RemotePort == 0 {
+			return errors.New("远程监听端口未配置")
+		}
+		addr := net.JoinHostPort(bindHost, strconv.Itoa(int(st.cfg.RemotePort)))
+		ln, err = client.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("远程监听失败: %w", err)
+		}
 	default:
 		return errors.New("暂不支持该隧道类型")
 	}
 	m.clearFailed(st.id)
-	slog.Info("tunnel listening", "id", st.id, "addr", ln.Addr().String())
+	slog.Info("tunnel listening", "id", st.id, "type", st.cfg.TunnelType, "addr", ln.Addr().String(),
+		"owned", owned)
+
+	// 监视承载连接断开: 本地/动态监听不会自动感知 SSH 断线, 主动关闭监听触发重连。
+	stopWatch := make(chan struct{})
+	clientGone := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		waitErr := make(chan error, 1)
+		go func() { waitErr <- client.Wait() }()
+		select {
+		case <-waitErr:
+			close(clientGone)
+			slog.Warn("tunnel carrier disconnected", "id", st.id)
+			_ = ln.Close()
+		case <-stopWatch:
+		}
+	}()
 
 	go func() {
 		<-ctx.Done()
@@ -192,18 +253,86 @@ func (m *Manager) runOnce(st *runState, ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return aerr
+			select {
+			case <-clientGone:
+				return errors.New("承载 SSH 会话已断开")
+			default:
+				return aerr
+			}
 		}
-		if st.cfg.TunnelType == model.TunnelDynamic {
+		switch st.cfg.TunnelType {
+		case model.TunnelDynamic:
 			go m.handleSocks(st, conn)
-		} else {
+		case model.TunnelRemote:
+			go m.handleRemoteForward(st, conn)
+		default:
 			go m.handleForward(st, conn)
 		}
 	}
 }
 
-// client 每次连接现取承载会话的 SSH 客户端, 使会话重连后隧道自动恢复。
+// acquireClient 获取承载客户端: 已连接会话优先, 否则通过 connector 自动建立专用连接。
+func (m *Manager) acquireClient(ctx context.Context, sessionID string) (*ssh.Client, bool, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, false, errors.New("未选择承载隧道的 SSH 会话")
+	}
+	if m.prov != nil {
+		if c := m.prov(sessionID); c != nil {
+			return c, false, nil
+		}
+	}
+	if m.conn == nil {
+		return nil, false, errors.New("请先建立对应的 SSH 会话再启动隧道")
+	}
+	if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
+	c, err := m.conn(ctx, sessionID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		return nil, false, fmt.Errorf("连接承载 SSH 会话失败: %w", err)
+	}
+	if c == nil {
+		return nil, false, errors.New("连接承载 SSH 会话失败")
+	}
+	return c, true, nil
+}
+
+// keepAliveClient 对专用承载连接定时发送协议层保活探测; 失败即关闭连接触发重连。
+func keepAliveClient(ctx context.Context, client *ssh.Client) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					slog.Warn("tunnel carrier keepalive failed", "err", err)
+					_ = client.Close()
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+}
+
+// client 返回当前隧道选定的承载客户端; 尚未选定(如测试注入)时回退到 provider。
 func (m *Manager) client(st *runState) *ssh.Client {
+	if c := st.sshCli.Load(); c != nil {
+		return c
+	}
 	if m.prov == nil {
 		return nil
 	}
@@ -237,6 +366,37 @@ func (m *Manager) handleForward(st *runState, conn net.Conn) {
 		_ = remote.Close()
 	}()
 	relay(conn, remote)
+}
+
+// handleRemoteForward 远程转发: SSH 服务器监听 remoteHost:remotePort,
+// 收到的连接转发到本地 localHost:localPort 目标。
+func (m *Manager) handleRemoteForward(st *runState, conn net.Conn) {
+	st.track(conn)
+	defer func() {
+		st.release(conn)
+		_ = conn.Close()
+	}()
+	host := strings.TrimSpace(st.cfg.LocalHost)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := st.cfg.LocalPort
+	if port == 0 {
+		slog.Warn("remote forward failed: local target port not configured", "tunnel", st.id)
+		return
+	}
+	target := net.JoinHostPort(host, strconv.Itoa(int(port)))
+	local, err := net.DialTimeout("tcp", target, directDialTimeout)
+	if err != nil {
+		slog.Warn("remote forward local dial failed", "tunnel", st.id, "target", target, "err", err)
+		return
+	}
+	st.track(local)
+	defer func() {
+		st.release(local)
+		_ = local.Close()
+	}()
+	relay(conn, local)
 }
 
 // relay 双向拷贝直至任一端关闭。
@@ -442,7 +602,9 @@ func (m *Manager) UpdateConfig(cfg model.TunnelConfig) {
 	st.rs.Store(m.compile(cfg))
 	rs := st.rs.Load()
 	if cfg.LocalHost != st.cfg.LocalHost || cfg.LocalPort != st.cfg.LocalPort ||
-		cfg.SSHSessionID != st.cfg.SSHSessionID || cfg.TunnelType != st.cfg.TunnelType {
+		cfg.RemoteHost != st.cfg.RemoteHost || cfg.RemotePort != st.cfg.RemotePort ||
+		cfg.SSHSessionID != st.cfg.SSHSessionID || cfg.TunnelType != st.cfg.TunnelType ||
+		cfg.AutoReconnect != st.cfg.AutoReconnect || cfg.ReconnectInterval != st.cfg.ReconnectInterval {
 		st.needsRestart.Store(true)
 		slog.Info("tunnel config changed, restart required", "id", cfg.ID)
 	}

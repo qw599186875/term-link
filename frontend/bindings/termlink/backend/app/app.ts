@@ -610,7 +610,21 @@ export function MonitorServiceStatus(connectionID: string, unit: string): $Cance
 }
 
 /**
- * NetNslookup 查询域名解析。
+ * NetDNS 使用系统解析器查询指定域名记录, 支持 A/AAAA/CNAME/MX/NS/TXT/SRV/PTR/ALL。
+ */
+export function NetDNS(host: string, recordType: string): $CancellablePromise<string> {
+    return $Call.ByID(866221271, host, recordType);
+}
+
+/**
+ * NetHttpProbe 发起 HTTP/HTTPS GET 请求并输出状态、响应头、TLS 与耗时信息。
+ */
+export function NetHttpProbe(rawURL: string): $CancellablePromise<string> {
+    return $Call.ByID(3981073634, rawURL);
+}
+
+/**
+ * NetNslookup 查询域名解析(系统 nslookup)。
  */
 export function NetNslookup(host: string): $CancellablePromise<string> {
     return $Call.ByID(1178160301, host);
@@ -624,10 +638,24 @@ export function NetPing(host: string): $CancellablePromise<string> {
 }
 
 /**
+ * NetPortCheck TCP 连接测试目标主机的指定端口。
+ */
+export function NetPortCheck(host: string, port: number): $CancellablePromise<string> {
+    return $Call.ByID(4288050485, host, port);
+}
+
+/**
  * NetTraceroute 追踪到主机的路由。
  */
 export function NetTraceroute(host: string): $CancellablePromise<string> {
     return $Call.ByID(2969624978, host);
+}
+
+/**
+ * NetWhois 查询域名或 IP 的 WHOIS 信息(TCP 43, 自动跟随 IANA 推荐服务器)。
+ */
+export function NetWhois(target: string): $CancellablePromise<string> {
+    return $Call.ByID(1164406808, target);
 }
 
 export function NoteAdd(v: model$0.NoteRecord): $CancellablePromise<void> {
@@ -1271,6 +1299,15 @@ export function TunnelAdd(v: model$0.TunnelConfig): $CancellablePromise<void> {
 
 export function TunnelDelete(id: string): $CancellablePromise<void> {
     return $Call.ByID(4067917108, id);
+}
+
+/**
+ * TunnelDuplicate 复制一条隧道配置(新 ID、名称自动追加「(副本)」), 不自动启动。
+ */
+export function TunnelDuplicate(id: string): $CancellablePromise<model$0.TunnelConfig> {
+    return $Call.ByID(610179352, id).then(($result: any) => {
+        return $$createType57($result);
+    });
 }
 
 export function TunnelList(): $CancellablePromise<model$0.TunnelConfig[]> {

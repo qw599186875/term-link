@@ -8,11 +8,13 @@ import (
 
 // ---- 隧道运行时(CRUD 见 trees.go) ----
 
+var errTunnelNotFound = errors.New("隧道不存在")
+
 // TunnelStart 启动隧道(按 id 从存储取配置)。
 func (a *App) TunnelStart(id string) error {
 	t, ok := findTunnel(a.store.Tunnels(), id)
 	if !ok {
-		return errors.New("隧道不存在")
+		return errTunnelNotFound
 	}
 	return a.tunnels.Start(t)
 }

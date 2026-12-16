@@ -136,7 +136,7 @@ func (s *Store) DeleteTunnel(id string) error {
 	return s.saveNamed(TunnelsFile, s.tunnels)
 }
 
-// ReorderTunnels 按 id 顺序重排。
+// ReorderTunnels 按 id 顺序重排, 并同步 SortOrder 字段。
 func (s *Store) ReorderTunnels(ids []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -144,9 +144,23 @@ func (s *Store) ReorderTunnels(ids []string) error {
 	for i, id := range ids {
 		order[id] = i
 	}
-	slices.SortFunc(s.tunnels, func(a, b model.TunnelConfig) int {
-		return order[a.ID] - order[b.ID]
+	slices.SortStableFunc(s.tunnels, func(a, b model.TunnelConfig) int {
+		ia, oka := order[a.ID]
+		ib, okb := order[b.ID]
+		switch {
+		case oka && okb:
+			return ia - ib
+		case oka:
+			return -1
+		case okb:
+			return 1
+		default:
+			return 0
+		}
 	})
+	for i := range s.tunnels {
+		s.tunnels[i].SortOrder = uint32(i)
+	}
 	return s.saveNamed(TunnelsFile, s.tunnels)
 }
 
