@@ -6,6 +6,278 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * Options RDP 显示/本地资源/体验/网关/高级参数, 与 .rdp 键值一一对应。
+ */
+export class Options {
+    /**
+     * 登录域(domain:s 与 cmdkey 用户名前缀; 留空为本地账号)
+     */
+    "domain": string;
+
+    /**
+     * 显示
+     * 1 窗口 / 2 全屏
+     */
+    "screenMode": number;
+
+    /**
+     * 窗口分辨率宽
+     */
+    "desktopWidth": number;
+
+    /**
+     * 窗口分辨率高
+     */
+    "desktopHeight": number;
+
+    /**
+     * use multimon:i
+     */
+    "useMultimon": boolean;
+
+    /**
+     * 16/24/32
+     */
+    "sessionBpp": number;
+
+    /**
+     * smart sizing:i
+     */
+    "smartSizing": boolean;
+
+    /**
+     * dynamic resolution:i
+     */
+    "dynamicResolution": boolean;
+
+    /**
+     * 本地资源
+     * redirectclipboard:i
+     */
+    "redirectClipboard": boolean;
+
+    /**
+     * redirectprinters:i
+     */
+    "redirectPrinters": boolean;
+
+    /**
+     * drivestoredirect:s: "*" 或 "C:;D:"
+     */
+    "driveStoreDirect": string;
+
+    /**
+     * audiomode:i 0/1/2
+     */
+    "audioMode": number;
+
+    /**
+     * audiocapturemode:i 0/1
+     */
+    "audioCaptureMode": number;
+
+    /**
+     * 体验
+     * autoreconnection enabled:i
+     */
+    "autoReconnection": boolean;
+
+    /**
+     * bitmapcachepersistenable:i
+     */
+    "bitmapCachePersist": boolean;
+
+    /**
+     * disable wallpaper:i
+     */
+    "disableWallpaper": boolean;
+
+    /**
+     * allow font smoothing:i
+     */
+    "allowFontSmoothing": boolean;
+
+    /**
+     * allow desktop composition:i
+     */
+    "allowDesktopComp": boolean;
+
+    /**
+     * disable full window drag:i
+     */
+    "disableWindowDrag": boolean;
+
+    /**
+     * disable menu anims:i
+     */
+    "disableMenuAnims": boolean;
+
+    /**
+     * disable themes:i
+     */
+    "disableThemes": boolean;
+
+    /**
+     * 网关(RD 网关)
+     * gatewayhostname:s
+     */
+    "gatewayHostname": string;
+
+    /**
+     * gatewayusagemethod:i 0/1/2
+     */
+    "gatewayUsage": number;
+
+    /**
+     * gatewaycredentialssource:i 0/1
+     */
+    "gatewayCredSource": number;
+
+    /**
+     * gatewayusername:s(单独凭据时)
+     */
+    "gatewayUsername": string;
+
+    /**
+     * 仅内存传递, 不落盘不写 .rdp
+     */
+    "gatewayPassword": string;
+
+    /**
+     * 高级
+     * administrative session:i
+     */
+    "administrativeSession": boolean;
+
+    /**
+     * alternate shell:s
+     */
+    "alternateShell": string;
+
+    /**
+     * shell working directory:s
+     */
+    "shellWorkingDir": string;
+
+    /**
+     * enablecredsspsupport:i
+     */
+    "enableCredssp": boolean;
+
+    /**
+     * authentication level:i 0/1/2
+     */
+    "authLevel": number;
+
+    /** Creates a new Options instance. */
+    constructor($$source: Partial<Options> = {}) {
+        if (!("domain" in $$source)) {
+            this["domain"] = "";
+        }
+        if (!("screenMode" in $$source)) {
+            this["screenMode"] = 0;
+        }
+        if (!("desktopWidth" in $$source)) {
+            this["desktopWidth"] = 0;
+        }
+        if (!("desktopHeight" in $$source)) {
+            this["desktopHeight"] = 0;
+        }
+        if (!("useMultimon" in $$source)) {
+            this["useMultimon"] = false;
+        }
+        if (!("sessionBpp" in $$source)) {
+            this["sessionBpp"] = 0;
+        }
+        if (!("smartSizing" in $$source)) {
+            this["smartSizing"] = false;
+        }
+        if (!("dynamicResolution" in $$source)) {
+            this["dynamicResolution"] = false;
+        }
+        if (!("redirectClipboard" in $$source)) {
+            this["redirectClipboard"] = false;
+        }
+        if (!("redirectPrinters" in $$source)) {
+            this["redirectPrinters"] = false;
+        }
+        if (!("driveStoreDirect" in $$source)) {
+            this["driveStoreDirect"] = "";
+        }
+        if (!("audioMode" in $$source)) {
+            this["audioMode"] = 0;
+        }
+        if (!("audioCaptureMode" in $$source)) {
+            this["audioCaptureMode"] = 0;
+        }
+        if (!("autoReconnection" in $$source)) {
+            this["autoReconnection"] = false;
+        }
+        if (!("bitmapCachePersist" in $$source)) {
+            this["bitmapCachePersist"] = false;
+        }
+        if (!("disableWallpaper" in $$source)) {
+            this["disableWallpaper"] = false;
+        }
+        if (!("allowFontSmoothing" in $$source)) {
+            this["allowFontSmoothing"] = false;
+        }
+        if (!("allowDesktopComp" in $$source)) {
+            this["allowDesktopComp"] = false;
+        }
+        if (!("disableWindowDrag" in $$source)) {
+            this["disableWindowDrag"] = false;
+        }
+        if (!("disableMenuAnims" in $$source)) {
+            this["disableMenuAnims"] = false;
+        }
+        if (!("disableThemes" in $$source)) {
+            this["disableThemes"] = false;
+        }
+        if (!("gatewayHostname" in $$source)) {
+            this["gatewayHostname"] = "";
+        }
+        if (!("gatewayUsage" in $$source)) {
+            this["gatewayUsage"] = 0;
+        }
+        if (!("gatewayCredSource" in $$source)) {
+            this["gatewayCredSource"] = 0;
+        }
+        if (!("gatewayUsername" in $$source)) {
+            this["gatewayUsername"] = "";
+        }
+        if (!("gatewayPassword" in $$source)) {
+            this["gatewayPassword"] = "";
+        }
+        if (!("administrativeSession" in $$source)) {
+            this["administrativeSession"] = false;
+        }
+        if (!("alternateShell" in $$source)) {
+            this["alternateShell"] = "";
+        }
+        if (!("shellWorkingDir" in $$source)) {
+            this["shellWorkingDir"] = "";
+        }
+        if (!("enableCredssp" in $$source)) {
+            this["enableCredssp"] = false;
+        }
+        if (!("authLevel" in $$source)) {
+            this["authLevel"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new Options instance from a string or object.
+     */
+    static createFrom($$source: any = {}): Options {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new Options($$parsedSource as Partial<Options>);
+    }
+}
+
+/**
  * Request RDP 连接参数(来源: RDP 会话配置)。
  */
 export class Request {
@@ -13,7 +285,9 @@ export class Request {
     "port": number;
     "username": string;
     "password": string;
+    "domain": string;
     "fullscreen": boolean;
+    "options": Options;
 
     /** Creates a new Request instance. */
     constructor($$source: Partial<Request> = {}) {
@@ -29,8 +303,14 @@ export class Request {
         if (!("password" in $$source)) {
             this["password"] = "";
         }
+        if (!("domain" in $$source)) {
+            this["domain"] = "";
+        }
         if (!("fullscreen" in $$source)) {
             this["fullscreen"] = false;
+        }
+        if (!("options" in $$source)) {
+            this["options"] = (new Options());
         }
 
         Object.assign(this, $$source);
@@ -40,7 +320,14 @@ export class Request {
      * Creates a new Request instance from a string or object.
      */
     static createFrom($$source: any = {}): Request {
+        const $$createField6_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("options" in $$parsedSource) {
+            $$parsedSource["options"] = $$createField6_0($$parsedSource["options"]);
+        }
         return new Request($$parsedSource as Partial<Request>);
     }
 }
+
+// Private type creation functions
+const $$createType0 = Options.createFrom;

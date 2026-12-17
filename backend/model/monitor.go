@@ -27,6 +27,7 @@ type ServiceInfo struct {
 }
 
 // DiskInfo 远端文件系统(挂载点)使用信息, 供简版监控条/详情展示多分区。
+// Category 为「物理」的条目才计入快照顶层的容量汇总; 虚拟/容器挂载只做明细展示。
 type DiskInfo struct {
 	Name    string  `json:"name"`
 	Device  string  `json:"device"`
@@ -41,6 +42,30 @@ type DiskInfo struct {
 	AvailGB float64 `json:"availGb"`
 	Percent float64 `json:"percent"`
 	Mounted bool    `json:"mounted"`
+	// Virtual 是否虚拟/容器挂载(overlay/tmpfs/网络文件系统等), 不参与物理盘汇总。
+	Virtual bool `json:"virtual"`
+	// Category 挂载分类: 物理 / 虚拟 / 容器。
+	Category string `json:"category"`
+	// MountCount 同一设备/同一类虚拟文件系统被重复挂载的次数(聚合展示用, 至少为 1)。
+	MountCount int `json:"mountCount"`
+}
+
+// 磁盘挂载分类常量。
+const (
+	DiskCategoryPhysical  = "物理"
+	DiskCategoryVirtual   = "虚拟"
+	DiskCategoryContainer = "容器"
+)
+
+// UnavailableItem 单个不可用指标段的诊断信息(用于前端逐项说明原因)。
+type UnavailableItem struct {
+	// Section 指标段 key: cpu/memory/uptime/disk/inode/network/processes/services/nics/ports/firewall/system/hardware/ipmi
+	Section string `json:"section"`
+	// Reason 原因枚举: permission(无权限) / missing-command(命令不存在) / unsupported(系统或文件系统不支持)
+	// / parse-failed(输出解析失败) / no-data(未采集到数据)
+	Reason string `json:"reason"`
+	// Detail 原始错误或说明摘要(可为空)。
+	Detail string `json:"detail"`
 }
 
 // NicInfo 网卡信息。
@@ -187,4 +212,6 @@ type MonitorSnapshot struct {
 	// Unavailable 本次采样不可用的指标段(权限不足/无 /proc/非 systemd 等):
 	// cpu/memory/uptime/disk/inode/network/processes/services, 前端据此隐藏对应卡片并提示。
 	Unavailable []string `json:"unavailable,omitempty"`
+	// UnavailableDetail 与 Unavailable 一一对应的诊断明细(原因 + 原始错误), 旧客户端可忽略。
+	UnavailableDetail []UnavailableItem `json:"unavailableDetail,omitempty"`
 }

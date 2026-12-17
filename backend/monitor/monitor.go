@@ -4,6 +4,7 @@ package monitor
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -30,14 +31,73 @@ func (m *Monitor) run(connID, cmd string) (string, error) {
 	return m.exec.ExecOutput(connID, cmd)
 }
 
+// markFunc 标记某个指标段不可用: 第一个参数为指标段 key, 可选后续参数为原因枚举与说明摘要。
+type markFunc func(section string, reasonDetail ...string)
+
+// 不可用原因枚举(与前端展示映射保持一致)。
+const (
+	ReasonPermission  = "permission"      // 无权限(permission denied)
+	ReasonMissingCmd  = "missing-command" // 远端缺少对应命令
+	ReasonUnsupported = "unsupported"     // 系统/文件系统不支持
+	ReasonParseFailed = "parse-failed"    // 命令有输出但解析失败
+	ReasonNoData      = "no-data"         // 未采集到数据/其他错误
+)
+
+// errReason 按远端错误文本粗略归类原因, 仅在 mark 中作为提示用。
+func errReason(err error) string {
+	if err == nil {
+		return ReasonNoData
+	}
+	text := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(text, "not found"):
+		return ReasonMissingCmd
+	case strings.Contains(text, "permission denied"), strings.Contains(text, "operation not permitted"),
+		strings.Contains(text, "access denied"), strings.Contains(text, "must be root"):
+		return ReasonPermission
+	}
+	return ReasonNoData
+}
+
+// briefErr 截断错误文本为单行摘要, 避免事件负载过大。
+func briefErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := strings.TrimSpace(err.Error())
+	if i := strings.IndexByte(s, '\n'); i > 0 {
+		s = s[:i]
+	}
+	if len(s) > 160 {
+		s = s[:160]
+	}
+	return s
+}
+
 // Sample 采集一次完整快照(约需执行多次命令, 采样间隔 300ms 计算速率)。
-// 各指标段独立兜底: 无 /proc 读权限、非 Linux、非 systemd 时只标记 Unavailable,
+// 各指标段独立兜底: 无 /proc 读权限、非 Linux、非 systemd 时只标记 Unavailable(含原因明细),
 // 不整体失败; 只有所有命令都失败(连接已断)才返回错误。
 func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, error) {
 	snap := &model.MonitorSnapshot{SessionID: sessionID, Timestamp: time.Now().UTC().Format(time.RFC3339)}
-	markUnavailable := func(section string) {
+	// 同一指标段只记录一次不可用, 避免重复项
+	seen := map[string]bool{}
+	mark := markFunc(func(section string, reasonDetail ...string) {
+		if seen[section] {
+			return
+		}
+		seen[section] = true
+		reason, detail := ReasonNoData, ""
+		if len(reasonDetail) > 0 && reasonDetail[0] != "" {
+			reason = reasonDetail[0]
+		}
+		if len(reasonDetail) > 1 {
+			detail = reasonDetail[1]
+		}
 		snap.Unavailable = append(snap.Unavailable, section)
-	}
+		snap.UnavailableDetail = append(snap.UnavailableDetail, model.UnavailableItem{
+			Section: section, Reason: reason, Detail: detail,
+		})
+	})
 	okRuns := 0
 	var firstErr error
 	run := func(cmd string) (string, error) {
@@ -55,13 +115,13 @@ func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, erro
 	// ---- CPU ----
 	cpu1, err := m.readCPULines(connID)
 	if err != nil {
-		markUnavailable("cpu")
+		mark("cpu", errReason(err), briefErr(err))
 	} else {
 		okRuns++
 		time.Sleep(300 * time.Millisecond)
 		cpu2, err := m.readCPULines(connID)
 		if err != nil {
-			markUnavailable("cpu")
+			mark("cpu", errReason(err), briefErr(err))
 		} else {
 			okRuns++
 			snap.CPUPercent, snap.CPUCores = cpuDelta(cpu1, cpu2)
@@ -70,52 +130,53 @@ func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, erro
 
 	// ---- 内存 ----
 	if mem, err := run("cat /proc/meminfo"); err != nil {
-		markUnavailable("memory")
+		mark("memory", errReason(err), briefErr(err))
 	} else {
 		snap.MemTotalMB, snap.MemUsedMB, snap.MemAvailableMB, snap.MemBuffersMB, snap.MemCachedMB,
 			snap.MemSwapTotalMB, snap.MemSwapUsedMB, snap.MemPercent, snap.MemSwapPercent = parseMeminfo(mem)
 		if snap.MemTotalMB <= 0 {
-			markUnavailable("memory")
+			mark("memory", ReasonParseFailed, "未能从 /proc/meminfo 解析 MemTotal")
 		}
 	}
 
 	// ---- 负载与运行时长 ----
 	if up, err := run("cat /proc/uptime /proc/loadavg"); err != nil {
-		markUnavailable("uptime")
+		mark("uptime", errReason(err), briefErr(err))
 	} else {
 		snap.UptimeSecs, snap.Load1, snap.Load5, snap.Load15 = parseUptimeLoad(up)
 	}
 
 	// ---- 磁盘(全部本地文件系统 + 根分区 inode) ----
-	if df, err := run("df -kPT 2>/dev/null"); err != nil {
-		markUnavailable("disk")
+	// 强制 LC_ALL=C: 避免中文等 locale 下 df 表头/小数格式变化导致解析失败。
+	if df, err := run("LC_ALL=C df -kPT 2>/dev/null"); err != nil {
+		mark("disk", errReason(err), briefErr(err))
 	} else {
 		tot, usedGb, diskPct, disks := parseDfAll(df)
 		snap.DiskTotalGB, snap.DiskUsedGB, snap.DiskPercent = tot, usedGb, diskPct
 		snap.Disks = disks
 		if snap.DiskTotalGB <= 0 {
-			markUnavailable("disk")
+			mark("disk", ReasonUnsupported, "未从 df 输出中解析到可用的磁盘挂载信息")
 		}
 	}
-	if dfi, err := run("df -iP / 2>/dev/null"); err != nil {
-		markUnavailable("inode")
+	if dfi, err := run("LC_ALL=C df -iP / 2>/dev/null"); err != nil {
+		mark("inode", errReason(err), briefErr(err))
 	} else {
 		iUsed, iTot, iPct := parseRootInode(dfi)
 		snap.DiskInodeUsed, snap.DiskInodeTotal = uint64(iUsed), uint64(iTot)
 		snap.DiskInodePercent = iPct
 		if iTot <= 0 {
-			markUnavailable("inode")
+			mark("inode", ReasonUnsupported, "df -iP / 未返回有效 Inode 数据(容器 overlay 根分区等文件系统可能不支持 inode 统计)")
 		}
 	}
 
 	// ---- 网络(两次采样算速率) ----
 	netCmd := "awk '{srx+=$2; stx+=$10} END {print srx, stx}' /proc/net/dev 2>/dev/null"
 	if n1, err := run(netCmd); err != nil {
-		markUnavailable("network")
+		mark("network", errReason(err), briefErr(err))
 	} else {
 		time.Sleep(300 * time.Millisecond)
 		if n2, err := run(netCmd); err != nil {
-			markUnavailable("network")
+			mark("network", errReason(err), briefErr(err))
 		} else {
 			snap.NetRxTotal, snap.NetTxTotal, snap.NetRxRate, snap.NetTxRate = netDelta(n1, n2, 300)
 		}
@@ -123,18 +184,18 @@ func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, erro
 
 	// ---- 进程(按 CPU 降序由 ps 排序, 取前 60) ----
 	if ps, err := run("ps -eo pid,user,comm,stat,pcpu,pmem,rss,etime,cmd --no-headers 2>/dev/null | head -n 60"); err != nil {
-		markUnavailable("processes")
+		mark("processes", errReason(err), briefErr(err))
 	} else {
 		snap.Processes = parseProcesses(ps)
 		if len(snap.Processes) == 0 {
-			markUnavailable("processes")
+			mark("processes", ReasonUnsupported, "ps 无有效输出(可能缺少 ps 命令或权限受限)")
 		}
 	}
 
 	// ---- systemd 服务(运行状态 + 开机自启) ----
 	svc, err := run("systemctl list-units --type=service --no-pager --no-legend 2>/dev/null | head -n 120")
 	if err != nil {
-		markUnavailable("services")
+		mark("services", errReason(err), briefErr(err))
 	} else {
 		enabled, eerr := run("systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null")
 		if eerr != nil {
@@ -142,12 +203,12 @@ func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, erro
 		}
 		snap.Services = parseServices(svc, enabled)
 		if len(snap.Services) == 0 {
-			markUnavailable("services")
+			mark("services", ReasonUnsupported, "未检测到 systemd 服务(非 systemd 系统或权限受限)")
 		}
 	}
 
 	// ---- 扩展采集: 网卡/端口/磁盘设备/防火墙/系统/硬件/IPMI ----
-	m.collectExtra(connID, snap, markUnavailable)
+	m.collectExtra(connID, snap, mark)
 
 	// 一条命令都没成功: 视为连接不可用, 交由上层显示连接错误而不是空指标。
 	if okRuns == 0 {
@@ -321,25 +382,76 @@ func parseUptimeLoad(out string) (secs uint64, l1, l5, l15 float64) {
 	return
 }
 
-// pseudoFS 伪文件系统类型黑名单: 不参与多分区磁盘展示。
+// pseudoFS 伪文件系统类型黑名单: 无容量语义, 不参与磁盘展示与统计。
 var pseudoFS = map[string]bool{
 	"proc": true, "sysfs": true, "devtmpfs": true, "devpts": true,
 	"tmpfs": true, "cgroup": true, "cgroup2": true, "pstore": true,
 	"securityfs": true, "debugfs": true, "tracefs": true, "mqueue": true,
 	"hugetlbfs": true, "binfmt_misc": true, "configfs": true, "fusectl": true,
 	"autofs": true, "squashfs": true, "ramfs": true, "selinuxfs": true,
+	"rpc_pipefs": true, "nsfs": true, "bpf": true, "efivarfs": true, "fuse.lxcfs": true,
 }
 
 func isRealFS(fsType string) bool {
 	return !pseudoFS[strings.TrimSpace(fsType)]
 }
 
-// parseDfAll 解析 df -kPT 输出(多挂载点), 过滤伪文件系统, 返回根分区统计与分区列表。
+// isPhysicalDev 判断 df 的 Filesystem 列是否为真实块设备(/dev/... 且非 loop 设备)。
+func isPhysicalDev(dev string) bool {
+	if !strings.HasPrefix(dev, "/dev/") {
+		return false
+	}
+	base := strings.TrimPrefix(dev, "/dev/")
+	if base == "" || strings.HasPrefix(base, "loop") {
+		return false
+	}
+	return true
+}
+
+// isContainerMount 判断挂载是否属于容器运行时数据目录(overlay/containerd/kubelet 等)。
+func isContainerMount(fsType, mount string) bool {
+	if fsType == "overlay" || fsType == "fuse.containerd" {
+		return true
+	}
+	for _, p := range []string{"/var/lib/docker", "/var/lib/containerd", "/run/containerd", "/var/lib/kubelet"} {
+		if mount == p || strings.HasPrefix(mount, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// betterMount 同一设备被多次挂载时选代表挂载点: "/" 优先, 其次路径更短者。
+func betterMount(candidate, current string) bool {
+	if candidate == "/" {
+		return true
+	}
+	if current == "/" {
+		return false
+	}
+	return len(candidate) < len(current)
+}
+
+// parseDfAll 解析 `LC_ALL=C df -kPT` 输出: 过滤伪文件系统, 按挂载分类拆分为物理盘/虚拟/容器。
+//   - 物理盘以设备为 key 去重(同一设备多次挂载只计一次, 优先保留 "/" 或最短挂载路径);
+//   - 虚拟/容器挂载按 设备+文件系统 聚合为一条(带 MountCount), 不参与顶层容量汇总;
+//   - 顶层 totalGB/usedGB/diskPct 只统计物理盘; 没有物理盘时(如容器内运行)回退到根挂载。
 func parseDfAll(out string) (totalGB, usedGB, diskPct float64, disks []model.DiskInfo) {
-	lines := strings.Split(out, "\n")
 	kb := 1024 * 1024.0
-	disks = []model.DiskInfo{}
-	for _, l := range lines {
+	type acc struct {
+		row   model.DiskInfo
+		count int
+	}
+	physOrder := []string{}
+	physMap := map[string]*acc{}
+	virtOrder := []string{}
+	virtMap := map[string]*acc{}
+	// 记录 "/" 挂载的原始数值, 供无物理盘时的回退使用(避免被聚合代表覆盖)
+	var rootTotal, rootUsed, rootPct float64
+	rootFound := false
+
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
 		if l == "" || strings.HasPrefix(l, "Filesystem") {
 			continue
 		}
@@ -348,7 +460,8 @@ func parseDfAll(out string) (totalGB, usedGB, diskPct float64, disks []model.Dis
 		if len(f) < 6 {
 			continue
 		}
-		if !isRealFS(f[1]) {
+		dev, fsType := f[0], f[1]
+		if !isRealFS(fsType) {
 			continue
 		}
 		size, e1 := strconv.ParseFloat(f[2], 64)
@@ -356,36 +469,99 @@ func parseDfAll(out string) (totalGB, usedGB, diskPct float64, disks []model.Dis
 		if e1 != nil || e2 != nil {
 			continue
 		}
-		pctStr := strings.TrimSuffix(f[5], "%")
-		pct, _ := strconv.ParseFloat(pctStr, 64)
+		pct, _ := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSuffix(f[5], "%"), "％"), 64)
 		mount := strings.Join(f[6:], " ")
-		disks = append(disks, model.DiskInfo{
-			Name: mount, Device: f[0], Mount: mount, FSType: f[1],
-			TotalGB: size / kb, UsedGB: used / kb, AvailGB: (size - used) / kb,
-			Percent: pct, Mounted: true, Status: "mounted",
-		})
-		if mount == "/" {
-			totalGB, usedGB, diskPct = size/kb, used/kb, pct
+		if mount == "" {
+			mount = dev
 		}
+		row := model.DiskInfo{
+			Name: mount, Device: dev, Mount: mount, FSType: fsType,
+			TotalGB: size / kb, UsedGB: used / kb, AvailGB: (size - used) / kb,
+			Percent: pct, Mounted: true, Status: "mounted", MountCount: 1,
+		}
+		if mount == "/" {
+			rootTotal, rootUsed, rootPct, rootFound = size/kb, used/kb, pct, true
+		}
+		if isPhysicalDev(dev) {
+			row.Category = model.DiskCategoryPhysical
+			if a, ok := physMap[dev]; ok {
+				a.count++
+				if betterMount(mount, a.row.Mount) {
+					a.row.Mount = mount
+					a.row.Name = mount
+					a.row.UsedGB = used / kb
+					a.row.AvailGB = (size - used) / kb
+					a.row.Percent = pct
+				}
+				continue
+			}
+			physMap[dev] = &acc{row: row, count: 1}
+			physOrder = append(physOrder, dev)
+			continue
+		}
+		// 非物理块设备: 虚拟或容器挂载
+		row.Virtual = true
+		if isContainerMount(fsType, mount) {
+			row.Category = model.DiskCategoryContainer
+		} else {
+			row.Category = model.DiskCategoryVirtual
+		}
+		key := dev + "|" + fsType
+		if a, ok := virtMap[key]; ok {
+			a.count++
+			// 聚合条目取使用率最高的一处作为代表, 避免展示无容量意义的小挂载
+			if pct > a.row.Percent {
+				a.row = row
+			}
+			continue
+		}
+		virtMap[key] = &acc{row: row, count: 1}
+		virtOrder = append(virtOrder, key)
+	}
+
+	disks = []model.DiskInfo{}
+	var pTot, pUsed float64
+	for _, key := range physOrder {
+		a := physMap[key]
+		a.row.MountCount = a.count
+		disks = append(disks, a.row)
+		pTot += a.row.TotalGB
+		pUsed += a.row.UsedGB
+	}
+	for _, key := range virtOrder {
+		a := virtMap[key]
+		a.row.MountCount = a.count
+		disks = append(disks, a.row)
+	}
+	if pTot > 0 {
+		totalGB, usedGB = pTot, pUsed
+		diskPct = math.Round(percentOf(pUsed, pTot)*10) / 10
+		return
+	}
+	// 没有物理盘(如容器内运行): 回退到根挂载的原始数值, 保证仍有磁盘占用指标
+	if rootFound {
+		totalGB, usedGB, diskPct = rootTotal, rootUsed, rootPct
 	}
 	return
 }
 
-// parseRootInode 解析 df -iP / 的根分区 inode 行(兼容旧字段, 详情页不单独展示)。
+// parseRootInode 解析 `LC_ALL=C df -iP /` 的根分区 inode 行。
+// 兼容表头差异(中文 locale/busybox/告警行): 只接受各列都能解析为数字的数据行,
+// 避免把表头当数据解析出 0 值导致 inode 被误判为不可用。
 func parseRootInode(out string) (inodeUsed, inodeTotal, inodePct float64) {
 	for _, l := range strings.Split(out, "\n") {
-		if l == "" || strings.HasPrefix(l, "Filesystem") {
-			continue
-		}
 		f := strings.Fields(l)
-		if len(f) < 6 {
+		// 列: Filesystem Inodes IUsed IFree IUse% Mounted on
+		if len(f) < 5 {
 			continue
 		}
-		inodeTotal, _ = strconv.ParseFloat(f[1], 64)
-		inodeUsed, _ = strconv.ParseFloat(f[2], 64)
-		s := strings.TrimSuffix(f[4], "%")
-		inodePct, _ = strconv.ParseFloat(s, 64)
-		return
+		tot, err1 := strconv.ParseFloat(f[1], 64)
+		used, err2 := strconv.ParseFloat(f[2], 64)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		pct, _ := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSuffix(f[4], "%"), "％"), 64)
+		return used, tot, pct
 	}
 	return
 }

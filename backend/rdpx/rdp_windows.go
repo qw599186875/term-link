@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 // Launch 写临时 .rdp 并通过 cmdkey 保存凭据, 拉起 mstsc 后清理。
+// 密码为空时跳过 cmdkey(由 mstsc 自行弹凭据框), 不写 .rdp 密码。
 func Launch(req Request) error {
-	host := req.Host
+	host := strings.TrimSpace(req.Host)
 	if host == "" {
 		return fmt.Errorf("RDP 主机为空")
 	}
@@ -20,15 +22,44 @@ func Launch(req Request) error {
 	if port <= 0 {
 		port = 3389
 	}
-	// 1) 写入凭据(供 mstsc 免输密码)
-	cmd := exec.Command("cmdkey",
-		"/generic:"+CredName(host),
-		"/user:"+req.Username,
-		"/pass:"+req.Password)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("cmdkey 保存凭据失败: %v %s", err, trim(out))
+	// 1) 写入凭据(供 mstsc 免密登录); 密码为空时交给 mstsc 弹框
+	if req.Password != "" {
+		user := req.Username
+		domain := strings.TrimSpace(req.Domain)
+		if domain == "" {
+			domain = strings.TrimSpace(req.Options.Domain)
+		}
+		if domain != "" && user != "" && !strings.Contains(user, "\\") && !strings.Contains(user, "@") {
+			user = domain + "\\" + user
+		}
+		cmd := exec.Command("cmdkey",
+			"/add:"+CredName(host),
+			"/user:"+user,
+			"/pass:"+req.Password)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("cmdkey 保存凭据失败(请确认系统已安装 cmdkey 且当前用户有权限): %v %s", err, trim(out))
+		}
 	}
-	// 2) 生成临时 .rdp
+	// 1.1) 网关单独凭据时同步写入网关目标凭据
+	if req.Options.GatewayUsage != GatewayUsageNever &&
+		strings.TrimSpace(req.Options.GatewayHostname) != "" &&
+		req.Options.GatewayCredSource == GatewayCredentialCustom &&
+		req.Options.GatewayPassword != "" {
+		gw := strings.TrimSpace(req.Options.GatewayHostname)
+		gwUser := strings.TrimSpace(req.Options.GatewayUsername)
+		if gwUser == "" {
+			gwUser = req.Username
+		}
+		cmd := exec.Command("cmdkey",
+			"/add:"+CredName(gw),
+			"/user:"+gwUser,
+			"/pass:"+req.Options.GatewayPassword)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			// 网关凭据失败不阻断连接, mstsc 会再次提示输入
+			_ = out
+		}
+	}
+	// 2) 生成临时 .rdp(不含密码)
 	rdp := buildRdp(req, host, port)
 	path := filepath.Join(os.TempDir(), fmt.Sprintf("termlink-%d.rdp", time.Now().UnixNano()))
 	if err := os.WriteFile(path, []byte(rdp), 0o600); err != nil {
@@ -48,7 +79,7 @@ func Launch(req Request) error {
 	return nil
 }
 
-// ClearCredential 清除该主机对应的 cmdkey 凭据。
+// ClearCredential 清除该主机对应的 cmdkey 凭据(目标不存在时也视为成功)。
 func ClearCredential(host string) error {
 	out, err := exec.Command("cmdkey", "/delete:"+CredName(host)).CombinedOutput()
 	if err != nil {
@@ -59,28 +90,8 @@ func ClearCredential(host string) error {
 	return nil
 }
 
-func buildRdp(req Request, host string, port int) string {
-	mode := "1" // 窗口
-	if req.Fullscreen {
-		mode = "2"
-	}
-	return fmt.Sprintf(`full address:s:%s:%d
-username:s:%s
-screen mode id:i:%s
-session bpp:i:32
-disable wallpaper:i:1
-disable full window drag:i:1
-disable menu anims:i:1
-disable themes:i:0
-prompt for credentials:i:0
-authentication level:i:0
-alternate shell:s:
-shell working directory:s:
-`, host, port, req.Username, mode)
-}
-
 func trim(b []byte) string {
-	s := string(b)
+	s := strings.TrimSpace(string(b))
 	if len(s) > 200 {
 		return s[:200]
 	}

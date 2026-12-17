@@ -16,6 +16,7 @@ import MonitorDisksTab from './MonitorDisksTab.vue'
 import MonitorPortsTab from './MonitorPortsTab.vue'
 import MonitorFirewallTab from './MonitorFirewallTab.vue'
 import MonitorSystemTab from './MonitorSystemTab.vue'
+import MonitorUnavailableBar from './MonitorUnavailableBar.vue'
 
 /** 详情对话框: pane 固定模式(从底部监控条进入)或目标选择模式(工具→远程监控)。 */
 const props = defineProps<{
@@ -112,13 +113,9 @@ function toggleTablePin(table: string, key: string) {
 }
 
 /* ---- 指标不可用兜底 ---- */
-const SECTION_LABELS: Record<string, string> = {
-  cpu: 'CPU', memory: '内存', uptime: '负载/运行时长', disk: '磁盘', inode: 'inode',
-  network: '网络', processes: '进程', services: '服务', nics: '网卡', ports: '端口',
-  firewall: '防火墙', system: '系统信息', hardware: '硬件设备', ipmi: 'IPMI'
-}
 const unavailable = computed(() => snap.value?.unavailable || [])
-const unavailableText = computed(() => unavailable.value.map((k) => SECTION_LABELS[k] || k).join('、'))
+const unavailableDetails = computed(() => snap.value?.unavailableDetail || [])
+const unavailableDismissed = computed(() => Boolean(activeConn.value) && monitor.isUnavailableDismissed(activeConn.value))
 function hidden(section: string): boolean {
   return Boolean(snap.value) && unavailable.value.includes(section)
 }
@@ -224,9 +221,12 @@ function interval(v: number) {
       <span v-else class="ml-auto text-[10px] text-text-dim">{{ snap?.timestamp ? '更新于 ' + snap.timestamp.replace('T', ' ').slice(0, 19) : '' }}</span>
     </div>
 
-    <div v-if="unavailable.length" class="mb-1.5 rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[10px] text-warn">
-      以下指标不可用，已自动隐藏/提示: {{ unavailableText }}。可能缺少 /proc 读取权限、非 Linux 系统或未安装对应命令。
-    </div>
+    <MonitorUnavailableBar
+      v-if="unavailable.length && !unavailableDismissed"
+      :sections="unavailable"
+      :details="unavailableDetails"
+      @dismiss="monitor.dismissUnavailable(activeConn)"
+    />
 
     <!-- 主标签页 -->
     <div class="h-[500px]">

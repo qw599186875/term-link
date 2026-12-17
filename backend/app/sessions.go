@@ -2,8 +2,10 @@ package app
 
 import (
 	"log/slog"
+	"strings"
 
 	"termlink/backend/model"
+	"termlink/backend/rdpx"
 )
 
 // --- Sessions ---
@@ -64,6 +66,11 @@ func (a *App) UpdateSessionMonitorPrefs(id string, processes, services []string)
 // DeleteSession 删除会话 = 移入回收站(可从回收站还原或彻底删除)。
 // 收藏引用保留, 彻底删除回收站条目时才清理。
 func (a *App) DeleteSession(id string) error {
+	// RDP 会话删除时同步清理该主机的 cmdkey 凭据, 避免凭据残留
+	if sess, ok := findSessionByID(a.store.Sessions(), id); ok &&
+		strings.EqualFold(sess.Protocol, "rdp") && strings.TrimSpace(sess.Host) != "" {
+		_ = rdpx.ClearCredential(strings.TrimSpace(sess.Host))
+	}
 	return a.store.MoveSessionToTrash(id)
 }
 

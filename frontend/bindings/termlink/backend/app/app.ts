@@ -823,9 +823,9 @@ export function MongoUpdate(connectionID: string, database: string, collection: 
 }
 
 /**
- * MonitorDiskAction 执行远端磁盘管理动作(需当前账号具备 root 权限)。
- * action: mount/unmount/format/add/remove/expand; device 为 /dev/... 或镜像文件路径;
- * mountPoint 为绝对路径; fsType 为文件系统; confirm 在 format/remove 时必须为 "CONFIRM"。
+ * MonitorDiskAction 远端磁盘管理动作入口。
+ * 需求决议(Q11): 监控中心磁盘页改为完全只读, 挂载/卸载/格式化/新增/删除/扩容等写操作全部下线。
+ * 保留函数签名防止旧前端/桥接层调用时报方法不存在, 统一返回明确提示。
  */
 export function MonitorDiskAction(connectionID: string, action: string, device: string, mountPoint: string, fsType: string, confirm: string): $CancellablePromise<string> {
     return $Call.ByID(3734489690, connectionID, action, device, mountPoint, fsType, confirm);
@@ -1217,6 +1217,8 @@ export function PickSaveFile(title: string, defaultName: string): $CancellablePr
 
 /**
  * RdpConnect 启动 Windows 远程桌面(mstsc + cmdkey)。
+ * 有会话 id 时由后端补齐密码(含全局凭据引用)与 extra["rdp"] 参数, 前端只需传最小请求;
+ * 临时目标(快速连接)无会话记录时按传入的 req 直接启动。
  */
 export function RdpConnect(id: string, req: rdpx$0.Request): $CancellablePromise<void> {
     return $Call.ByID(395441101, id, req);

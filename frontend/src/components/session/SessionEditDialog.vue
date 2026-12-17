@@ -8,6 +8,7 @@ import {useSessionStore} from '@/stores/session'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
 import SessionAdvancedPanel from './SessionAdvancedPanel.vue'
+import PropSwitchRow from './PropSwitchRow.vue'
 import SqlConnFields from './config/SqlConnFields.vue'
 import NosqlConnFields from './config/NosqlConnFields.vue'
 import MqConnFields from './config/MqConnFields.vue'
@@ -25,6 +26,10 @@ import {
 } from '@/utils/dataProtocols'
 import {model} from '@/bridge/models'
 import {nowISO, uid} from '@/utils/uid'
+import {
+  RDP_AUDIO_CAPTURE, RDP_AUDIO_MODES, RDP_AUTH_LEVELS, RDP_BPP_OPTIONS, RDP_GATEWAY_CREDS, RDP_GATEWAY_USAGES,
+  RDP_RESOLUTION_PRESETS, RDP_SCREEN_MODES, defaultRdpOptions, encodeRdpOptions, parseRdpOptions, type RdpOptions
+} from '@/utils/rdp'
 
 type Session = model.SessionConfig
 type Folder = model.SessionFolder
@@ -208,6 +213,10 @@ interface FormState {
   zmqBind: boolean
   /** 扩展属性键值行(普通项→Extra.props JSON, 敏感项→ExtraSecrets) */
   propRows: PropRow[]
+  /** 未启用的可选项属性 key 列表(存 extra._disabled, 缺省=全启用) */
+  propDisabled: string[]
+  /** RDP 专属参数(存 extra.rdp JSON; gatewayPassword 存 extraSecrets) */
+  rdp: RdpOptions
 }
 
 const form = reactive<FormState>({
@@ -292,11 +301,41 @@ const form = reactive<FormState>({
   activeMqVirtualHost: '',
   zmqMode: 'pub',
   zmqBind: false,
-  propRows: []
+  propRows: [],
+  propDisabled: [],
+  rdp: defaultRdpOptions()
 })
 
 const isSerial = computed(() => form.protocol === 'serial')
+const isRdp = computed(() => form.protocol === 'rdp')
 const needProxy = computed(() => form.protocol === 'ssh')
+
+/** 解析会话 extra._disabled(JSON 数组优先, 兼容逗号分隔)。 */
+function parseDisabled(raw?: string): string[] {
+  const t = (raw || '').trim()
+  if (!t) return []
+  if (t.startsWith('[')) {
+    try {
+      const arr = JSON.parse(t)
+      return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : []
+    } catch {
+      return []
+    }
+  }
+  return t.split(',').map((x) => x.trim()).filter(Boolean)
+}
+
+/** 属性是否启用(不在 _disabled 列表中即启用; 旧数据无该字段=全启用)。 */
+function enabled(key: string): boolean {
+  return !form.propDisabled.includes(key)
+}
+
+/** 切换属性启用状态: 仅改 _disabled 列表, 原值保留不清空。 */
+function toggleProp(key: string, on: boolean) {
+  const i = form.propDisabled.indexOf(key)
+  if (on && i >= 0) form.propDisabled.splice(i, 1)
+  if (!on && i < 0) form.propDisabled.push(key)
+}
 const isSQL = computed(() => dataFamilyOf(form.protocol) === 'sql')
 const isNosql = computed(() => dataFamilyOf(form.protocol) === 'nosql')
 const isMq = computed(() => dataFamilyOf(form.protocol) === 'mq')
@@ -360,6 +399,9 @@ watch(
       resetMqFields(form)
       loadMqFields(form, form.protocol, s.extra)
       form.propRows = parsePropRows(s.extra, s.extraSecrets)
+      form.propDisabled = parseDisabled(s.extra?.['_disabled'])
+      form.rdp = parseRdpOptions(s.extra?.['rdp'])
+      form.rdp.gatewayPassword = s.extraSecrets?.['rdpGatewayPassword'] || ''
       extraKeep = preserveUnknownExtra(s.extra)
     } else {
       const proto = protocolMeta(defProto)
@@ -395,6 +437,9 @@ watch(
       resetNosqlFields(form)
       resetMqFields(form)
       form.propRows = []
+      form.enableX11 = false
+      form.propDisabled = []
+      form.rdp = defaultRdpOptions()
       extraKeep = {}
     }
     activeCategory.value = categoryKeyOf(form.protocol)
@@ -435,6 +480,52 @@ function onProtocolChange(key: string) {
   activeCategory.value = categoryKeyOf(key)
 }
 
+/** 选择 RDP 分辨率预置: 解析 "1280×800" 写入宽高。 */
+function onRdpResolutionPick(e: Event) {
+  const el = e.target as HTMLSelectElement
+  const m = /^(\d+)×(\d+)$/.exec(el.value)
+  if (m) {
+    form.rdp.desktopWidth = Number(m[1])
+    form.rdp.desktopHeight = Number(m[2])
+  }
+  el.value = ''
+}
+
+/** 按属性启用开关计算实际保存的 RDP 参数: 未启用的分组回落到默认值。 */
+function effectiveRdp(): RdpOptions {
+  const o: RdpOptions = {...form.rdp}
+  const d = defaultRdpOptions()
+  if (!enabled('rdpDisplay')) {
+    Object.assign(o, {
+      screenMode: d.screenMode, desktopWidth: d.desktopWidth, desktopHeight: d.desktopHeight,
+      useMultimon: d.useMultimon, sessionBpp: d.sessionBpp, smartSizing: d.smartSizing, dynamicResolution: d.dynamicResolution
+    })
+  }
+  if (!enabled('rdpResources')) {
+    Object.assign(o, {
+      redirectClipboard: d.redirectClipboard, redirectPrinters: d.redirectPrinters, driveStoreDirect: d.driveStoreDirect,
+      audioMode: d.audioMode, audioCaptureMode: d.audioCaptureMode
+    })
+  }
+  if (!enabled('rdpExperience')) {
+    Object.assign(o, {
+      autoReconnection: d.autoReconnection, bitmapCachePersist: d.bitmapCachePersist, disableWallpaper: d.disableWallpaper,
+      allowFontSmoothing: d.allowFontSmoothing, allowDesktopComp: d.allowDesktopComp, disableWindowDrag: d.disableWindowDrag,
+      disableMenuAnims: d.disableMenuAnims, disableThemes: d.disableThemes
+    })
+  }
+  if (!enabled('rdpGateway')) {
+    Object.assign(o, {gatewayHostname: '', gatewayUsage: 0, gatewayCredSource: 0, gatewayUsername: '', gatewayPassword: ''})
+  }
+  if (!enabled('rdpAdvanced')) {
+    Object.assign(o, {
+      administrativeSession: d.administrativeSession, alternateShell: d.alternateShell, shellWorkingDir: d.shellWorkingDir,
+      enableCredssp: d.enableCredssp, authLevel: d.authLevel
+    })
+  }
+  return o
+}
+
 function buildSession(): Session {
   const now = nowISO()
   const ssh = form.protocol === 'ssh'
@@ -442,10 +533,18 @@ function buildSession(): Session {
   const nosql = isNosql.value
   const mq = isMq.value
   const data = sql || nosql || mq
+  const rdp = isRdp.value
   const auth = ssh ? form.authMethod : (data ? 'password' : '')
   const useGlobal = form.credentialSource === 'global'
-  // 数据库/NoSQL 会话沿用密码/全局凭据逻辑; 其他非 SSH 协议保持原有行为(不保存密码)。
-  const passwordEnabled = ssh ? auth === 'password' : data
+  // 数据库/NoSQL/MQ/RDP 会话沿用密码/全局凭据逻辑; 其他非 SSH 协议保持原有行为(不保存密码)。
+  const passwordEnabled = ssh ? auth === 'password' : (data || rdp)
+  // 属性启用开关(未启用=按默认处理, 保存时不写入对应字段)
+  const aliveOn = enabled('keepAlive')
+  const scriptsOn = enabled('loginScripts')
+  const x11On = enabled('x11')
+  const proxyOn = enabled('proxy')
+  const sftpOn = enabled('sftpDir')
+  const elevOn = needProxy.value && enabled('elevate') && form.elevateEnabled
 
   // 扩展属性: 串口保持固定键; 数据协议表单受管键 + 保留的未知键 + 高级属性; 其余协议保留原值。
   let extra: Record<string, string> | undefined
@@ -479,6 +578,23 @@ function buildSession(): Session {
     extraSecrets = compactStringMap(props.session?.extraSecrets)
   }
 
+  // RDP 参数: 展示/资源/体验/网关/高级参数整体写 extra["rdp"]; 网关密码仅存 extraSecrets
+  if (rdp) {
+    const rdpOut = effectiveRdp()
+    extra = {...(extra || {}), rdp: encodeRdpOptions(rdpOut)}
+    if (rdpOut.gatewayPassword) {
+      extraSecrets = {...(extraSecrets || {}), rdpGatewayPassword: rdpOut.gatewayPassword}
+    } else if (extraSecrets) {
+      delete extraSecrets['rdpGatewayPassword']
+    }
+  }
+  // 属性启用开关: 仅记录未启用项(缺省=全部启用), 旧会话无该键天然兼容
+  if (form.propDisabled.length) {
+    extra = {...(extra || {}), _disabled: JSON.stringify(form.propDisabled)}
+  } else if (extra) {
+    delete extra['_disabled']
+  }
+
   const base = new model.SessionConfig({
     id: props.session?.id || uid(),
     name: form.name,
@@ -486,7 +602,7 @@ function buildSession(): Session {
     host: isSerial.value ? '' : form.host,
     port: isSerial.value ? 0 : form.port,
     username: form.username,
-    authMethod: data ? 'password' : form.authMethod,
+    authMethod: data || rdp ? 'password' : form.authMethod,
     // 凭据按认证方式写入: 密码认证只留密码, 公钥认证只留私钥/口令; 全局凭据时不写明文。
     password: passwordEnabled && !useGlobal ? form.password : '',
     privateKey: ssh && auth === 'publickey' && !useGlobal ? form.privateKey : '',
@@ -495,35 +611,35 @@ function buildSession(): Session {
     folderPath: props.session?.folderPath ?? '',
     sortOrder: props.session?.sortOrder ?? 0,
     tagColor: form.tagColor || undefined,
-    enableX11: isSerial.value ? false : form.enableX11,
-    keepAliveInterval: form.keepAliveInterval,
-    keepAliveMode: form.keepAliveMode || undefined,
-    keepAliveMethod: form.keepAliveMethod || undefined,
+    enableX11: !isSerial.value && x11On ? form.enableX11 : false,
+    keepAliveInterval: ssh && aliveOn ? form.keepAliveInterval : 0,
+    keepAliveMode: ssh && aliveOn ? (form.keepAliveMode || undefined) : undefined,
+    keepAliveMethod: ssh && aliveOn ? (form.keepAliveMethod || undefined) : undefined,
     passwordCredentialId: passwordEnabled && useGlobal ? (form.passwordCredentialId || undefined) : undefined,
     privateKeyCredentialId: ssh && auth === 'publickey' && useGlobal ? (form.privateKeyCredentialId || undefined) : undefined,
-    loginScripts: form.protocol === 'ssh'
+    loginScripts: ssh && scriptsOn
       ? form.loginScripts
           .filter((x) => x.type === 'inline' ? Boolean((x.content || '').trim()) : Boolean(x.refId))
           .map((x) => new model.LoginScriptRef({
             id: x.id, type: x.type, refId: x.refId, content: x.type === 'inline' ? x.content : ''
           }))
       : undefined,
-    proxySessionId: needProxy.value ? form.proxySessionId : '',
+    proxySessionId: needProxy.value && proxyOn ? form.proxySessionId : '',
     // SFTP 起始目录仅 SSH 会话有效; 留空表示登录用户家目录。
-    sftpInitialDir: needProxy.value ? (form.sftpInitialDir.trim() || undefined) : undefined,
+    sftpInitialDir: needProxy.value && sftpOn ? (form.sftpInitialDir.trim() || undefined) : undefined,
     // 提权仅对 SSH 生效; su 只作用于终端, 其余作用范围一律写 false。
-    elevateEnabled: needProxy.value && form.elevateEnabled,
-    elevateMode: needProxy.value && form.elevateEnabled ? form.elevateMode : undefined,
-    elevateUser: needProxy.value && form.elevateEnabled ? (form.elevateUser.trim() || 'root') : undefined,
-    elevatePassword: needProxy.value && form.elevateEnabled && !form.elevatePasswordCredentialId
+    elevateEnabled: elevOn,
+    elevateMode: elevOn ? form.elevateMode : undefined,
+    elevateUser: elevOn ? (form.elevateUser.trim() || 'root') : undefined,
+    elevatePassword: elevOn && !form.elevatePasswordCredentialId
       ? form.elevatePassword
       : '',
-    elevatePasswordCredentialId: needProxy.value && form.elevateEnabled
+    elevatePasswordCredentialId: elevOn
       ? (form.elevatePasswordCredentialId || undefined)
       : undefined,
-    elevateTerminal: needProxy.value && form.elevateEnabled ? form.elevateTerminal : false,
-    elevateMonitor: needProxy.value && form.elevateEnabled && form.elevateMode === 'sudo' ? form.elevateMonitor : false,
-    elevateSftp: needProxy.value && form.elevateEnabled && form.elevateMode === 'sudo' ? form.elevateSftp : false,
+    elevateTerminal: elevOn ? form.elevateTerminal : false,
+    elevateMonitor: elevOn && form.elevateMode === 'sudo' ? form.elevateMonitor : false,
+    elevateSftp: elevOn && form.elevateMode === 'sudo' ? form.elevateSftp : false,
     // 快速面板数据不在此弹窗维护, 原样回写避免编辑会话时丢失
     quickFolders: props.session?.quickFolders,
     quickItems: props.session?.quickItems,
@@ -543,6 +659,36 @@ function validate(): string {
   if (!form.name.trim()) return '请输入会话名称'
   if (!isSerial.value && !form.host.trim()) return '请输入主机地址'
   if (isSerial.value && !form.portName.trim()) return '请输入串口号'
+  if (!isSerial.value && (!form.port || form.port < 1 || form.port > 65535)) return '请输入有效端口(1-65535)'
+  if (form.protocol === 'ssh' && enabled('keepAlive') && (form.keepAliveInterval < 1 || form.keepAliveInterval > 3600)) {
+    return '保活间隔需在 1–3600 秒之间'
+  }
+  if (form.protocol === 'rdp') {
+    const o = form.rdp
+    if (enabled('rdpDisplay')) {
+      if (o.desktopWidth < 200 || o.desktopWidth > 8192 || o.desktopHeight < 200 || o.desktopHeight > 8192) {
+        return 'RDP 分辨率宽高需在 200–8192 之间'
+      }
+      if (o.screenMode === 1 && (o.desktopWidth < 640 || o.desktopHeight < 400)) {
+        return '窗口模式分辨率不能小于 640×400(可改用全屏或调大分辨率)'
+      }
+    }
+    if (enabled('rdpGateway')) {
+      if (o.gatewayUsage !== 0 && !o.gatewayHostname.trim()) return '已启用 RD 网关, 请填写网关主机'
+      if (o.gatewayUsage !== 0 && o.gatewayCredSource === 1 && !o.gatewayUsername.trim()) {
+        return '网关单独凭据需填写网关用户名'
+      }
+    }
+    if (form.credentialSource === 'global') {
+      const picked = form.passwordCredentialId
+      if (picked && !passwordOptions.value.some((opt) => opt.value === picked)) {
+        return '所选的全局密码凭据已不存在, 请重新选择或删除该引用'
+      }
+      if (!picked && !ui.settings?.sshPasswordCredentialId) {
+        return '请选择全局密码凭据(或在全局设置中配置默认密码凭据)'
+      }
+    }
+  }
   if (isSQL.value || isNosql.value || isMq.value) {
     const draftErr = isSQL.value ? validateSqlDraft(form) : (isNosql.value ? validateNosqlDraft(form) : validateMqDraft(form))
     if (draftErr) return draftErr
@@ -793,8 +939,12 @@ async function copyTestReport() {
   <ModalFrame
     :show="props.show"
     :title="props.quick ? '快速连接' : (props.session ? `编辑会话 — ${props.session.name}` : '新建会话')"
-    :width="740"
-    max-height="78vh"
+    resizable
+    :default-width="860"
+    :default-height="660"
+    :min-width="640"
+    :min-height="480"
+    :storage-key="props.quick ? 'quickConnect' : 'sessionEdit'"
     @update:show="requestClose"
   >
     <div class="flex gap-3">
@@ -991,43 +1141,54 @@ async function copyTestReport() {
               键盘交互认证: 连接时由服务器逐项提问, 在终端弹出的认证框中输入答复, 密码不会保存。
             </div>
 
-            <div class="flex gap-2.5">
-              <div class="flex-1">
-                <span class="text-text-dim">代理/跳板(SSH 会话)</span>
-                <div class="flex items-center gap-1">
-                  <button
-                    type="button"
-                    class="h-7 min-w-0 flex-1 truncate rounded border border-line bg-canvas px-2 text-left text-[12px] text-text-main hover:border-primary/50"
-                    :title="proxyName || '直连'"
-                    @click="proxyPicker.show = true"
-                  >{{ proxyName || '直连' }}</button>
-                  <button
-                    v-if="form.proxySessionId"
-                    type="button"
-                    class="h-7 w-6 shrink-0 rounded border border-line text-[12px] text-text-dim hover:text-danger"
-                    title="清除代理"
-                    @click="form.proxySessionId = ''"
-                  >✕</button>
-                </div>
+            <PropSwitchRow
+              :enabled="enabled('proxy')"
+              label="代理/跳板(SSH 会话)"
+              hint="取消勾选=直连, 保存时不写入代理配置。"
+              @update:enabled="(v) => toggleProp('proxy', v)"
+            >
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  class="h-7 min-w-0 flex-1 truncate rounded border border-line bg-canvas px-2 text-left text-[12px] text-text-main hover:border-primary/50"
+                  :title="proxyName || '直连'"
+                  @click="proxyPicker.show = true"
+                >{{ proxyName || '直连' }}</button>
+                <button
+                  v-if="form.proxySessionId"
+                  type="button"
+                  class="h-7 w-6 shrink-0 rounded border border-line text-[12px] text-text-dim hover:text-danger"
+                  title="清除代理"
+                  @click="form.proxySessionId = ''"
+                >✕</button>
               </div>
-              <label class="flex w-[180px] items-center justify-between px-1 text-text-dim">
-                <span>X11 转发</span>
+            </PropSwitchRow>
+
+            <PropSwitchRow
+              :enabled="enabled('x11')"
+              label="X11 转发"
+              hint="取消勾选=不开启 X11 转发, 保存时不写入。"
+              @update:enabled="(v) => toggleProp('x11', v)"
+            >
+              <label class="flex items-center gap-2 text-[11px] text-text-dim">
                 <n-switch v-model:value="form.enableX11" size="small"/>
+                <span>{{ form.enableX11 ? '已开启 X11 转发' : '未开启' }}</span>
               </label>
-            </div>
+            </PropSwitchRow>
 
             <!-- SFTP 起始目录: 会话级生效, 留空跟随登录用户家目录 -->
-            <div class="flex items-center gap-2">
-              <span class="w-[92px] shrink-0 text-text-dim">SFTP 默认路径</span>
+            <PropSwitchRow
+              :enabled="enabled('sftpDir')"
+              label="SFTP 默认路径"
+              hint="仅影响本会话 SFTP 面板起始目录; 支持绝对路径、~/ 或相对家目录, 无效时回退家目录。"
+              @update:enabled="(v) => toggleProp('sftpDir', v)"
+            >
               <n-input
                 v-model:value="form.sftpInitialDir"
                 size="small"
                 placeholder="留空=用户家目录, 可填 /var/log 或 ~/logs"
               />
-            </div>
-            <div class="text-[10px] text-text-dim">
-              仅影响本会话的 SFTP 面板起始目录; 支持绝对路径、~/ 或相对家目录的路径, 无效时自动回退家目录。
-            </div>
+            </PropSwitchRow>
 
             <TreePickerDialog
               v-model:show="proxyPicker.show"
@@ -1040,13 +1201,15 @@ async function copyTestReport() {
             />
 
             <!-- 登录后自动提权: sudo 覆盖终端/监控/SFTP, su 仅作用于终端 -->
-            <div class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5">
-              <div class="flex items-center justify-between">
-                <span class="flex items-center gap-1.5 text-[12px] text-text-main">
-                  <ShieldCheck :size="13" class="text-primary"/>
-                  登录后自动提权
-                  <span class="text-[10px] text-text-dim">(切换 root 执行)</span>
-                </span>
+            <PropSwitchRow
+              :enabled="enabled('elevate')"
+              label="登录后自动提权"
+              hint="取消勾选=不保存提权配置(按未启用处理); 勾选后由下方开关控制是否启用。"
+              @update:enabled="(v) => toggleProp('elevate', v)"
+            >
+              <div class="flex items-center gap-1.5">
+                <ShieldCheck :size="13" class="text-primary"/>
+                <span class="text-[11px] text-text-sub">启用提权(切换 root 执行)</span>
                 <n-switch v-model:value="form.elevateEnabled" size="small"/>
               </div>
               <template v-if="form.elevateEnabled">
@@ -1120,6 +1283,241 @@ async function copyTestReport() {
                   </template>
                 </div>
               </template>
+            </PropSwitchRow>
+          </template>
+
+          <!-- RDP 远程桌面参数: 分组属性行(未勾选=该组按默认值保存), 全部落到 .rdp 键值 -->
+          <template v-else-if="isRdp">
+            <div class="grid grid-cols-2 gap-2.5">
+              <label class="min-w-0">
+                <span class="text-text-dim">域名 / 域(可选)</span>
+                <n-input v-model:value="form.rdp.domain" size="small" placeholder="如 CORP, 留空为本地账号"/>
+              </label>
+              <div class="min-w-0">
+                <span class="text-text-dim">密码凭据</span>
+                <div class="flex items-center gap-1.5">
+                  <n-radio-group v-model:value="form.credentialSource" size="small">
+                    <n-radio-button value="manual">手动</n-radio-button>
+                    <n-radio-button value="global">全局密码</n-radio-button>
+                  </n-radio-group>
+                  <n-input
+                    v-if="form.credentialSource === 'manual'"
+                    v-model:value="form.password"
+                    class="min-w-0 flex-1"
+                    type="password"
+                    show-password-on="click"
+                    size="small"
+                    placeholder="可留空, 连接时 mstsc 弹框"
+                  />
+                  <n-select
+                    v-else
+                    v-model:value="form.passwordCredentialId"
+                    :options="passwordOptions"
+                    size="small"
+                    clearable
+                    placeholder="选择密码凭据"
+                    class="min-w-0 flex-1"
+                  />
+                </div>
+              </div>
+            </div>
+            <div class="text-[10px] text-text-dim">
+              密码仅经系统 cmdkey 保存, 不写入 .rdp 临时文件; 全局凭据不保存明文到会话。
+              <span v-if="hasGlobalDefault"> 未选择时使用全局设置中的默认密码凭据。</span>
+            </div>
+
+            <div class="max-h-[330px] space-y-1 overflow-y-auto pr-1">
+              <!-- 显示 -->
+              <PropSwitchRow
+                :enabled="enabled('rdpDisplay')"
+                label="显示"
+                hint="取消勾选=窗口 1280×800 · 32 位 · 关闭多显示器/智能缩放/动态分辨率。"
+                @update:enabled="(v) => toggleProp('rdpDisplay', v)"
+              >
+                <div class="flex flex-wrap items-center gap-2">
+                  <n-select v-model:value="form.rdp.screenMode" :options="RDP_SCREEN_MODES" size="small" style="width: 88px"/>
+                  <template v-if="form.rdp.screenMode === 1">
+                    <select
+                      class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub"
+                      title="选择常用分辨率"
+                      @change="onRdpResolutionPick"
+                    >
+                      <option value="">分辨率预置…</option>
+                      <option v-for="r in RDP_RESOLUTION_PRESETS" :key="r" :value="r">{{ r }}</option>
+                    </select>
+                    <input
+                      v-model.number="form.rdp.desktopWidth"
+                      type="number"
+                      min="200"
+                      max="8192"
+                      class="h-6 w-[64px] rounded border border-line bg-canvas px-1 text-[11px] text-text-main outline-none"
+                      title="宽度 200–8192"
+                    />
+                    <span class="text-[10px] text-text-dim">×</span>
+                    <input
+                      v-model.number="form.rdp.desktopHeight"
+                      type="number"
+                      min="200"
+                      max="8192"
+                      class="h-6 w-[64px] rounded border border-line bg-canvas px-1 text-[11px] text-text-main outline-none"
+                      title="高度 200–8192"
+                    />
+                    <span class="text-[10px] text-text-dim">(200–8192)</span>
+                  </template>
+                </div>
+                <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-sub">
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.useMultimon" type="checkbox" class="accent-primary"/>多显示器
+                  </label>
+                  <label class="flex items-center gap-1">色深
+                    <select v-model.number="form.rdp.sessionBpp" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                      <option v-for="b in RDP_BPP_OPTIONS" :key="b.value" :value="b.value">{{ b.label }}</option>
+                    </select>
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.smartSizing" type="checkbox" class="accent-primary"/>智能缩放
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.dynamicResolution" type="checkbox" class="accent-primary"/>动态分辨率
+                  </label>
+                </div>
+              </PropSwitchRow>
+
+              <!-- 本地资源 -->
+              <PropSwitchRow
+                :enabled="enabled('rdpResources')"
+                label="本地资源"
+                hint="取消勾选=剪贴板开 · 无打印机/驱动器映射 · 音频本机播放 · 关闭音频录制。"
+                @update:enabled="(v) => toggleProp('rdpResources', v)"
+              >
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-sub">
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.redirectClipboard" type="checkbox" class="accent-primary"/>剪贴板重定向
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.redirectPrinters" type="checkbox" class="accent-primary"/>打印机重定向
+                  </label>
+                  <label class="flex items-center gap-1">音频
+                    <select v-model.number="form.rdp.audioMode" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                      <option v-for="a in RDP_AUDIO_MODES" :key="a.value" :value="a.value">{{ a.label }}</option>
+                    </select>
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input
+                      v-model="form.rdp.audioCaptureMode"
+                      type="checkbox"
+                      class="accent-primary"
+                      :true-value="1"
+                      :false-value="0"
+                    />音频录制
+                  </label>
+                  <label class="flex items-center gap-1">驱动器映射
+                    <input
+                      v-model.trim="form.rdp.driveStoreDirect"
+                      class="h-6 w-[110px] rounded border border-line bg-canvas px-1 text-[11px] text-text-main outline-none"
+                      placeholder="* 或 C:;D:"
+                      title="留空不映射; * 映射全部; 多个盘符用分号分隔, 如 C:;D:"
+                    />
+                  </label>
+                </div>
+              </PropSwitchRow>
+
+              <!-- 体验 -->
+              <PropSwitchRow
+                :enabled="enabled('rdpExperience')"
+                label="体验"
+                hint="取消勾选=恢复默认体验项(自动重连开 · 禁用壁纸/拖动显示/菜单动画 · 字体平滑/桌面合成开)。"
+                @update:enabled="(v) => toggleProp('rdpExperience', v)"
+              >
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-sub">
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.disableWallpaper" type="checkbox" class="accent-primary"/>禁用桌面背景
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.allowFontSmoothing" type="checkbox" class="accent-primary"/>字体平滑
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.allowDesktopComp" type="checkbox" class="accent-primary"/>桌面合成
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.disableWindowDrag" type="checkbox" class="accent-primary"/>拖动时隐藏内容
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.disableMenuAnims" type="checkbox" class="accent-primary"/>禁用菜单动画
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.disableThemes" type="checkbox" class="accent-primary"/>禁用主题
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.autoReconnection" type="checkbox" class="accent-primary"/>自动重连
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.bitmapCachePersist" type="checkbox" class="accent-primary"/>持久位图缓存
+                  </label>
+                </div>
+              </PropSwitchRow>
+
+              <!-- RD 网关 -->
+              <PropSwitchRow
+                :enabled="enabled('rdpGateway')"
+                label="RD 网关"
+                hint="取消勾选=不使用 RD 网关(直连)。"
+                @update:enabled="(v) => toggleProp('rdpGateway', v)"
+              >
+                <div class="flex flex-wrap items-center gap-2">
+                  <n-input
+                    v-model:value="form.rdp.gatewayHostname"
+                    size="small"
+                    placeholder="网关主机(选择非直连时必填)"
+                    class="min-w-0 flex-1"
+                  />
+                  <select v-model.number="form.rdp.gatewayUsage" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                    <option v-for="g in RDP_GATEWAY_USAGES" :key="g.value" :value="g.value">{{ g.label }}</option>
+                  </select>
+                </div>
+                <div v-if="form.rdp.gatewayUsage !== 0" class="mt-1 flex flex-wrap items-center gap-2">
+                  <select v-model.number="form.rdp.gatewayCredSource" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                    <option v-for="g in RDP_GATEWAY_CREDS" :key="g.value" :value="g.value">{{ g.label }}</option>
+                  </select>
+                  <template v-if="form.rdp.gatewayCredSource === 1">
+                    <n-input v-model:value="form.rdp.gatewayUsername" size="small" placeholder="网关用户名" class="w-[140px]"/>
+                    <n-input
+                      v-model:value="form.rdp.gatewayPassword"
+                      type="password"
+                      show-password-on="click"
+                      size="small"
+                      placeholder="网关密码"
+                      class="w-[140px]"
+                    />
+                  </template>
+                </div>
+              </PropSwitchRow>
+
+              <!-- 高级 -->
+              <PropSwitchRow
+                :enabled="enabled('rdpAdvanced')"
+                label="高级"
+                hint="取消勾选=关闭管理会话 · 高校验级别0 · 开启 NLA/CredSSP · 无备用 Shell。"
+                @update:enabled="(v) => toggleProp('rdpAdvanced', v)"
+              >
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-sub">
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.administrativeSession" type="checkbox" class="accent-primary"/>管理会话
+                  </label>
+                  <label class="flex items-center gap-1">
+                    <input v-model="form.rdp.enableCredssp" type="checkbox" class="accent-primary"/>NLA / CredSSP
+                  </label>
+                  <label class="flex items-center gap-1">身份验证级别
+                    <select v-model.number="form.rdp.authLevel" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                      <option v-for="a in RDP_AUTH_LEVELS" :key="a.value" :value="a.value">{{ a.label }}</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="mt-1 flex flex-wrap items-center gap-2">
+                  <n-input v-model:value="form.rdp.alternateShell" size="small" placeholder="备用 Shell(可留空, 如 C:\cmd.exe)" class="w-[220px]"/>
+                  <n-input v-model:value="form.rdp.shellWorkingDir" size="small" placeholder="Shell 工作目录(可留空)" class="w-[220px]"/>
+                </div>
+              </PropSwitchRow>
             </div>
           </template>
         </template>

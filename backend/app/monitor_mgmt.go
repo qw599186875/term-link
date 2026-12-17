@@ -29,10 +29,17 @@ var diskFSTypes = map[string]bool{
 	"vfat": true, "exfat": true, "ntfs": true, "iso9660": true,
 }
 
-// MonitorDiskAction 执行远端磁盘管理动作(需当前账号具备 root 权限)。
+// MonitorDiskAction 远端磁盘管理动作入口。
+// 需求决议(Q11): 监控中心磁盘页改为完全只读, 挂载/卸载/格式化/新增/删除/扩容等写操作全部下线。
+// 保留函数签名防止旧前端/桥接层调用时报方法不存在, 统一返回明确提示。
+func (a *App) MonitorDiskAction(connectionID, action, device, mountPoint, fsType, confirm string) (string, error) {
+	return "", errors.New("磁盘写操作已下线: 监控中心磁盘页当前为只读展示, 不支持挂载/卸载/格式化/扩容")
+}
+
+// diskActionLegacy 原磁盘写操作实现(已下线, 仅留档参考, 不再被调用)。
 // action: mount/unmount/format/add/remove/expand; device 为 /dev/... 或镜像文件路径;
 // mountPoint 为绝对路径; fsType 为文件系统; confirm 在 format/remove 时必须为 "CONFIRM"。
-func (a *App) MonitorDiskAction(connectionID, action, device, mountPoint, fsType, confirm string) (string, error) {
+func (a *App) diskActionLegacy(connectionID, action, device, mountPoint, fsType, confirm string) (string, error) {
 	if a.ssh == nil {
 		return "", errNoService
 	}

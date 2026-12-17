@@ -118,6 +118,7 @@ export {
     TrashEntry,
     TunnelConfig,
     TunnelRunState,
+    UnavailableItem,
     ZmodemCheck,
     ZmodemTransferResult
 } from "./models.js";

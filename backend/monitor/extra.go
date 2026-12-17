@@ -12,7 +12,7 @@ import (
 
 // collectExtra 采集扩展指标; 各段独立兜底, 失败或非 Linux 工具缺失只标记 unavailable。
 // 仅使用当前登录账号权限, 不调用 sudo, 不因辅助命令失败影响整体采样。
-func (m *Monitor) collectExtra(connID string, snap *model.MonitorSnapshot, mark func(string)) {
+func (m *Monitor) collectExtra(connID string, snap *model.MonitorSnapshot, mark markFunc) {
 	soft := func(cmd string) string {
 		out, err := m.run(connID, cmd)
 		if err != nil {
@@ -30,7 +30,7 @@ func (m *Monitor) collectExtra(connID string, snap *model.MonitorSnapshot, mark 
 			mark("system")
 		}
 	} else {
-		mark("system")
+		mark("system", ReasonNoData, "无法读取 /etc/os-release、内核版本或主机名")
 	}
 	// ---- 网卡 ----
 	linkRaw := soft("ip -o link show 2>/dev/null")
@@ -102,7 +102,7 @@ func (m *Monitor) collectExtra(connID string, snap *model.MonitorSnapshot, mark 
 			snap.Ports = []model.PortInfo{}
 		}
 	} else {
-		mark("ports")
+		mark("ports", ReasonMissingCmd, "ss/netstat 均无输出(可能未安装 iproute2/net-tools 或无权限)")
 	}
 	// ---- 磁盘设备 ----
 	if lsblk := soft("lsblk -J -b -o NAME,KNAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,UUID,MODEL,ROTA,STATE,SERIAL 2>/dev/null"); lsblk != "" {
@@ -115,13 +115,13 @@ func (m *Monitor) collectExtra(connID string, snap *model.MonitorSnapshot, mark 
 	if strings.TrimSpace(dmi) != "" {
 		snap.Hardware = parseDMI(dmi)
 	} else {
-		mark("hardware")
+		mark("hardware", ReasonPermission, "无法读取 /sys/class/dmi/id(非物理机或权限受限)")
 	}
 	if dmidecode := soft("dmidecode -t memory 2>/dev/null"); dmidecode != "" {
 		snap.Hardware.Memory = parseDMIMemory(dmidecode)
 	}
 	if snap.Hardware.Manufacturer == "" && snap.Hardware.Product == "" && len(snap.Hardware.Memory) == 0 {
-		mark("hardware")
+		mark("hardware", ReasonNoData, "未获取到 DMI 硬件信息")
 	}
 	// ---- IPMI ----
 	mc := soft("command -v ipmitool >/dev/null 2>&1 && ipmitool mc info 2>/dev/null")
@@ -132,7 +132,7 @@ func (m *Monitor) collectExtra(connID string, snap *model.MonitorSnapshot, mark 
 		snap.IPMI.Sensors = parseIPMISensors(sensors)
 	} else {
 		snap.IPMI.Message = "未安装 ipmitool 或当前账号无权限访问 IPMI/BMC"
-		mark("ipmi")
+		mark("ipmi", ReasonMissingCmd, snap.IPMI.Message)
 	}
 }
 
@@ -512,6 +512,7 @@ func mergeLsblk(dfDisks []model.DiskInfo, raw string) []model.DiskInfo {
 							Name: n.Name, Device: "/dev/" + n.KName, Type: n.Type,
 							Mount: mp, FSType: fs, TotalGB: size / (1024 * 1024 * 1024),
 							AvailGB: size / (1024 * 1024 * 1024), Status: "mounted", Mounted: true,
+							Category: model.DiskCategoryPhysical, MountCount: 1,
 						}
 						if n.UUID != nil {
 							d.UUID = *n.UUID
@@ -536,6 +537,7 @@ func mergeLsblk(dfDisks []model.DiskInfo, raw string) []model.DiskInfo {
 						Name: n.Name, Device: "/dev/" + n.KName, Type: n.Type,
 						FSType: fs, TotalGB: size / (1024 * 1024 * 1024),
 						AvailGB: size / (1024 * 1024 * 1024), Status: state,
+						Category: model.DiskCategoryPhysical, MountCount: 1,
 					}
 					if n.UUID != nil {
 						d.UUID = *n.UUID
@@ -657,7 +659,7 @@ func parseIPMISensors(raw string) []model.IPMISensor {
 }
 
 // collectFirewall 探测并解析常见防火墙(firewalld/ufw/iptables/nftables)。
-func collectFirewall(soft func(string) string, snap *model.MonitorSnapshot, mark func(string)) {
+func collectFirewall(soft func(string) string, snap *model.MonitorSnapshot, mark markFunc) {
 	// 1) firewalld
 	state := strings.TrimSpace(soft("firewall-cmd --state 2>/dev/null"))
 	if state == "running" {
@@ -691,7 +693,7 @@ func collectFirewall(soft func(string) string, snap *model.MonitorSnapshot, mark
 		return
 	}
 	snap.Firewall = model.FirewallInfo{Type: "unknown", Running: false, Status: "unavailable", Message: "未检测到可用防火墙(firewalld/ufw/iptables/nftables 不可用或权限不足)", Rules: []model.FirewallRule{}}
-	mark("firewall")
+	mark("firewall", ReasonNoData, "未检测到 firewalld/ufw/iptables/nftables(未安装或权限不足)")
 }
 
 func parseFirewalld(raw string, fw *model.FirewallInfo) {

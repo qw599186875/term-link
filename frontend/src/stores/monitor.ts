@@ -76,6 +76,24 @@ export const useMonitorStore = defineStore('monitor', () => {
     return st
   }
 
+  /** 用户已手动关闭「指标不可用」提示的连接(同一连接内不再反复弹出, 断开/重连后清空) */
+  const dismissedUnavailable = ref<Record<string, boolean>>({})
+
+  /** 关闭指定连接的不可用提示 */
+  function dismissUnavailable(connId: string) {
+    dismissedUnavailable.value[connId] = true
+  }
+
+  /** 该连接的不可用提示是否已被关闭 */
+  function isUnavailableDismissed(connId: string): boolean {
+    return Boolean(dismissedUnavailable.value[connId])
+  }
+
+  /** 清除指定连接的提示关闭状态(重连/重新开启监控时调用) */
+  function clearDismissedUnavailable(connId: string) {
+    delete dismissedUnavailable.value[connId]
+  }
+
   function clearTimer(connId: string) {
     if (timers[connId]) {
       clearTimeout(timers[connId])
@@ -135,6 +153,8 @@ export const useMonitorStore = defineStore('monitor', () => {
       else clearTimer(connId)
     } else {
       clearTimer(connId)
+      // 关闭监控视为一次会话结束, 重新开启时不可用提示重新展示
+      clearDismissedUnavailable(connId)
     }
   }
 
@@ -182,16 +202,21 @@ export const useMonitorStore = defineStore('monitor', () => {
   function stopMonitor(connId: string) {
     clearTimer(connId)
     delete states.value[connId]
+    clearDismissedUnavailable(connId)
   }
 
   return {
     states,
+    dismissedUnavailable,
     openMonitor,
     setEnabled,
     setVisible,
     refreshNow,
     setIntervalMs,
     stopMonitor,
-    tick
+    tick,
+    dismissUnavailable,
+    isUnavailableDismissed,
+    clearDismissedUnavailable
   }
 })

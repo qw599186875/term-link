@@ -98,7 +98,7 @@ const stats = computed(() => {
   }
   if (metric.value === 'disk') {
     return [
-      {label: '根分区', value: `${(s.diskUsedGb || 0).toFixed(1)} / ${(s.diskTotalGb || 0).toFixed(1)} GB (${pct(s.diskPercent, 1)})`},
+      {label: '物理磁盘', value: `${(s.diskUsedGb || 0).toFixed(1)} / ${(s.diskTotalGb || 0).toFixed(1)} GB (${pct(s.diskPercent, 1)})`},
       {label: 'inode', value: `${s.diskInodeUsed || 0} / ${s.diskInodeTotal || 0} (${pct(s.diskInodePercent)})`},
       {label: '挂载分区', value: `${(s.disks || []).length} 个`}
     ]

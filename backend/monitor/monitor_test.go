@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 )
@@ -27,7 +28,7 @@ func TestParseMeminfo(t *testing.T) {
 }
 
 func TestParseDf(t *testing.T) {
-	// df -kPT: 多挂载点 + 伪文件系统过滤
+	// df -kPT: 多挂载点 + 伪文件系统过滤; 顶层汇总口径 = 全部物理盘之和(不再只取根分区)
 	out := "Filesystem     Type 1024-blocks    Used Available Capacity Mounted on\n" +
 		"/dev/sda1      ext4  20000000 8000000  12000000      40% /\n" +
 		"/dev/sda2      ext4   5000000 2500000   2500000      50% /boot\n" +
@@ -35,8 +36,14 @@ func TestParseDf(t *testing.T) {
 		"proc           proc          0       0         0       - /proc\n" +
 		"tmpfs          tmpfs   100000 10000     90000      10% /run\n"
 	tot, used, dp, disks := parseDfAll(out)
-	if tot != float64(20000000)/(1024*1024) || used != float64(8000000)/(1024*1024) || dp != 40 {
-		t.Fatalf("tot=%v used=%v pct=%v", tot, used, dp)
+	kb := 1024 * 1024.0
+	wantTot := float64(20000000+5000000+10000000) / kb
+	wantUsed := float64(8000000+2500000+1000000) / kb
+	if !floatNear(tot, wantTot, 1e-6) || !floatNear(used, wantUsed, 1e-6) {
+		t.Fatalf("tot=%v want %v, used=%v want %v", tot, wantTot, used, wantUsed)
+	}
+	if !floatNear(dp, 32.9, 0.05) {
+		t.Fatalf("pct=%v want ~32.9", dp)
 	}
 	if len(disks) != 3 {
 		t.Fatalf("disks=%d want 3(过滤伪文件系统)", len(disks))
@@ -44,11 +51,110 @@ func TestParseDf(t *testing.T) {
 	if disks[0].Mount != "/" || disks[1].Mount != "/boot" || disks[2].Mount != "/home" {
 		t.Fatalf("bad mounts: %+v", disks)
 	}
+	for _, d := range disks {
+		if d.Category != "物理" || d.Virtual {
+			t.Fatalf("物理盘分类错误: %+v", d)
+		}
+	}
 	// 根分区 inode
 	inodeOut := "Filesystem Inodes IUsed IFree IUse% Mounted on\n/dev/sda1 2000000 200000 1800000 10% /\n"
 	iUsed, iTot, iPct := parseRootInode(inodeOut)
 	if iTot != 2000000 || iUsed != 200000 || iPct != 10 {
 		t.Fatalf("inode tot=%v used=%v pct=%v", iTot, iUsed, iPct)
+	}
+}
+
+// floatNear 相对误差比较(解析结果存在二进制小数误差)。
+func floatNear(a, b, eps float64) bool {
+	scale := math.Max(1, math.Max(math.Abs(a), math.Abs(b)))
+	return math.Abs(a-b) <= eps*scale
+}
+
+// TestParseDfDockerOverlayNotCounted 复现「Docker 相关挂载被重复统计」:
+// overlay/容器挂载与同一物理设备的多次挂载都不能计入顶层物理盘汇总。
+func TestParseDfDockerOverlayNotCounted(t *testing.T) {
+	out := "Filesystem      Type     1024-blocks     Used Available Capacity Mounted on\n" +
+		"/dev/sda1       ext4        50000000 20000000  30000000      40% /\n" +
+		"/dev/sdb1       xfs         20000000 10000000  10000000      50% /data\n" +
+		"/dev/sda1       ext4        50000000 20000000  30000000      40% /var/lib/docker/bind\n" +
+		"overlay         overlay     50000000 20000000  30000000      40% /var/lib/docker/overlay2/aaa/merged\n" +
+		"overlay         overlay     50000000 21000000  29000000      42% /var/lib/docker/overlay2/bbb/merged\n" +
+		"overlay         overlay     50000000 20500000  29500000      41% /var/lib/docker/overlay2/ccc/merged\n" +
+		"tmpfs           tmpfs         100000    10000     90000      10% /run\n"
+	tot, used, dp, disks := parseDfAll(out)
+	kb := 1024 * 1024.0
+	if !floatNear(tot, float64(70000000)/kb, 1e-6) || !floatNear(used, float64(30000000)/kb, 1e-6) {
+		t.Fatalf("物理盘汇总错误: tot=%v used=%v", tot, used)
+	}
+	if !floatNear(dp, 42.9, 0.05) {
+		t.Fatalf("使用率错误: %v", dp)
+	}
+	phys, cont := 0, 0
+	for _, d := range disks {
+		switch d.Category {
+		case "物理":
+			phys++
+			if d.Mount == "/var/lib/docker/bind" {
+				t.Fatalf("同一设备应只保留代表挂载点 '/': %+v", d)
+			}
+		case "容器":
+			cont++
+			if d.MountCount != 3 {
+				t.Fatalf("overlay 应聚合为 1 条且 MountCount=3: %+v", d)
+			}
+			if !floatNear(d.Percent, 42, 0.01) {
+				t.Fatalf("聚合条目应取最高使用率代表: %+v", d)
+			}
+		}
+	}
+	if phys != 2 || cont != 1 {
+		t.Fatalf("分类错误: phys=%d container=%d disks=%+v", phys, cont, disks)
+	}
+}
+
+// TestParseDfContainerRootFallback 容器内根分区为 overlay、无物理盘时回退到根挂载,
+// 保证磁盘指标不整体不可用。
+func TestParseDfContainerRootFallback(t *testing.T) {
+	out := "Filesystem      Type     1024-blocks     Used Available Capacity Mounted on\n" +
+		"overlay         overlay     50000000 20000000  30000000      40% /\n" +
+		"overlay         overlay     50000000 21000000  29000000      42% /var/lib/docker/overlay2/bbb/merged\n"
+	tot, used, dp, disks := parseDfAll(out)
+	kb := 1024 * 1024.0
+	if !floatNear(tot, float64(50000000)/kb, 1e-6) || !floatNear(used, float64(20000000)/kb, 1e-6) || dp != 40 {
+		t.Fatalf("回退根挂载错误: tot=%v used=%v dp=%v", tot, used, dp)
+	}
+	if len(disks) != 1 || disks[0].Category != "容器" || !disks[0].Virtual || disks[0].MountCount != 2 {
+		t.Fatalf("容器挂载明细错误: %+v", disks)
+	}
+}
+
+// TestParseRootInodeLocaleAndNoise 中文 locale 表头/告警行/不同列宽下仍能正确解析。
+func TestParseRootInodeLocaleAndNoise(t *testing.T) {
+	cases := []struct {
+		name string
+		out  string
+	}{
+		{"zh-locale", "文件系统 Inode 已用(I) 可用(I) 已用(I)% 挂载点\n/dev/sda1 6553600 123456 6430144 2% /\n"},
+		{"busybox", "Filesystem Inodes Used Available Use% Mounted on\n/dev/root 65536 1234 64302 2% /\n"},
+		{"warning-prefix", "df: /mnt/x: No such file or directory\nFilesystem Inodes IUsed IFree IUse% Mounted on\n/dev/sda1 2000000 200000 1800000 10% /\n"},
+	}
+	for _, c := range cases {
+		used, tot, pct := parseRootInode(c.out)
+		if tot != 6553600 && c.name == "zh-locale" {
+			t.Fatalf("%s: tot=%v", c.name, tot)
+		}
+		if c.name == "zh-locale" && (used != 123456 || pct != 2) {
+			t.Fatalf("%s: used=%v pct=%v", c.name, used, pct)
+		}
+		if c.name == "busybox" && (tot != 65536 || used != 1234 || pct != 2) {
+			t.Fatalf("%s: tot=%v used=%v pct=%v", c.name, tot, used, pct)
+		}
+		if c.name == "warning-prefix" && (tot != 2000000 || used != 200000 || pct != 10) {
+			t.Fatalf("%s: tot=%v used=%v pct=%v", c.name, tot, used, pct)
+		}
+	}
+	if used, tot, _ := parseRootInode("Filesystem Inodes IUsed IFree IUse% Mounted on\nnone - - - - /\n"); used != 0 || tot != 0 {
+		t.Fatalf("无效数据行应返回 0, got used=%v tot=%v", used, tot)
 	}
 }
 
@@ -188,6 +294,20 @@ func TestSamplePartialUnavailable(t *testing.T) {
 	}
 	if got["cpu"] || got["memory"] {
 		t.Fatalf("可用指标不应被标记: %v", snap.Unavailable)
+	}
+	// 诊断明细: 与 unavailable 一一对应, 且带原因枚举
+	if len(snap.UnavailableDetail) != len(snap.Unavailable) {
+		t.Fatalf("unavailableDetail 数量不一致: %d vs %d", len(snap.UnavailableDetail), len(snap.Unavailable))
+	}
+	detail := map[string]string{}
+	for _, it := range snap.UnavailableDetail {
+		if it.Section == "" || it.Reason == "" {
+			t.Fatalf("诊断明细缺少字段: %+v", it)
+		}
+		detail[it.Section] = it.Reason
+	}
+	if detail["inode"] != ReasonPermission {
+		t.Fatalf("inode 原因分类错误: %q", detail["inode"])
 	}
 }
 

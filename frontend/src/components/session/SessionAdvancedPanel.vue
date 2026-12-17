@@ -7,6 +7,7 @@ import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
 import type {PickerItem} from '@/components/common/picker'
 import {model} from '@/bridge/models'
 import {uid} from '@/utils/uid'
+import PropSwitchRow from './PropSwitchRow.vue'
 
 /** 由父表单传入并直接修改字段(对象引用不变), 统一管理保活/登录脚本。 */
 const props = defineProps<{
@@ -15,8 +16,22 @@ const props = defineProps<{
     keepAliveMethod: string
     keepAliveInterval: number
     loginScripts: model.LoginScriptRef[]
+    /** 未启用的属性 key 列表(与 extra._disabled 对应, 缺省=全启用)。 */
+    propDisabled: string[]
   }
 }>()
+
+/** 属性是否启用: 不在 _disabled 列表中即启用。 */
+function enabled(key: string): boolean {
+  return !props.form.propDisabled.includes(key)
+}
+
+/** 切换属性启用状态(仅改本列表, 原值保留不清空)。 */
+function toggle(key: string, on: boolean) {
+  const i = props.form.propDisabled.indexOf(key)
+  if (on && i >= 0) props.form.propDisabled.splice(i, 1)
+  if (!on && i < 0) props.form.propDisabled.push(key)
+}
 
 const sessionStore = useSessionStore()
 
@@ -30,6 +45,19 @@ const keepAliveMethodOptions = [
   {label: 'SSH 协议层 KeepAlive', value: 'transport'},
   {label: '发送空字符 + 协议探测', value: 'nullByte'}
 ]
+/** 保活间隔预置常用值(秒), 选中后自动切到自定义间隔并填入。 */
+const keepAlivePresets = [
+  {label: '15 秒', value: 15},
+  {label: '30 秒', value: 30},
+  {label: '60 秒', value: 60},
+  {label: '120 秒', value: 120}
+]
+
+function onKeepAlivePick(v: string | number) {
+  props.form.keepAliveInterval = Number(v) || 30
+  props.form.keepAliveMode = 'custom'
+}
+
 /** 选择命令/宏: 树形弹窗(按文件夹分组), 选中后直接追加到登录脚本列表。 */
 const scriptPicker = reactive<{show: boolean; type: 'command' | 'macro'}>({show: false, type: 'command'})
 const scriptPickerItems = computed<PickerItem[]>(() => {
@@ -46,6 +74,7 @@ const scriptPickerFolders = computed(() =>
   scriptPicker.type === 'command' ? sessionStore.commandFolders : sessionStore.macroFolders
 )
 function openScriptPicker(type: 'command' | 'macro') {
+  if (!enabled('loginScripts')) return
   scriptPicker.type = type
   scriptPicker.show = true
 }
@@ -88,6 +117,7 @@ function addScript(type: 'command' | 'macro', refId: string) {
 
 /** 新增内联自定义脚本(先编辑内容, 保存后加入列表)。 */
 function addInlineScript() {
+  if (!enabled('loginScripts')) return
   inlineDialog.value = {show: true, id: '', content: ''}
 }
 
@@ -128,64 +158,97 @@ function moveScript(id: string, delta: number) {
 </script>
 
 <template>
-  <div class="mt-1 space-y-2 border-t border-line pt-2">
-    <div class="text-[11px] font-semibold text-text-sub">连接保活</div>
-    <div class="flex items-center gap-2">
-      <n-select v-model:value="form.keepAliveMode" :options="keepAliveModeOptions" size="small" style="width: 116px"/>
-      <n-input-number
-        v-if="form.keepAliveMode === 'custom'"
-        v-model:value="form.keepAliveInterval"
-        size="small"
-        :min="1"
-        :max="3600"
-        style="width: 100px"
-      />
-      <span v-if="form.keepAliveMode === 'custom'" class="text-[11px] text-text-dim">秒</span>
-      <n-select v-model:value="form.keepAliveMethod" :options="keepAliveMethodOptions" size="small" style="width: 176px"/>
-    </div>
-    <div class="text-[10px] text-text-dim">
-      空字符方式会向 shell 输入写 NUL 模拟按键, 并同时发送 keepalive@openssh.com 探测;
-      探测失败(或无 shell 的连接)也会判定断线, 不会静默空转。
+  <div class="mt-1 border-t border-line pt-2">
+    <div class="mb-1 flex items-center gap-2">
+      <span class="text-[11px] font-semibold text-text-sub">高级属性</span>
+      <span class="text-[10px] text-text-dim">勾选 = 保存并生效 · 取消勾选 = 不生效(按默认处理)</span>
     </div>
 
-    <div class="text-[11px] font-semibold text-text-sub">登录脚本(连接后按顺序执行)</div>
-    <div class="max-h-[112px] min-h-[34px] overflow-y-auto rounded border border-line bg-canvas/40 p-1">
-      <div v-for="(s, i) in form.loginScripts" :key="s.id" class="flex items-center gap-1.5 rounded px-1 py-0.5 text-[11px]">
-        <span
-          class="shrink-0 rounded border px-1 py-px text-[9px] leading-none"
-          :class="scriptBadgeClass(s)"
-        >{{ scriptBadge(s) }}</span>
-        <component :is="s.type === 'macro' ? Play : (s.type === 'inline' ? FileCode2 : Code2)" :size="11" class="shrink-0 text-text-dim"/>
-        <span
-          class="min-w-0 flex-1 truncate"
-          :class="'text-text-main'"
-          :title="s.type === 'inline' ? s.content || '' : scriptName(s)"
-        >{{ scriptName(s) }}</span>
-        <button
-          v-if="s.type === 'inline'"
-          class="text-text-dim hover:text-primary"
-          title="编辑脚本内容"
-          @click="editInlineScript(s)"
-        ><Pencil :size="11"/></button>
-        <button class="text-text-dim hover:text-primary disabled:opacity-30" :disabled="i === 0" title="上移" @click="moveScript(s.id, -1)"><ArrowUp :size="11"/></button>
-        <button class="text-text-dim hover:text-primary disabled:opacity-30" :disabled="i === form.loginScripts.length - 1" title="下移" @click="moveScript(s.id, 1)"><ArrowDown :size="11"/></button>
-        <button class="text-text-dim hover:text-danger" title="移除" @click="removeScript(s.id)"><Trash2 :size="11"/></button>
-      </div>
-      <div v-if="!form.loginScripts.length" class="px-1 py-1.5 text-center text-[10px] text-text-dim">暂未配置登录脚本</div>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <n-button size="small" secondary @click="openScriptPicker('command')">
-        <template #icon><Code2 :size="12"/></template>
-        选择命令
-      </n-button>
-      <n-button size="small" secondary @click="openScriptPicker('macro')">
-        <template #icon><Play :size="12"/></template>
-        选择宏
-      </n-button>
-      <n-button size="small" secondary @click="addInlineScript">
-        <template #icon><Plus :size="12"/></template>
-        自定义脚本
-      </n-button>
+    <!-- 属性区: 统一最大高度内部滚动, 每行结构 [复选框][属性名][预置/范围][控件] -->
+    <div class="max-h-[240px] space-y-1 overflow-y-auto pr-1">
+      <!-- 连接保活 -->
+      <PropSwitchRow
+        :enabled="enabled('keepAlive')"
+        label="连接保活"
+        :presets="keepAlivePresets"
+        :current="form.keepAliveInterval"
+        :min="1"
+        :max="3600"
+        unit=" 秒"
+        @update:enabled="(v) => toggle('keepAlive', v)"
+        @pick="onKeepAlivePick"
+      >
+        <div class="flex flex-wrap items-center gap-2">
+          <n-select v-model:value="form.keepAliveMode" :options="keepAliveModeOptions" size="small" style="width: 112px"/>
+          <n-input-number
+            v-if="form.keepAliveMode === 'custom'"
+            v-model:value="form.keepAliveInterval"
+            size="small"
+            style="width: 96px"
+          />
+          <span v-if="form.keepAliveMode === 'custom'" class="text-[11px] text-text-dim">秒</span>
+          <n-select v-model:value="form.keepAliveMethod" :options="keepAliveMethodOptions" size="small" style="width: 170px"/>
+        </div>
+        <div
+          class="mt-1 truncate text-[10px] text-text-dim"
+          title="空字符方式会向 shell 输入写 NUL 模拟按键, 并同时发送 keepalive@openssh.com 探测; 探测失败(或无 shell 的连接)也会判定断线, 不会静默空转。"
+        >
+          空字符方式会向 shell 输入写 NUL 模拟按键, 并同时发送 keepalive@openssh.com 探测。
+        </div>
+      </PropSwitchRow>
+
+      <!-- 登录脚本(整组一个开关) -->
+      <PropSwitchRow
+        :enabled="enabled('loginScripts')"
+        label="登录脚本"
+        hint="连接后按顺序执行; 取消勾选后不执行任何登录脚本(列表内容保留)。"
+        @update:enabled="(v) => toggle('loginScripts', v)"
+      >
+        <div class="max-h-[84px] min-h-[30px] overflow-y-auto rounded border border-line bg-canvas/40 p-1">
+          <div
+            v-for="(s, i) in form.loginScripts"
+            :key="s.id"
+            class="flex items-center gap-1.5 rounded px-1 py-0.5 text-[11px]"
+          >
+            <span
+              class="shrink-0 rounded border px-1 py-px text-[9px] leading-none"
+              :class="scriptBadgeClass(s)"
+            >{{ scriptBadge(s) }}</span>
+            <component :is="s.type === 'macro' ? Play : (s.type === 'inline' ? FileCode2 : Code2)" :size="11" class="shrink-0 text-text-dim"/>
+            <span
+              class="min-w-0 flex-1 truncate text-text-main"
+              :title="s.type === 'inline' ? s.content || '' : scriptName(s)"
+            >{{ scriptName(s) }}</span>
+            <span class="flex shrink-0 items-center gap-1">
+              <button
+                v-if="s.type === 'inline'"
+                class="text-text-dim hover:text-primary"
+                title="编辑脚本内容"
+                @click="editInlineScript(s)"
+              ><Pencil :size="11"/></button>
+              <button class="text-text-dim hover:text-primary disabled:opacity-30" :disabled="i === 0" title="上移" @click="moveScript(s.id, -1)"><ArrowUp :size="11"/></button>
+              <button class="text-text-dim hover:text-primary disabled:opacity-30" :disabled="i === form.loginScripts.length - 1" title="下移" @click="moveScript(s.id, 1)"><ArrowDown :size="11"/></button>
+              <button class="text-text-dim hover:text-danger" title="移除" @click="removeScript(s.id)"><Trash2 :size="11"/></button>
+            </span>
+          </div>
+          <div v-if="!form.loginScripts.length" class="px-1 py-1 text-center text-[10px] text-text-dim">暂未配置登录脚本</div>
+        </div>
+        <div class="mt-1 flex flex-wrap items-center gap-2">
+          <n-button size="tiny" secondary :disabled="!enabled('loginScripts')" @click="openScriptPicker('command')">
+            <template #icon><Code2 :size="12"/></template>
+            选择命令
+          </n-button>
+          <n-button size="tiny" secondary :disabled="!enabled('loginScripts')" @click="openScriptPicker('macro')">
+            <template #icon><Play :size="12"/></template>
+            选择宏
+          </n-button>
+          <n-button size="tiny" secondary :disabled="!enabled('loginScripts')" @click="addInlineScript">
+            <template #icon><Plus :size="12"/></template>
+            自定义脚本
+          </n-button>
+          <span v-if="!enabled('loginScripts')" class="text-[10px] text-warn">登录脚本已禁用, 需先勾选属性开关</span>
+        </div>
+      </PropSwitchRow>
     </div>
 
     <!-- 命令/宏树形选择 -->

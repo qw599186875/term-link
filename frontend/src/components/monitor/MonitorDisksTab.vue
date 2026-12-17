@@ -1,11 +1,16 @@
 <script lang="ts" setup>
-import {computed, reactive, ref} from 'vue'
-import {NButton, useDialog, useMessage} from 'naive-ui'
-import {HardDrive} from 'lucide-vue-next'
+/**
+ * 监控-磁盘页(只读)。
+ * - 顶部汇总(总容量/已用/剩余/使用率)只统计物理磁盘, 同一设备多次挂载在采集层已去重;
+ * - 虚拟/容器挂载(overlay 等)默认不展示, 勾选「显示所有挂载」后以类型徽标区分, 不计入汇总;
+ * - 需求决议(Q11): 卸载/格式化/挂载/扩容等写操作已全部下线, 本页只保留复制挂载点。
+ */
+import {computed, ref} from 'vue'
+import {useMessage} from 'naive-ui'
+import {Copy} from 'lucide-vue-next'
 import {model} from '@/bridge/models'
-import {MonitorDiskAction} from '@/bridge'
+import {ClipboardSetText} from '@/bridge'
 import {fmtBytes, pct} from '@/utils/monfmt'
-import ModalFrame from '@/components/common/ModalFrame.vue'
 import MonitorDataTable, {type MonitorColumn} from './MonitorDataTable.vue'
 
 const props = defineProps<{
@@ -17,90 +22,70 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{'toggle-pin': [key: string]; changed: []}>()
 const message = useMessage()
-const dialog = useDialog()
 
-const fsOptions = ['ext4', 'xfs', 'btrfs', 'vfat', 'exfat', 'ntfs', 'iso9660']
+/** 是否物理盘(旧快照无 category 字段时按非 virtual 视为物理盘)。 */
+function isPhys(d: model.DiskInfo): boolean {
+  if (d.virtual) return false
+  return !d.category || d.category === '物理'
+}
+
+/** 是否展示虚拟/容器挂载 */
+const showAll = ref(false)
+
+const physDisks = computed(() => props.disks.filter(isPhys))
+/** 顶部汇总口径: 物理盘; 容器内运行无物理盘时回退到根挂载 */
+const summaryDisks = computed(() => {
+  if (physDisks.value.length) return physDisks.value
+  const root = props.disks.find((d) => d.mount === '/')
+  return root ? [root] : []
+})
+const rows = computed(() => (showAll.value ? props.disks : physDisks.value))
+const virtualCount = computed(() => props.disks.length - physDisks.value.length)
+
+const totalGB = computed(() => summaryDisks.value.reduce((a, d) => a + Number(d.totalGb || 0), 0))
+const usedGB = computed(() => summaryDisks.value.reduce((a, d) => a + Number(d.usedGb || 0), 0))
+const usedPct = computed(() => (totalGB.value > 0 ? Math.min(100, (usedGB.value / totalGB.value) * 100) : 0))
+
 const columns: MonitorColumn[] = [
   {key: 'name', label: '名称/设备', width: 170, text: (r: model.DiskInfo) => `${r.name || '-'} (${r.device || '-'})`},
-  {key: 'status', label: '状态', width: 82, align: 'center', text: (r: model.DiskInfo) => r.mounted ? '已挂载' : (r.status || '未挂载')},
-  {key: 'type', label: '类型', width: 74, align: 'center', text: (r: model.DiskInfo) => r.type || '-'},
-  {key: 'fsType', label: '文件系统', width: 86, text: (r: model.DiskInfo) => r.fsType || '-'},
-  {key: 'mount', label: '挂载点', width: 130, text: (r: model.DiskInfo) => r.mount || '-'},
-  {key: 'totalGb', label: '大小', width: 92, align: 'right', sortVal: (r: model.DiskInfo) => Number(r.totalGb || 0), text: (r: model.DiskInfo) => fmtBytes(Number(r.totalGb || 0) * 1024 ** 3)},
-  {key: 'usedGb', label: '已用', width: 92, align: 'right', sortVal: (r: model.DiskInfo) => Number(r.usedGb || 0), text: (r: model.DiskInfo) => fmtBytes(Number(r.usedGb || 0) * 1024 ** 3)},
-  {key: 'availGb', label: '剩余', width: 92, align: 'right', sortVal: (r: model.DiskInfo) => Number(r.availGb || 0), text: (r: model.DiskInfo) => fmtBytes(Number(r.availGb || 0) * 1024 ** 3)},
-  {key: 'percent', label: '使用率', width: 86, align: 'right', sortVal: (r: model.DiskInfo) => Number(r.percent || 0), text: (r: model.DiskInfo) => r.mounted ? pct(r.percent, 1) : '-'},
+  {key: 'category', label: '类型', width: 82, align: 'center', text: (r: model.DiskInfo) => r.category || '物理'},
+  {key: 'status', label: '状态', width: 78, align: 'center', text: (r: model.DiskInfo) => (r.mounted ? '已挂载' : r.status || '未挂载')},
+  {key: 'type', label: '设备类型', width: 72, align: 'center', text: (r: model.DiskInfo) => r.type || '-'},
+  {key: 'fsType', label: '文件系统', width: 80, text: (r: model.DiskInfo) => r.fsType || '-'},
+  {key: 'mount', label: '挂载点', width: 140, text: (r: model.DiskInfo) => r.mount || '-'},
+  {key: 'totalGb', label: '大小', width: 90, align: 'right', sortVal: (r: model.DiskInfo) => Number(r.totalGb || 0), text: (r: model.DiskInfo) => fmtBytes(Number(r.totalGb || 0) * 1024 ** 3)},
+  {key: 'usedGb', label: '已用', width: 90, align: 'right', sortVal: (r: model.DiskInfo) => Number(r.usedGb || 0), text: (r: model.DiskInfo) => fmtBytes(Number(r.usedGb || 0) * 1024 ** 3)},
+  {key: 'availGb', label: '剩余', width: 90, align: 'right', sortVal: (r: model.DiskInfo) => Number(r.availGb || 0), text: (r: model.DiskInfo) => fmtBytes(Number(r.availGb || 0) * 1024 ** 3)},
+  {key: 'percent', label: '使用率', width: 82, align: 'right', sortVal: (r: model.DiskInfo) => Number(r.percent || 0), text: (r: model.DiskInfo) => (r.mounted ? pct(r.percent, 1) : '-')},
   {key: 'uuid', label: 'UUID', width: 150, text: (r: model.DiskInfo) => r.uuid || '-'},
-  {key: 'actions', label: '操作', width: 220, sortable: false}
+  {key: 'actions', label: '操作', width: 96, align: 'center', sortable: false}
 ]
 
-const totalGB = computed(() => props.disks.reduce((a, d) => a + Number(d.totalGb || 0), 0))
-const usedGB = computed(() => props.disks.reduce((a, d) => a + Number(d.usedGb || 0), 0))
-const usedPct = computed(() => totalGB.value > 0 ? (usedGB.value / totalGB.value) * 100 : 0)
 const keyOf = (r: model.DiskInfo) => r.device || r.mount || r.name
 
-const mgmtOpen = ref(false)
-const busy = ref(false)
-const form = reactive({action: 'mount', device: '', mountPoint: '', fsType: 'ext4', confirm: false})
-const actionLabels: Record<string, string> = {
-  mount: '挂载磁盘', unmount: '卸载磁盘', format: '格式化', add: '添加磁盘/挂载', remove: '删除挂载', expand: '扩容'
+function categoryClass(d: model.DiskInfo): string {
+  const c = d.category || '物理'
+  if (c === '容器') return 'bg-accent/15 text-accent'
+  if (c === '虚拟') return 'bg-line/50 text-text-sub'
+  return 'bg-primary/10 text-primary'
 }
 
-function openAction(action: string, row?: model.DiskInfo) {
-  form.action = action
-  form.device = row?.device || ''
-  form.mountPoint = row?.mount || ''
-  form.fsType = row?.fsType && fsOptions.includes(row.fsType) ? row.fsType : 'ext4'
-  form.confirm = false
-  if (action === 'unmount' || action === 'expand') form.mountPoint = row?.mount || ''
-  mgmtOpen.value = true
-}
-
-function submit() {
-  if (form.action !== 'unmount' && form.action !== 'expand' && !form.device.trim()) {
-    message.warning('请输入设备路径(如 /dev/sdb1)')
-    return
+async function copyMount(d: model.DiskInfo) {
+  try {
+    await ClipboardSetText(d.mount || '')
+    message.success(`已复制挂载点: ${d.mount || '-'}`)
+  } catch (e) {
+    message.error(String(e))
   }
-  if (['mount', 'unmount', 'add', 'remove'].includes(form.action) && !form.mountPoint.trim()) {
-    message.warning('请输入挂载点路径(如 /mnt/data)')
-    return
-  }
-  if (form.action === 'format' && !form.confirm) {
-    message.warning('格式化会清空设备数据, 请勾选确认项')
-    return
-  }
-  const action = form.action
-  dialog.warning({
-    title: `确认${actionLabels[action] || action}`,
-    content: action === 'format'
-      ? `将格式化设备 ${form.device} 为 ${form.fsType}, 设备上的数据会被清空且不可恢复, 确定继续?`
-      : `确认对 ${form.device || form.mountPoint} 执行「${actionLabels[action] || action}」? (需要当前登录账号具备 root 权限)`,
-    positiveText: '执行',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      busy.value = true
-      try {
-        const out = await MonitorDiskAction(props.connId, action, form.device.trim(), form.mountPoint.trim(), form.fsType, action === 'format' || action === 'remove' ? 'CONFIRM' : '')
-        if (out) message.success(out.slice(0, 300))
-        else message.success('操作已完成')
-        mgmtOpen.value = false
-        emit('changed')
-      } catch (e) {
-        message.error(String(e))
-      } finally {
-        busy.value = false
-      }
-    }
-  })
 }
 </script>
 
 <template>
   <div class="flex h-[470px] flex-col">
-    <!-- 汇总条 -->
+    <!-- 汇总条(仅物理磁盘口径) -->
     <div class="mb-2 grid grid-cols-4 gap-2">
       <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
-        <div class="text-[10px] text-text-dim">总容量</div>
+        <div class="text-[10px] text-text-dim">总容量 · 仅物理磁盘 {{ summaryDisks.length }} 块</div>
         <div class="text-lg font-semibold text-text-main">{{ fmtBytes(totalGB * 1024 ** 3) }}</div>
       </div>
       <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
@@ -119,14 +104,14 @@ function submit() {
 
     <div class="mb-1.5 flex items-center gap-2">
       <span class="text-[11px] font-semibold text-text-sub">磁盘列表</span>
-      <span class="text-[10px] text-text-dim">支持挂载/卸载/格式化/添加/删除/扩容(仅当前账号权限)</span>
-      <NButton size="tiny" class="ml-auto" @click="openAction('add')">
-        <template #icon><HardDrive :size="11"/></template>
-        添加磁盘/挂载
-      </NButton>
+      <span class="text-[10px] text-text-dim">只读展示 · Docker 等虚拟挂载不计入上方汇总</span>
+      <label class="ml-auto flex cursor-pointer items-center gap-1 text-[10px] text-text-sub">
+        <input v-model="showAll" type="checkbox" class="accent-[var(--tl-primary)]"/>
+        显示所有挂载{{ virtualCount ? `（另 ${virtualCount} 项虚拟/容器）` : '' }}
+      </label>
     </div>
     <div class="mb-2 h-1.5 w-full overflow-hidden rounded bg-overlay/40">
-      <div class="h-full rounded bg-warn" :style="{width: Math.min(100, usedPct) + '%'}"/>
+      <div class="h-full rounded bg-warn" :style="{width: usedPct + '%'}"/>
     </div>
 
     <div v-if="unavailable" class="py-8 text-center text-xs text-text-dim">该主机不提供磁盘信息</div>
@@ -134,7 +119,7 @@ function submit() {
       v-else
       table-id="disks"
       :columns="columns"
-      :rows="disks"
+      :rows="rows"
       :row-key="keyOf"
       :pins="pins"
       :loading="loading"
@@ -144,59 +129,27 @@ function submit() {
       max-height="250px"
       @toggle-pin="(k: string) => emit('toggle-pin', k)"
     >
+      <template #cell-category="{row}">
+        <span class="rounded px-1 text-[10px]" :class="categoryClass(row)">
+          {{ row.category || '物理' }}{{ (row.mountCount || 0) > 1 ? ` ×${row.mountCount}` : '' }}
+        </span>
+      </template>
       <template #cell-status="{row}">
         <span class="rounded px-1 text-[10px]" :class="row.mounted ? 'bg-success/15 text-success' : 'bg-line/50 text-text-dim'">{{ row.mounted ? '已挂载' : (row.status || '未挂载') }}</span>
       </template>
       <template #cell-percent="{row}">
         <span :class="Number(row.percent || 0) > 85 ? 'text-danger' : ''">{{ row.mounted ? pct(row.percent, 1) : '-' }}</span>
       </template>
+      <template #cell-mount="{row}">
+        <span class="truncate" :title="row.mount || ''">{{ row.mount || '-' }}<span v-if="(row.mountCount || 0) > 1" class="text-text-dim"> 等 {{ row.mountCount }} 处</span></span>
+      </template>
       <template #cell-actions="{row}">
-        <span class="flex items-center gap-0.5" @click.stop>
-          <button v-if="!row.mounted" class="rounded px-1 py-0.5 text-[10px] text-primary hover:bg-primary/10" @click="openAction('mount', row)">挂载</button>
-          <button v-if="row.mounted" class="rounded px-1 py-0.5 text-[10px] text-warn hover:bg-warn/10" @click="openAction('unmount', row)">卸载</button>
-          <button class="rounded px-1 py-0.5 text-[10px] text-text-sub hover:bg-white/10" @click="openAction('format', row)">格式化</button>
-          <button v-if="row.mounted" class="rounded px-1 py-0.5 text-[10px] text-danger hover:bg-danger/10" @click="openAction('remove', row)">删除</button>
-          <button v-if="row.mounted" class="rounded px-1 py-0.5 text-[10px] text-text-sub hover:bg-white/10" @click="openAction('expand', row)">扩容</button>
-        </span>
+        <button
+          class="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] text-text-sub hover:bg-white/10 hover:text-text-main"
+          title="复制挂载点"
+          @click.stop="copyMount(row)"
+        ><Copy :size="10"/> 复制</button>
       </template>
     </MonitorDataTable>
-
-    <ModalFrame v-model:show="mgmtOpen" :title="actionLabels[form.action] || '磁盘管理'" :width="460">
-      <div class="space-y-2 text-[11px]">
-        <div class="flex gap-2">
-          <label class="flex-1">
-            <span class="text-text-dim">操作</span>
-            <select v-model="form.action" class="h-7 w-full rounded border border-line bg-canvas px-2 text-[12px] text-text-main outline-none">
-              <option v-for="(label, key) in actionLabels" :key="key" :value="key">{{ label }}</option>
-            </select>
-          </label>
-          <label class="w-[130px]">
-            <span class="text-text-dim">文件系统</span>
-            <select v-model="form.fsType" class="h-7 w-full rounded border border-line bg-canvas px-2 text-[12px] text-text-main outline-none">
-              <option v-for="f in fsOptions" :key="f" :value="f">{{ f }}</option>
-            </select>
-          </label>
-        </div>
-        <label class="block">
-          <span class="text-text-dim">设备路径 / 镜像文件(挂载/格式化/扩容必填)</span>
-          <input v-model="form.device" class="h-7 w-full rounded border border-line bg-canvas px-2 text-[12px] text-text-main outline-none" placeholder="如 /dev/sdb1 或 /data/disk.img"/>
-        </label>
-        <label class="block">
-          <span class="text-text-dim">挂载点(挂载/卸载/添加/删除必填)</span>
-          <input v-model="form.mountPoint" class="h-7 w-full rounded border border-line bg-canvas px-2 text-[12px] text-text-main outline-none" placeholder="如 /mnt/data"/>
-        </label>
-        <label v-if="form.action === 'format'" class="flex items-center gap-1.5 text-danger">
-          <input v-model="form.confirm" type="checkbox" class="accent-danger"/>
-          我确认格式化会清空该设备上的全部数据
-        </label>
-        <div class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] leading-4 text-text-dim">
-          所有操作仅使用当前登录账号权限(不自动 sudo), 需要 root 权限时失败会明确提示; 删除/格式化等操作会再次确认。
-        </div>
-      </div>
-      <template #footer>
-        <NButton size="small" @click="mgmtOpen = false">取消</NButton>
-        <NButton size="small" type="primary" :loading="busy" @click="submit">执行</NButton>
-      </template>
-    </ModalFrame>
   </div>
 </template>
