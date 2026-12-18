@@ -12,6 +12,8 @@ import PropSwitchRow from './PropSwitchRow.vue'
 /** 由父表单传入并直接修改字段(对象引用不变), 统一管理保活/登录脚本。 */
 const props = defineProps<{
   form: {
+    /** 当前会话协议: SFTP 不展示登录脚本(无 shell)。 */
+    protocol?: string
     keepAliveMode: string
     keepAliveMethod: string
     keepAliveInterval: number
@@ -197,8 +199,9 @@ function moveScript(id: string, delta: number) {
         </div>
       </PropSwitchRow>
 
-      <!-- 登录脚本(整组一个开关) -->
+      <!-- 登录脚本(整组一个开关): 仅 SSH 会话支持, 独立 SFTP 无 shell 不展示 -->
       <PropSwitchRow
+        v-if="props.form.protocol !== 'sftp'"
         :enabled="enabled('loginScripts')"
         label="登录脚本"
         hint="连接后按顺序执行; 取消勾选后不执行任何登录脚本(列表内容保留)。"

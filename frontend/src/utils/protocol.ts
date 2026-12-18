@@ -1,4 +1,4 @@
-import {Boxes, Braces, Database, FolderOpen, Layers, Monitor, Network, Radio, ScreenShare, Send, Server, SquareTerminal, Usb, Waypoints, Workflow} from 'lucide-vue-next'
+import {Boxes, Braces, Database, FolderOpen, FolderSync, Layers, Monitor, Network, Radio, ScreenShare, Send, Server, SquareTerminal, Usb, Waypoints, Workflow} from 'lucide-vue-next'
 import type {Component} from 'vue'
 
 export interface ProtocolMeta {
@@ -17,6 +17,7 @@ export const PROTOCOLS: ProtocolMeta[] = [
   {key: 'rdp', label: 'RDP', color: '#F87171', defaultPort: 3389, icon: ScreenShare},
   {key: 'vnc', label: 'VNC', color: '#FBBF24', defaultPort: 5900, icon: Monitor},
   {key: 'serial', label: '串口', color: '#7C5CFF', defaultPort: 0, icon: Usb},
+  {key: 'sftp', label: 'SFTP', color: '#22D3EE', defaultPort: 22, icon: FolderSync},
   {key: 'ftp', label: 'FTP', color: '#34D399', defaultPort: 21, icon: FolderOpen},
   {key: 'mysql', label: 'MySQL', color: '#38BDF8', defaultPort: 3306, icon: Database},
   {key: 'postgresql', label: 'PostgreSQL', color: '#60A5FA', defaultPort: 5432, icon: Database},
@@ -43,7 +44,7 @@ export interface ProtocolCategory {
 
 export const PROTOCOL_CATEGORIES: ProtocolCategory[] = [
   {key: 'terminal', label: '终端', icon: SquareTerminal, protocols: ['ssh', 'telnet', 'serial']},
-  {key: 'file', label: '文件传输', icon: FolderOpen, protocols: ['ftp']},
+  {key: 'file', label: '文件传输', icon: FolderOpen, protocols: ['sftp', 'ftp']},
   {key: 'remote', label: '远程桌面', icon: ScreenShare, protocols: ['rdp', 'vnc']},
   {key: 'database', label: '数据库', icon: Database, protocols: ['mysql', 'postgresql', 'sqlserver', 'oracle']},
   {key: 'nosql', label: 'NoSQL', icon: Braces, protocols: ['redis', 'mongodb', 'elasticsearch']},

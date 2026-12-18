@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import {computed} from 'vue'
 import TerminalView from '@/components/terminal/TerminalView.vue'
-import SftpPanel from '@/components/sftp/SftpPanel.vue'
+import SftpSessionView from '@/components/sftp/SftpSessionView.vue'
 import FtpView from '@/components/ftp/FtpView.vue'
 import RdpView from '@/components/rdp/RdpView.vue'
 import ExternalEditPane from '@/components/editor/ExternalEditPane.vue'
@@ -36,7 +36,7 @@ const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'editor' | 'data' | 'nos
 
 <template>
   <TerminalView v-if="view === 'term'" :pane="pane" :active="active" :hide-side-panel="props.hideSidePanel"/>
-  <SftpPanel v-else-if="view === 'sftp'" :session-id="pane.sessionId || ''" :conn-id="pane.connectionId"/>
+  <SftpSessionView v-else-if="view === 'sftp'" :pane="pane"/>
   <ExternalEditPane v-else-if="view === 'editor'" :pane="pane"/>
   <FtpView v-else-if="view === 'ftp'" :pane="pane"/>
   <RdpView v-else-if="view === 'rdp'" :pane="pane"/>

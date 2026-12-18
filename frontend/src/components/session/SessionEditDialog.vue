@@ -308,7 +308,8 @@ const form = reactive<FormState>({
 
 const isSerial = computed(() => form.protocol === 'serial')
 const isRdp = computed(() => form.protocol === 'rdp')
-const needProxy = computed(() => form.protocol === 'ssh')
+/** SSH 与独立 SFTP 共用连接配置(代理/跳板、SFTP 默认路径、保活等)。 */
+const needProxy = computed(() => form.protocol === 'ssh' || form.protocol === 'sftp')
 
 /** 解析会话 extra._disabled(JSON 数组优先, 兼容逗号分隔)。 */
 function parseDisabled(raw?: string): string[] {
@@ -340,7 +341,7 @@ const isSQL = computed(() => dataFamilyOf(form.protocol) === 'sql')
 const isNosql = computed(() => dataFamilyOf(form.protocol) === 'nosql')
 const isMq = computed(() => dataFamilyOf(form.protocol) === 'mq')
 const isData = computed(() => isSQL.value || isNosql.value || isMq.value)
-const canTest = computed(() => form.protocol === 'ssh' || isData.value)
+const canTest = computed(() => form.protocol === 'ssh' || form.protocol === 'sftp' || isData.value)
 /** 会话 Extra 中不属于当前数据协议受管键的其他键(编辑时原样保留)。 */
 let extraKeep: Record<string, string> = {}
 
@@ -529,22 +530,24 @@ function effectiveRdp(): RdpOptions {
 function buildSession(): Session {
   const now = nowISO()
   const ssh = form.protocol === 'ssh'
+  // SFTP 会话与 SSH 共用凭据/保活/代理配置, 但不保存终端专属字段(X11/提权/登录脚本)
+  const sshLike = ssh || form.protocol === 'sftp'
   const sql = isSQL.value
   const nosql = isNosql.value
   const mq = isMq.value
   const data = sql || nosql || mq
   const rdp = isRdp.value
-  const auth = ssh ? form.authMethod : (data ? 'password' : '')
+  const auth = sshLike ? form.authMethod : (data ? 'password' : '')
   const useGlobal = form.credentialSource === 'global'
   // 数据库/NoSQL/MQ/RDP 会话沿用密码/全局凭据逻辑; 其他非 SSH 协议保持原有行为(不保存密码)。
-  const passwordEnabled = ssh ? auth === 'password' : (data || rdp)
+  const passwordEnabled = sshLike ? auth === 'password' : (data || rdp)
   // 属性启用开关(未启用=按默认处理, 保存时不写入对应字段)
   const aliveOn = enabled('keepAlive')
   const scriptsOn = enabled('loginScripts')
   const x11On = enabled('x11')
   const proxyOn = enabled('proxy')
   const sftpOn = enabled('sftpDir')
-  const elevOn = needProxy.value && enabled('elevate') && form.elevateEnabled
+  const elevOn = ssh && enabled('elevate') && form.elevateEnabled
 
   // 扩展属性: 串口保持固定键; 数据协议表单受管键 + 保留的未知键 + 高级属性; 其余协议保留原值。
   let extra: Record<string, string> | undefined
@@ -605,18 +608,18 @@ function buildSession(): Session {
     authMethod: data || rdp ? 'password' : form.authMethod,
     // 凭据按认证方式写入: 密码认证只留密码, 公钥认证只留私钥/口令; 全局凭据时不写明文。
     password: passwordEnabled && !useGlobal ? form.password : '',
-    privateKey: ssh && auth === 'publickey' && !useGlobal ? form.privateKey : '',
-    passphrase: ssh && auth === 'publickey' && !useGlobal ? form.passphrase : '',
+    privateKey: sshLike && auth === 'publickey' && !useGlobal ? form.privateKey : '',
+    passphrase: sshLike && auth === 'publickey' && !useGlobal ? form.passphrase : '',
     parentFolderId: props.session?.parentFolderId ?? props.parentFolderId ?? '',
     folderPath: props.session?.folderPath ?? '',
     sortOrder: props.session?.sortOrder ?? 0,
     tagColor: form.tagColor || undefined,
-    enableX11: !isSerial.value && x11On ? form.enableX11 : false,
-    keepAliveInterval: ssh && aliveOn ? form.keepAliveInterval : 0,
-    keepAliveMode: ssh && aliveOn ? (form.keepAliveMode || undefined) : undefined,
-    keepAliveMethod: ssh && aliveOn ? (form.keepAliveMethod || undefined) : undefined,
+    enableX11: ssh && x11On ? form.enableX11 : false,
+    keepAliveInterval: sshLike && aliveOn ? form.keepAliveInterval : 0,
+    keepAliveMode: sshLike && aliveOn ? (form.keepAliveMode || undefined) : undefined,
+    keepAliveMethod: sshLike && aliveOn ? (form.keepAliveMethod || undefined) : undefined,
     passwordCredentialId: passwordEnabled && useGlobal ? (form.passwordCredentialId || undefined) : undefined,
-    privateKeyCredentialId: ssh && auth === 'publickey' && useGlobal ? (form.privateKeyCredentialId || undefined) : undefined,
+    privateKeyCredentialId: sshLike && auth === 'publickey' && useGlobal ? (form.privateKeyCredentialId || undefined) : undefined,
     loginScripts: ssh && scriptsOn
       ? form.loginScripts
           .filter((x) => x.type === 'inline' ? Boolean((x.content || '').trim()) : Boolean(x.refId))
@@ -662,7 +665,7 @@ function validate(): string {
   if (!isSerial.value && !form.host.trim()) return '请输入主机地址'
   if (isSerial.value && !form.portName.trim()) return '请输入串口号'
   if (!isSerial.value && (!form.port || form.port < 1 || form.port > 65535)) return '请输入有效端口(1-65535)'
-  if (form.protocol === 'ssh' && enabled('keepAlive') && (form.keepAliveInterval < 1 || form.keepAliveInterval > 3600)) {
+  if (needProxy.value && enabled('keepAlive') && (form.keepAliveInterval < 1 || form.keepAliveInterval > 3600)) {
     return '保活间隔需在 1–3600 秒之间'
   }
   if (form.protocol === 'rdp') {
@@ -704,10 +707,10 @@ function validate(): string {
       }
     }
   }
-  if (form.protocol === 'ssh' && form.authMethod === 'publickey' && form.credentialSource === 'manual') {
+  if (needProxy.value && form.authMethod === 'publickey' && form.credentialSource === 'manual') {
     if (!form.privateKey.trim()) return '请填写私钥(PEM 文本或路径), 或改用全局私钥'
   }
-  if (form.protocol === 'ssh' && form.credentialSource === 'global') {
+  if (needProxy.value && form.credentialSource === 'global') {
     const picked = form.authMethod === 'password' ? form.passwordCredentialId : form.privateKeyCredentialId
     // 凭据可能在选择后被删除: 已选但不在列表中时明确提示, 避免保存出无效引用
     if (picked) {
@@ -891,7 +894,7 @@ async function onTest() {
     }
     return
   }
-  if (form.protocol !== 'ssh') return message.warning('仅 SSH 与数据库会话支持测试连接')
+  if (form.protocol !== 'ssh' && form.protocol !== 'sftp') return message.warning('仅 SSH/SFTP 与数据库会话支持测试连接')
   testing.value = true
   testReport.value = null
   testOpen.value = true
@@ -1023,7 +1026,7 @@ async function copyTestReport() {
               <span class="text-text-dim">用户名</span>
               <n-input v-model:value="form.username" size="small" :placeholder="isSQL ? '数据库用户名' : (isNosql ? '数据库/NoSQL 用户名(可留空)' : (isMq ? 'MQ 用户名/访问密钥(可留空)' : 'root'))"/>
             </label>
-            <label v-if="form.protocol === 'ssh'" class="w-[150px]">
+            <label v-if="form.protocol === 'ssh' || form.protocol === 'sftp'" class="w-[150px]">
               <span class="text-text-dim">认证方式(SSH)</span>
               <n-select v-model:value="form.authMethod" :options="authOptions" size="small"/>
             </label>
@@ -1073,7 +1076,7 @@ async function copyTestReport() {
               保存后双击会话打开消息队列工作台; 支持 EMQX/RabbitMQ/Kafka/RocketMQ/ActiveMQ 目标管理、消息发布、订阅消费(实时消息流/手动确认)与 ZeroMQ 端点管理、多帧发送/请求应答、订阅接收(发布/删除/清空/停止订阅等均需二次确认)。
             </div>
           </template>
-          <template v-else-if="form.protocol === 'ssh'">
+          <template v-else-if="form.protocol === 'ssh' || form.protocol === 'sftp'">
             <!-- 密码认证: 手动填写或选择全局密码凭据 -->
             <div v-if="form.authMethod === 'password'" class="space-y-1.5">
               <div class="flex items-center gap-2">
@@ -1167,6 +1170,7 @@ async function copyTestReport() {
             </PropSwitchRow>
 
             <PropSwitchRow
+              v-if="form.protocol === 'ssh'"
               :enabled="enabled('x11')"
               label="X11 转发"
               hint="取消勾选=不开启 X11 转发, 保存时不写入。"
@@ -1204,6 +1208,7 @@ async function copyTestReport() {
 
             <!-- 登录后自动提权: sudo 覆盖终端/监控/SFTP, su 仅作用于终端 -->
             <PropSwitchRow
+              v-if="form.protocol === 'ssh'"
               :enabled="enabled('elevate')"
               label="登录后自动提权"
               hint="取消勾选=不保存提权配置(按未启用处理); 勾选后由下方开关控制是否启用。"
@@ -1524,7 +1529,7 @@ async function copyTestReport() {
           </template>
         </template>
 
-        <SessionAdvancedPanel v-if="form.protocol === 'ssh' && !props.quick" :form="form"/>
+        <SessionAdvancedPanel v-if="(form.protocol === 'ssh' || form.protocol === 'sftp') && !props.quick" :form="form"/>
 
         <!-- 串口参数: 仅串口协议显示, 避免 Telnet 等协议误显示串口选项 -->
         <template v-else-if="isSerial">

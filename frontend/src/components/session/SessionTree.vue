@@ -6,17 +6,14 @@ import {useMessage} from 'naive-ui'
 import ContentTree, {type FolderApi, type LeafLike} from '@/components/content/ContentTree.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
 import SessionEditDialog from './SessionEditDialog.vue'
-import HostKeyTrustDialog from '@/components/common/HostKeyTrustDialog.vue'
-import {useHostKeyTrust} from '@/composables/useHostKeyTrust'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {
   AddSession, DeleteFolder, DeleteSession,
-  ExportAllDataToFile, ImportAllDataFromFile, SftpSessionConnect,
+  ExportAllDataToFile, ImportAllDataFromFile,
   SaveFolders, SaveSessions
 } from '@/bridge'
 import {setSessionConn} from '@/utils/sessionConn'
-import {buildSSHRequest} from '@/utils/sshreq'
 import {model} from '@/bridge/models'
 import {
   collectSubtreeIds, deriveFolderPaths, reconcileFolderPaths, reconcileLeafPaths
@@ -31,15 +28,6 @@ type Folder = model.SessionFolder
 const sessionStore = useSessionStore()
 const tabStore = useTabStore()
 const message = useMessage()
-
-/* 独立 SFTP 建连时的主机密钥指纹确认(首次连接 TOFU)。 */
-const {
-  visible: hostKeyOpen,
-  busy: hostKeyBusy,
-  state: hostKeyState,
-  openPending: promptPendingHostKey,
-  trust: trustHostKey
-} = useHostKeyTrust()
 
 const dialog = reactive({show: false, session: null as Session | null, parentFolderId: ''})
 const clipboard = ref<{kind: 'session' | 'folder'; id: string} | null>(null)
@@ -318,29 +306,20 @@ function titleFor(s: Session, forceNew: boolean): string {
 }
 
 /**
- * 独立 SFTP: 先用专用连接(无终端)建连, 成功后再开标签。
- * 失败若是主机密钥未确认, 弹指纹确认; 信任后复用同一连接 id 重试, 后端才能取回缓存的密钥。
+ * 独立 SFTP: 直接开标签(无终端), 实际建连/失败重试/断线重连由 SftpSessionView 负责,
+ * 失败原因原位展示在标签内(不再只弹 message 后无法重试)。
  */
-async function openSftp(s: Session, forceNew: boolean, connID = ''): Promise<void> {
-  const id = connID || `sftp-${uid()}`
-  try {
-    message.loading('正在建立 SFTP 会话…')
-    const cid = await SftpSessionConnect(id, s.id, buildSSHRequest(s))
-    setSessionConn(s.id, cid)
-    message.destroyAll()
-    tabStore.openTab({
-      kind: 'sftp',
-      sessionId: s.id,
-      connectionId: cid,
-      title: `${titleFor(s, forceNew)} · SFTP`,
-      protocol: 'sftp',
-      color: protocolMeta('sftp').color
-    }, forceNew)
-  } catch (e) {
-    message.destroyAll()
-    const retried = await promptPendingHostKey(id, () => void openSftp(s, forceNew, id))
-    if (!retried) message.error(String(e))
-  }
+function openSftp(s: Session, forceNew: boolean): void {
+  const id = `sftp-${uid()}`
+  setSessionConn(s.id, id)
+  tabStore.openTab({
+    kind: 'sftp',
+    sessionId: s.id,
+    connectionId: id,
+    title: `${titleFor(s, forceNew)} · SFTP`,
+    protocol: 'sftp',
+    color: protocolMeta('sftp').color
+  }, forceNew)
 }
 
 async function connect(id: string, forceNew = false) {
@@ -350,7 +329,7 @@ async function connect(id: string, forceNew = false) {
   if (s.protocol === 'sftp') {
     // 已有 SFTP 标签时直接聚焦, 避免重复建连并覆盖会话→连接映射
     if (!forceNew && focusExistingTab(s, 'sftp')) return
-    await openSftp(s, forceNew)
+    openSftp(s, forceNew)
     return
   }
   // 已存在终端标签: 聚焦(断开态自动重连), 不重复建连
@@ -563,17 +542,6 @@ function onSaved() {
       :session="dialog.session"
       :parent-folder-id="dialog.parentFolderId"
       @saved="onSaved"
-    />
-
-    <!-- 独立 SFTP 首次连接: 主机密钥指纹确认 -->
-    <HostKeyTrustDialog
-      v-model:show="hostKeyOpen"
-      :host="hostKeyState?.host || ''"
-      :fingerprint="hostKeyState?.fingerprint || ''"
-      :key-type="hostKeyState?.keyType || ''"
-      :changed="!!hostKeyState?.changed"
-      :busy="hostKeyBusy"
-      @trust="trustHostKey"
     />
   </div>
 </template>

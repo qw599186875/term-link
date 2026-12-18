@@ -14,7 +14,7 @@ export function parseQuick(input: string): QuickTarget | null {
   const raw = input.trim()
   if (!raw) return null
   const schemeRe =
-    /^(ssh|telnet|rdp|vnc|ftp):\/\/(?:([^@/:\s]+)@)?([^@/:\s]+)(?::(\d{1,5}))?$/i
+    /^(ssh|sftp|telnet|rdp|vnc|ftp):\/\/(?:([^@/:\s]+)@)?([^@/:\s]+)(?::(\d{1,5}))?$/i
   const bareRe =
     /^(?:([^@:\s]+)@)?([^@/:\s]+)(?::(\d{1,5}))?$/
 
@@ -36,7 +36,7 @@ export function parseQuick(input: string): QuickTarget | null {
 
 export function defaultPort(protocol: string): number {
   const map: Record<string, number> = {
-    ssh: 22, telnet: 23, rdp: 3389, vnc: 5900, ftp: 21
+    ssh: 22, sftp: 22, telnet: 23, rdp: 3389, vnc: 5900, ftp: 21
   }
   return map[protocol] || 22
 }
