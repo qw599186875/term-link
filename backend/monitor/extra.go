@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -549,11 +550,73 @@ func isFirewallKind(kind string) bool {
 	return false
 }
 
+// fwZoneNamePattern firewalld zone 名称白名单(与 firewall-cmd 命名规则一致: 字母数字 _ -),
+// 用于过滤远端 shell 启动噪声行以及校验默认 zone。
+var fwZoneNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// lastNonEmptyLine 返回输出最后一个非空行(去除首尾空白)。
+// 远端 shell 启动脚本(例如 nvm 自动切换提示)会向 stderr 打印多行文本, 经 CombinedOutput 合并在
+// 真实输出之前, 且命令自身的 2>/dev/null 无法屏蔽; 因此状态类命令统一以最后一行为准。
+func lastNonEmptyLine(raw string) string {
+	lines := strings.Split(raw, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if t := strings.TrimSpace(lines[i]); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+// fwProbeOK 探测命令是否存在/执行成功: 成功时输出固定标记 __TL_OK__, 只认最后一行,
+// 避免 shell 启动噪声让「无输出/失败」被误判为成功。
+func fwProbeOK(soft func(string) string, cmd string) bool {
+	return lastNonEmptyLine(soft(cmd+` >/dev/null 2>&1 && echo __TL_OK__`)) == "__TL_OK__"
+}
+
+// isPIDLine 判断字符串是否为纯数字 PID(用于 pgrep 结果校验, 防止噪声被当成有进程)。
+func isPIDLine(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// parseDefaultZone 从 `firewall-cmd --get-default-zone` 输出解析默认 zone:
+// 取最后一个非空行并校验为合法 zone 名; 若已有 zone 列表, 还要求命中其中之一,
+// 否则回退首个活跃 zone(避免把 shell 启动噪声文本当成默认 zone)。
+func parseDefaultZone(raw string, zones []model.FirewallZone) string {
+	cand := lastNonEmptyLine(raw)
+	if !fwZoneNamePattern.MatchString(cand) {
+		cand = ""
+	}
+	if len(zones) == 0 {
+		return cand
+	}
+	if cand != "" {
+		for _, z := range zones {
+			if z.Name == cand {
+				return cand
+			}
+		}
+	}
+	for _, z := range zones {
+		if z.Active {
+			return z.Name
+		}
+	}
+	return ""
+}
+
 // detectFirewallAvailable 探测主机上已安装的防火墙命令(供前端切换视图类型)。
 func detectFirewallAvailable(soft func(string) string) []string {
 	avail := []string{}
 	for _, k := range firewallKinds {
-		if strings.TrimSpace(soft("command -v "+firewallBins[k]+" 2>/dev/null")) != "" {
+		if fwProbeOK(soft, "command -v "+firewallBins[k]) {
 			avail = append(avail, k)
 		}
 	}
@@ -604,24 +667,19 @@ func collectFirewall(soft func(string) string, snap *model.MonitorSnapshot, mark
 // probeFirewalld 探测 firewalld: 优先 firewall-cmd --state, 失败时以 systemctl/pgrep 兜底
 // (非 root 查询 DBus 常被拒绝, 但 systemd 服务状态可读); force=true 时始终返回 firewalld 视图。
 func probeFirewalld(soft func(string) string, force bool) (model.FirewallInfo, bool) {
-	hasCmd := strings.TrimSpace(soft("command -v firewall-cmd 2>/dev/null")) != ""
-	if !hasCmd {
+	if !fwProbeOK(soft, "command -v firewall-cmd") {
 		if force {
 			return model.FirewallInfo{Type: "firewalld", Status: "unavailable", Message: "未安装 firewall-cmd(firewalld 不可用)", Rules: []model.FirewallRule{}}, true
 		}
 		return model.FirewallInfo{}, false
 	}
-	// 只取最后一行: sudo/报错文本可能前置, 例如 "Authorization failed" + 输出
-	stateOut := strings.TrimSpace(soft("firewall-cmd --state 2>&1"))
-	state := strings.ToLower(stateOut)
-	if lines := strings.Split(stateOut, "\n"); len(lines) > 0 {
-		state = strings.ToLower(strings.TrimSpace(lines[len(lines)-1]))
-	}
+	// 只取最后一行: sudo/报错文本或 shell 启动噪声可能前置
+	state := strings.ToLower(lastNonEmptyLine(soft("firewall-cmd --state 2>&1")))
 	active := state == "running"
-	if !active && strings.EqualFold(strings.TrimSpace(soft("systemctl is-active firewalld 2>/dev/null")), "active") {
+	if !active && strings.EqualFold(lastNonEmptyLine(soft("systemctl is-active firewalld 2>/dev/null")), "active") {
 		active = true
 	}
-	if !active && strings.TrimSpace(soft("pgrep -x firewalld 2>/dev/null")) != "" {
+	if !active && isPIDLine(lastNonEmptyLine(soft("pgrep -x firewalld 2>/dev/null"))) {
 		active = true
 	}
 	if !active {
@@ -630,10 +688,9 @@ func probeFirewalld(soft func(string) string, force bool) (model.FirewallInfo, b
 		}
 		// 未运行: 尝试离线查看永久配置(firewall-offline-cmd 不依赖 daemon)
 		fw := model.FirewallInfo{Type: "firewalld", Running: false, Status: "inactive", Message: "firewalld 未运行(可查看离线永久配置)", Rules: []model.FirewallRule{}}
-		if strings.TrimSpace(soft("command -v firewall-offline-cmd 2>/dev/null")) != "" {
-			all := soft("firewall-offline-cmd --list-all-zones 2>/dev/null")
-			fw.Zones = parseFirewalldZones(all)
-			fw.DefaultZone = strings.TrimSpace(soft("firewall-offline-cmd --get-default-zone 2>/dev/null"))
+		if fwProbeOK(soft, "command -v firewall-offline-cmd") {
+			fw.Zones = parseFirewalldZones(soft("firewall-offline-cmd --list-all-zones 2>/dev/null"))
+			fw.DefaultZone = parseDefaultZone(soft("firewall-offline-cmd --get-default-zone 2>/dev/null"), fw.Zones)
 			if len(fw.Zones) > 0 {
 				fw.Rules = flattenFirewalldRules(fw.Zones, fw.DefaultZone)
 				fw.Message = "firewalld 未运行, 当前为离线永久配置(firewall-offline-cmd)"
@@ -642,11 +699,10 @@ func probeFirewalld(soft func(string) string, force bool) (model.FirewallInfo, b
 		return fw, true
 	}
 	fw := model.FirewallInfo{Type: "firewalld", Running: true, Status: "running", Rules: []model.FirewallRule{}}
-	fw.DefaultZone = strings.TrimSpace(soft("firewall-cmd --get-default-zone 2>/dev/null"))
-	panicRaw := strings.TrimSpace(soft("firewall-cmd --query-panic 2>/dev/null"))
-	fw.Panic = strings.EqualFold(panicRaw, "yes") || panicRaw == "1" || strings.EqualFold(panicRaw, "true")
-	all := soft("firewall-cmd --list-all-zones 2>/dev/null")
-	fw.Zones = parseFirewalldZones(all)
+	fw.Zones = parseFirewalldZones(soft("firewall-cmd --list-all-zones 2>/dev/null"))
+	fw.DefaultZone = parseDefaultZone(soft("firewall-cmd --get-default-zone 2>/dev/null"), fw.Zones)
+	panicRaw := strings.ToLower(lastNonEmptyLine(soft("firewall-cmd --query-panic 2>/dev/null")))
+	fw.Panic = panicRaw == "yes" || panicRaw == "1" || panicRaw == "true"
 	// 兼容字段: 用默认/首个活跃 zone 扁平化为规则列表(只读展示与旧前端兼容)
 	fw.Rules = flattenFirewalldRules(fw.Zones, fw.DefaultZone)
 	if len(fw.Zones) == 0 {
@@ -717,6 +773,13 @@ func parseFirewalldZones(raw string) []model.FirewallZone {
 			if strings.HasSuffix(name, "(active)") {
 				active = true
 				name = strings.TrimSpace(strings.TrimSuffix(name, "(active)"))
+			}
+			// 过滤非 zone 行: 远端 shell 启动脚本噪声(如 nvm 提示)可能被合并在输出前部,
+			// zone 名只允许字母数字 _ -, 噪声文本一律跳过且不改变当前 zone 归属。
+			if !fwZoneNamePattern.MatchString(name) {
+				cur = nil
+				curKey = ""
+				continue
 			}
 			zones = append(zones, model.FirewallZone{
 				Name: name, Active: active,

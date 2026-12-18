@@ -117,13 +117,30 @@ func parseSystemctlCat(out string) []model.ServiceConfigFile {
 	return files
 }
 
+// parseUIDOutput 从 `id -u` 输出解析当前登录用户 UID: 只认最后一个纯数字行。
+// 远端 shell 启动脚本(如 nvm 自动切换)可能先打印多行噪声并被 CombinedOutput 合并到输出前面,
+// 旧实现用整串 TrimSpace 比较 "0", 会把 root 账号误判成非 root(进而提示权限不足)。
+func parseUIDOutput(out string) (int, bool) {
+	lines := strings.Split(out, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		s := strings.TrimSpace(lines[i])
+		if s == "" {
+			continue
+		}
+		if n, err := strconv.Atoi(s); err == nil && n >= 0 {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
 // serviceWritable 判断当前连接是否具备写 unit 文件的权限(root 或已开启 sudo 监控提权)。
 func (a *App) serviceWritable(connectionID string) (bool, string) {
 	if a.ssh == nil {
 		return false, errNoService.Error()
 	}
 	uidOut, _ := a.ssh.ExecOutput(connectionID, "id -u 2>/dev/null")
-	if strings.TrimSpace(uidOut) == "0" {
+	if uid, ok := parseUIDOutput(uidOut); ok && uid == 0 {
 		return true, ""
 	}
 	mode, monElev := a.ssh.ElevationState(connectionID)

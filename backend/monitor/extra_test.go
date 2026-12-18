@@ -212,14 +212,14 @@ func TestCollectFirewallPriorityAndSwitch(t *testing.T) {
 	const zoneOut = "public (active)\n  target: default\n  interfaces: eth0\n  services: ssh dhcpv6-client\n"
 	const iptOut = "-P INPUT ACCEPT\n-P FORWARD ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT\n"
 	base := map[string]string{
-		"command -v firewall-cmd 2>/dev/null":         "/usr/bin/firewall-cmd",
-		"command -v iptables 2>/dev/null":             "/usr/sbin/iptables",
-		"firewall-cmd --state 2>&1":                   "Authorization failed\n",
-		"systemctl is-active firewalld 2>/dev/null":   "active\n",
-		"firewall-cmd --get-default-zone 2>/dev/null": "public\n",
-		"firewall-cmd --query-panic 2>/dev/null":      "no\n",
-		"firewall-cmd --list-all-zones 2>/dev/null":   zoneOut,
-		"iptables -S 2>/dev/null":                     iptOut,
+		"command -v firewall-cmd >/dev/null 2>&1 && echo __TL_OK__": "/usr/bin/firewall-cmd\n__TL_OK__\n",
+		"command -v iptables >/dev/null 2>&1 && echo __TL_OK__":     "/usr/sbin/iptables\n__TL_OK__\n",
+		"firewall-cmd --state 2>&1":                                 "Authorization failed\n",
+		"systemctl is-active firewalld 2>/dev/null":                 "active\n",
+		"firewall-cmd --get-default-zone 2>/dev/null":               "public\n",
+		"firewall-cmd --query-panic 2>/dev/null":                    "no\n",
+		"firewall-cmd --list-all-zones 2>/dev/null":                 zoneOut,
+		"iptables -S 2>/dev/null":                                   iptOut,
 	}
 	collect := func(prefer string, m map[string]string) model.FirewallInfo {
 		snap := &model.MonitorSnapshot{}
@@ -247,14 +247,14 @@ func TestCollectFirewallPriorityAndSwitch(t *testing.T) {
 
 	// 3) firewalld 未运行: 自动回退 iptables; 强制 firewalld 则读取离线永久配置
 	offline := map[string]string{
-		"command -v firewall-cmd 2>/dev/null":                 "/usr/bin/firewall-cmd",
-		"command -v iptables 2>/dev/null":                     "/usr/sbin/iptables",
-		"firewall-cmd --state 2>&1":                           "not running\n",
-		"systemctl is-active firewalld 2>/dev/null":           "inactive\n",
-		"iptables -S 2>/dev/null":                             iptOut,
-		"command -v firewall-offline-cmd 2>/dev/null":         "/usr/bin/firewall-offline-cmd",
-		"firewall-offline-cmd --list-all-zones 2>/dev/null":   zoneOut,
-		"firewall-offline-cmd --get-default-zone 2>/dev/null": "public\n",
+		"command -v firewall-cmd >/dev/null 2>&1 && echo __TL_OK__":         "/usr/bin/firewall-cmd\n__TL_OK__\n",
+		"command -v iptables >/dev/null 2>&1 && echo __TL_OK__":             "/usr/sbin/iptables\n__TL_OK__\n",
+		"firewall-cmd --state 2>&1":                                         "not running\n",
+		"systemctl is-active firewalld 2>/dev/null":                         "inactive\n",
+		"iptables -S 2>/dev/null":                                           iptOut,
+		"command -v firewall-offline-cmd >/dev/null 2>&1 && echo __TL_OK__": "/usr/bin/firewall-offline-cmd\n__TL_OK__\n",
+		"firewall-offline-cmd --list-all-zones 2>/dev/null":                 zoneOut,
+		"firewall-offline-cmd --get-default-zone 2>/dev/null":               "public\n",
 	}
 	fw = collect("", offline)
 	if fw.Type != "iptables" {
@@ -263,5 +263,45 @@ func TestCollectFirewallPriorityAndSwitch(t *testing.T) {
 	fw = collect("firewalld", offline)
 	if fw.Type != "firewalld" || fw.Running || len(fw.Zones) != 1 || !strings.Contains(fw.Message, "离线") {
 		t.Fatalf("强制 firewalld 未运行时应展示离线配置: %+v", fw)
+	}
+}
+
+// TestCollectFirewallIgnoresShellNoise 远端 shell 启动脚本的噪声输出(如 nvm 提示)会合并在命令输出前,
+// 防火墙探测与解析必须只取真实结果: 默认 zone 不能是噪声文本, zone 列表不能混入噪声伪 zone,
+// 未安装的类型不能被误判为可用, pgrep 噪声不能把未运行的 firewalld 判成运行。
+func TestCollectFirewallIgnoresShellNoise(t *testing.T) {
+	const noise = "N/A: version \"N/A -> N/A\" is not yet installed. You need to run \"nvm install N/A\" to install it before using it.\n"
+	const zoneOut = "public (active)\n  target: default\n  interfaces: eth0\n  services: ssh\n" +
+		"docker (active)\n  target: ACCEPT\n  ports: 8080/tcp\n"
+	m := map[string]string{
+		"command -v firewall-cmd >/dev/null 2>&1 && echo __TL_OK__": noise + "__TL_OK__\n",
+		"firewall-cmd --state 2>&1":                                 noise + "running\n",
+		"firewall-cmd --list-all-zones 2>/dev/null":                 noise + zoneOut,
+		"firewall-cmd --get-default-zone 2>/dev/null":               noise + "public\n",
+		"firewall-cmd --query-panic 2>/dev/null":                    noise + "no\n",
+		// 未安装 ufw/nft/iptables: 探测命令无输出, 噪声不能让它们被当作可用
+		"command -v ufw >/dev/null 2>&1 && echo __TL_OK__":      noise,
+		"command -v nft >/dev/null 2>&1 && echo __TL_OK__":      noise,
+		"command -v iptables >/dev/null 2>&1 && echo __TL_OK__": noise,
+		// pgrep 只有噪声(无 PID)不能视为进程存在
+		"pgrep -x firewalld 2>/dev/null": noise,
+	}
+	snap := &model.MonitorSnapshot{}
+	collectFirewall(fakeFirewallSoft(m), snap, newMark(snap, map[string]bool{}), "")
+	fw := snap.Firewall
+	if fw.Type != "firewalld" || !fw.Running {
+		t.Fatalf("应识别为运行中的 firewalld: %+v", fw)
+	}
+	if fw.DefaultZone != "public" {
+		t.Fatalf("默认 zone 应为 public(不能含噪声): %q", fw.DefaultZone)
+	}
+	if fw.Panic {
+		t.Fatalf("panic 应为 false: %+v", fw)
+	}
+	if len(fw.Zones) != 2 || fw.Zones[0].Name != "public" || fw.Zones[1].Name != "docker" {
+		t.Fatalf("zone 列表不应混入噪声伪 zone: %+v", fw.Zones)
+	}
+	if len(fw.Available) != 1 || fw.Available[0] != "firewalld" {
+		t.Fatalf("仅 firewalld 可用, 不应被噪声误判: %+v", fw.Available)
 	}
 }
