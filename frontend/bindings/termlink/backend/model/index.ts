@@ -35,6 +35,8 @@ export {
     KeyGenerateRequest,
     KeyImportRequest,
     KeyMeta,
+    LocalMapping,
+    LocalPathInfo,
     LoginScriptRef,
     MacroEvent,
     MacroRecord,

@@ -125,6 +125,9 @@ type SessionConfig struct {
 	QuickFolders []string    `json:"quickFolders,omitempty"`
 	QuickItems   []QuickItem `json:"quickItems,omitempty"`
 
+	// LocalMappings 本会话右侧“文件映射”面板: 关联的本机文件/文件夹快捷入口。
+	LocalMappings []LocalMapping `json:"localMappings,omitempty"`
+
 	// MonitorPinnedProcesses/MonitorPinnedServices 远程监控详情页的置顶项(进程名/服务名),
 	// 随会话持久化, 下次打开监控时置顶内容保持最上方。
 	MonitorPinnedProcesses []string `json:"monitorPinnedProcesses,omitempty"`

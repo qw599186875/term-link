@@ -58,6 +58,11 @@ func (a *App) UpdateSessionQuick(id string, folders []string, items []model.Quic
 	return a.store.UpdateSessionQuick(id, folders, items)
 }
 
+// UpdateSessionLocalMappings 仅保存「文件映射」面板条目, 不改动凭据等敏感字段。
+func (a *App) UpdateSessionLocalMappings(id string, mappings []model.LocalMapping) error {
+	return a.store.UpdateSessionLocalMappings(id, mappings)
+}
+
 // UpdateSessionMonitorPrefs 仅保存监控详情页的置顶项(进程名/服务名), 不改动凭据等字段。
 func (a *App) UpdateSessionMonitorPrefs(id string, processes, services []string) error {
 	return a.store.UpdateSessionMonitorPrefs(id, processes, services)

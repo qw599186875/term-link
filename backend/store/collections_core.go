@@ -68,6 +68,20 @@ func (s *Store) UpdateSessionQuick(id string, folders []string, items []model.Qu
 	return nil
 }
 
+// UpdateSessionLocalMappings 只更新「文件映射」面板条目, 不触碰凭据与其他配置。
+func (s *Store) UpdateSessionLocalMappings(id string, mappings []model.LocalMapping) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.sessions {
+		if s.sessions[i].ID != id {
+			continue
+		}
+		s.sessions[i].LocalMappings = mappings
+		return s.saveNamed(SessionsFile, s.sessions)
+	}
+	return nil
+}
+
 // UpdateSessionMonitorPrefs 只更新监控详情页的置顶项, 不触碰凭据与其他配置。
 func (s *Store) UpdateSessionMonitorPrefs(id string, processes, services []string) error {
 	s.mu.Lock()

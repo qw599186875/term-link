@@ -1,17 +1,21 @@
 <script lang="ts" setup>
 import {computed, ref} from 'vue'
-import {Bot, FolderOpen, Zap} from 'lucide-vue-next'
+import {Bot, FolderOpen, FolderSync, Zap} from 'lucide-vue-next'
 import SftpPanel from '@/components/sftp/SftpPanel.vue'
+import LocalMappingPanel from '@/components/sidebar/LocalMappingPanel.vue'
 import QuickPanel from '@/components/sidebar/QuickPanel.vue'
 import ResizableSplit from '@/components/common/ResizableSplit.vue'
 import {useUiStore} from '@/stores/ui'
 
-type TabKey = 'sftp' | 'quick' | 'ai'
+type TabKey = 'sftp' | 'map' | 'quick' | 'ai'
 const tab = ref<TabKey>('sftp')
 const ui = useUiStore()
+/** SFTP 面板当前停留的远端目录(供「文件映射」上传目标联动) */
+const sftpDir = ref('')
 
 const tabs: {key: TabKey; label: string; icon: typeof FolderOpen; title: string}[] = [
   {key: 'sftp', label: 'SFTP', icon: FolderOpen, title: '文件管理(SFTP)'},
+  {key: 'map', label: '映射', icon: FolderSync, title: '文件映射(关联本机文件/文件夹快捷入口)'},
   {key: 'quick', label: '快速', icon: Zap, title: '快速处理(命令/宏/笔记快捷入口)'},
   {key: 'ai', label: 'AI', icon: Bot, title: 'AI 助手'}
 ]
@@ -59,7 +63,16 @@ function selectTab(k: TabKey) {
     >
       <!-- SFTP 内容: 始终挂载, 避免切换 tab / 折叠后重新加载回根路径 -->
       <div v-show="tab === 'sftp'" class="h-full min-h-0 flex-1 overflow-hidden">
-        <SftpPanel :session-id="sessionId" :conn-id="connId"/>
+        <SftpPanel :session-id="sessionId" :conn-id="connId" @dir-change="sftpDir = $event"/>
+      </div>
+      <!-- 文件映射: 本机文件/文件夹快捷入口, 随会话持久化 -->
+      <div v-show="tab === 'map'" class="h-full min-h-0 flex-1 overflow-hidden">
+        <LocalMappingPanel
+          :session-id="sessionId"
+          :conn-id="connId"
+          :remote-dir="sftpDir"
+          @need-sftp="tab = 'sftp'"
+        />
       </div>
       <!-- 快速处理: 数据存于会话配置, 切换 tab 不丢状态 -->
       <div v-show="tab === 'quick'" class="h-full min-h-0 flex-1 overflow-hidden">
@@ -80,7 +93,7 @@ function selectTab(k: TabKey) {
     <!-- 最右缘垂直 tab 条(恒显) -->
     <div
       class="flex w-[36px] shrink-0 flex-col items-stretch border-l border-line bg-panel py-2"
-      title="SFTP / 快速 / AI 切换"
+      title="SFTP / 映射 / 快速 / AI 切换"
     >
       <button
         v-for="t in tabs"

@@ -36,6 +36,7 @@ import SftpAttrDialog from './SftpAttrDialog.vue'
 type FileEntry = model.FileEntry
 
 const props = defineProps<{sessionId: string; connId?: string}>()
+const emit = defineEmits<{'dir-change': [dir: string]}>()
 const message = useMessage()
 const dialog = useDialog()
 const transfer = useTransferStore()
@@ -215,7 +216,11 @@ function goUp() {
   if (p !== null) void load(p)
 }
 
-watch(path, (v) => { pathBuf.value = v })
+watch(path, (v) => {
+  pathBuf.value = v
+  // 通知外层(文件映射面板的上传目标联动)
+  emit('dir-change', v)
+})
 function submitPath() {
   let p = (pathBuf.value || '').trim()
   if (!p) p = '/'

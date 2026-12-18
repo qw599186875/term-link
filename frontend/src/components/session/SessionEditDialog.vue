@@ -643,6 +643,8 @@ function buildSession(): Session {
     // 快速面板数据不在此弹窗维护, 原样回写避免编辑会话时丢失
     quickFolders: props.session?.quickFolders,
     quickItems: props.session?.quickItems,
+    // 文件映射面板条目同样原样回写, 避免编辑会话后丢失
+    localMappings: props.session?.localMappings,
     // 监控详情页置顶项同样原样回写, 避免编辑会话后置顶丢失
     monitorPinnedProcesses: props.session?.monitorPinnedProcesses,
     monitorPinnedServices: props.session?.monitorPinnedServices,
