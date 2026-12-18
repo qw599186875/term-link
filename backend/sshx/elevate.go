@@ -313,6 +313,27 @@ func (m *ConnManager) ElevationState(connID string) (string, bool) {
 	return h.elevMode, h.elevMonitor
 }
 
+// ElevateMonitorCommand 按连接的监控提权配置包装一条流式会话命令:
+// 启用 sudo 监控提权时返回 sudo 包装后的命令, 以及需预先写入 stdin 的密码行(含换行);
+// 未启用时原样返回命令与空前缀。供 docker 交互终端/实时日志等无法使用一次性 exec 的场景复用。
+func (m *ConnManager) ElevateMonitorCommand(connID, command string) (string, string) {
+	h := m.get(connID)
+	if h == nil {
+		return command, ""
+	}
+	h.mu.Lock()
+	mode, enabled, password := h.elevMode, h.elevMonitor, h.elevPassword
+	h.mu.Unlock()
+	if enabled && mode == modeSudo {
+		prefix := ""
+		if password != "" {
+			prefix = password + "\n"
+		}
+		return sudoCommand(password, command), prefix
+	}
+	return command, ""
+}
+
 // SftpElevationError 返回提权 SFTP 启动失败原因(空串表示未失败/未启用)。
 func (m *ConnManager) SftpElevationError(connID string) string {
 	h := m.get(connID)

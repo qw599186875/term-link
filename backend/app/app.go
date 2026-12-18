@@ -54,6 +54,8 @@ type App struct {
 	nosql *nosqlx.Manager
 	// mq 消息队列(EMQX/RabbitMQ/Kafka/RocketMQ/ActiveMQ/ZeroMQ)连接管理。
 	mq *mqx.Manager
+	// dockerStreams 远端 docker 流式会话(exec 交互终端 / logs -f 实时日志)。
+	dockerStreams *dockerStreamManager
 }
 
 // New 创建应用实例(组装全部服务)。
@@ -66,6 +68,7 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 		}
 	})
 	a.ssh = sshx.NewConnManager(emit, st.DataDir())
+	a.dockerStreams = newDockerStreamManager(emit)
 	a.telnet = telnetx.NewManager(emit)
 	a.serial = serialx.NewManager(emit)
 	a.local = localterm.NewManager(emit)
@@ -128,6 +131,9 @@ func (a *App) Keys() *keysx.Manager { return a.keys }
 
 // ShutdownDataServices 关闭数据库/NoSQL/消息队列等长连接资源(应用退出时调用)。
 func (a *App) ShutdownDataServices() {
+	if a.dockerStreams != nil {
+		a.dockerStreams.CloseAll()
+	}
 	if a.sql != nil {
 		a.sql.CloseAll()
 	}

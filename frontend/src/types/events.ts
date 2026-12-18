@@ -16,7 +16,11 @@ export const EVT = {
   sftpEditStatus: 'sftp-edit-status',
   editorCloseRequest: 'editor-close-request',
   filesDropped: 'tl-files-dropped',
-  mqMessage: 'mq-message'
+  mqMessage: 'mq-message',
+  dockerExecData: 'docker-exec-data',
+  dockerExecExit: 'docker-exec-exit',
+  dockerLogData: 'docker-log-data',
+  dockerLogExit: 'docker-log-exit'
 } as const
 
 export interface AuthPromptItem {
@@ -155,4 +159,19 @@ export function decodeBase64ToBytes(b64: string): Uint8Array {
     bytes[i] = bin.charCodeAt(i)
   }
   return bytes
+}
+
+/** docker exec 交互终端 / docker logs -f 流式输出负载(与后端 events.DockerStreamDataPayload 对应)。 */
+export interface DockerStreamDataPayload {
+  sessionId: string
+  /** base64 编码的原始字节 */
+  data: string
+}
+
+/** docker exec 交互终端 / docker logs -f 结束负载。status: exited | error | closed */
+export interface DockerStreamExitPayload {
+  sessionId: string
+  status: 'exited' | 'error' | 'closed' | string
+  exitCode?: number
+  message?: string
 }

@@ -44,7 +44,6 @@ import {useHostKeyTrust} from '@/composables/useHostKeyTrust'
 import type {AuthInfoPayload} from '@/types/events'
 import SshSidePanel from '@/components/sidebar/SshSidePanel.vue'
 import MiniMonitorBar from '@/components/monitor/MiniMonitorBar.vue'
-import MonitorDockPanel from '@/components/monitor/MonitorDockPanel.vue'
 import MonitorDetailDialog from '@/components/monitor/MonitorDetailDialog.vue'
 import HostKeyTrustDialog from '@/components/common/HostKeyTrustDialog.vue'
 import ModalFrame from '@/components/common/ModalFrame.vue'
@@ -812,9 +811,7 @@ async function copyStopReason() {
 }
 
 /* ---- 会话监控(仅 SSH 连接可开启, 默认关闭) ---- */
-/** 底部停靠监控面板是否展开(点击监控按钮/简版监控条详情展开, REQ-07) */
-const dockOpen = ref(false)
-/** 弹出为独立窗口的监控详情对话框 */
+/** 监控详情弹出窗口(点击底部简版监控条打开; 也可从「工具→远程监控」入口打开选择模式) */
 const detailOpen = ref(false)
 const deployKeyOpen = ref(false)
 const rzszOpen = ref(false)
@@ -824,35 +821,24 @@ const monitorEntry = computed(() => monitorStore.states[connId])
 const monitorOn = computed(() => !!monitorEntry.value?.enabled)
 const canStartMonitor = computed(() => isSshSession.value && isConnected.value)
 
-/** 开启监控: 初始化采样槽并立即采样(前台时), 同时展开底部停靠监控面板。 */
+/** 开启监控: 初始化采样槽并立即采样(前台时), 底部出现简版监控条。 */
 function enableMonitor() {
   monitorStore.openMonitor(connId, groupId)
   monitorStore.setEnabled(connId, true)
   monitorStore.setVisible(connId, props.active)
-  dockOpen.value = true
 }
 
-/** 关闭监控并收起停靠面板/详情弹窗(断开由 watch 统一停止)。 */
+/** 关闭监控并收起详情弹窗(断开由 watch 统一停止)。 */
 function disableMonitor() {
   monitorStore.setEnabled(connId, false)
-  dockOpen.value = false
   detailOpen.value = false
 }
 
-/** 停靠面板「弹出为窗口」: 收起停靠面板, 改用独立监控详情对话框展示。 */
-function popoutMonitor() {
-  dockOpen.value = false
-  detailOpen.value = true
-}
-
-// 监控被关闭(如底部条关闭/状态重置)时同步收起停靠面板与详情弹窗
+// 监控被关闭(如底部条关闭/状态重置)时同步收起详情弹窗
 watch(
   () => monitorOn.value,
   (on) => {
-    if (!on) {
-      dockOpen.value = false
-      detailOpen.value = false
-    }
+    if (!on) detailOpen.value = false
   }
 )
 
@@ -867,9 +853,8 @@ watch(
       monitorStore.openMonitor(connId, groupId)
       monitorStore.setVisible(connId, props.active)
     } else {
-      // 断开/失败: 停止轮询并释放, 收起停靠面板与详情
+      // 断开/失败: 停止轮询并释放, 收起详情弹窗
       monitorStore.stopMonitor(connId)
-      dockOpen.value = false
       detailOpen.value = false
     }
   }
@@ -1178,26 +1163,16 @@ if (typeof ResizeObserver !== 'undefined') {
       <SshSidePanel v-show="engine() === 'ssh' && !props.hideSidePanel" :session-id="groupId" :conn-id="connId"/>
     </div>
 
-    <!-- 底部停靠监控面板(REQ-07: 点击监控按钮/简版条详情展开, 默认约 50% 高, 可拖拽/折叠/弹出) -->
-    <MonitorDockPanel
-      v-if="monitorOn && monitorEntry && dockOpen"
-      :conn-id="connId"
-      :session-id="groupId"
-      :title="pane.title"
-      @close="dockOpen = false"
-      @popout="popoutMonitor"
-    />
-
     <!-- 底部简版监控条(仅 SSH 开启后显示) -->
     <MiniMonitorBar
       v-if="monitorOn && monitorEntry"
       :conn-id="connId"
       :label="pane.title"
-      @detail="dockOpen = true"
+      @detail="detailOpen = true"
       @close="disableMonitor"
     />
 
-    <!-- 监控详情弹窗(由停靠面板「弹出为窗口」打开; 也可从「工具→远程监控」入口打开选择模式) -->
+    <!-- 监控详情弹窗(点击底部简版监控条打开; 也可从「工具→远程监控」入口打开选择模式) -->
     <MonitorDetailDialog v-model:show="detailOpen" :conn-id="connId" :session-id="groupId" :title="pane.title"/>
 
     <!-- 部署公钥到服务器(检查存在性/确认覆盖) -->

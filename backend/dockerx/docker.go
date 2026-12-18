@@ -215,8 +215,8 @@ func ParseInspect(out string) []model.DockerContainer {
 		list = append(list, model.DockerContainer{
 			ID: id, Name: name, Image: c.Config.Image,
 			State: c.State.Status, Status: describeStatus(c.State.Status, c.State.ExitCode, c.State.StartedAt, c.State.FinishedAt, now),
-			RunningFor: describeStatus(c.State.Status, c.State.ExitCode, c.State.StartedAt, c.State.FinishedAt, now),
-			Ports:     formatPorts(c.NetworkSettings.Ports),
+			RunningFor:    describeStatus(c.State.Status, c.State.ExitCode, c.State.StartedAt, c.State.FinishedAt, now),
+			Ports:         formatPorts(c.NetworkSettings.Ports),
 			RestartPolicy: policy, RestartCount: c.RestartCount, ExitCode: c.State.ExitCode,
 			CreatedAt: c.Created, Health: health, Command: strings.Join(cmdParts, " "),
 			Env: env, Mounts: mounts, Networks: networks,
@@ -363,6 +363,47 @@ func (d *Docker) ImageInspect(connID, ref string) (string, error) {
 		return out, errors.New("镜像详情读取失败: " + msg)
 	}
 	return out, nil
+}
+
+// ImageInspectRaw 返回镜像原始 inspect JSON 文本(供前端格式化后只读高亮展示)。
+func (d *Docker) ImageInspectRaw(connID, ref string) (string, error) {
+	if !imageRefPattern.MatchString(ref) {
+		return "", errors.New("非法的镜像标识: " + ref)
+	}
+	out, err := d.exec.ExecOutputChecked(connID, "docker image inspect "+shellQuote(ref)+" 2>&1")
+	if err != nil {
+		msg := strings.TrimSpace(out)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return out, errors.New("镜像原始详情读取失败: " + msg)
+	}
+	return out, nil
+}
+
+// ContainerInspect 返回容器原始 inspect JSON 文本(供前端格式化后只读高亮展示)。
+func (d *Docker) ContainerInspect(connID, id string) (string, error) {
+	if err := ValidateContainer(id); err != nil {
+		return "", err
+	}
+	out, err := d.exec.ExecOutputChecked(connID, "docker inspect "+shellQuote(id)+" 2>&1")
+	if err != nil {
+		msg := strings.TrimSpace(out)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return out, errors.New("容器原始详情读取失败: " + msg)
+	}
+	return out, nil
+}
+
+// ValidateShell 校验交互式 exec 使用的 shell(常见登录 shell 白名单)。
+func ValidateShell(shell string) error {
+	switch strings.TrimSpace(shell) {
+	case "/bin/sh", "/bin/bash", "/bin/ash", "/bin/zsh", "/bin/dash", "sh", "bash", "ash", "zsh":
+		return nil
+	}
+	return errors.New("不支持的 shell: " + shell)
 }
 
 // RemoveImage 删除镜像(前端已二次确认); 使用中/不存在时返回 docker 原始报错。

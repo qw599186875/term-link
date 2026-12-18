@@ -183,6 +183,8 @@ function onUp() {
 /** 标题栏按下: 拖动窗口位置 */
 function startDrag(e: PointerEvent) {
   if ((e.target as HTMLElement)?.closest('button')) return
+  // 阻止标题栏按下时的默认文本选择/指针行为
+  e.preventDefault()
   dir.x = 0
   dir.y = 0
   begin('move', e)
@@ -284,9 +286,13 @@ function close() {
           @pointerdown.stop="startResize($event, h.dx, h.dy)"
         />
       </template>
-    </div>
 
-    <!-- 交互遮罩: 拖动/缩放期间接管指针事件, 避免输入框/iframe 吞事件 -->
-    <div v-if="interacting" class="fixed inset-0 z-[10000]" :style="{cursor}"/>
+      <!-- 交互遮罩: 拖动/缩放期间接管指针事件, 避免输入框/iframe 吞事件。
+           必须留在根节点内(经 Teleport 挂到 body): NModal 仅渲染 slot 的第一个子节点,
+           若作为 n-modal 的第二个根节点会在 interacting=true 时让整个弹窗被丢弃。 -->
+      <Teleport to="body">
+        <div v-if="interacting" class="fixed inset-0 z-[10000]" :style="{cursor}"/>
+      </Teleport>
+    </div>
   </n-modal>
 </template>

@@ -34,7 +34,29 @@ const (
 
 	// MqMessage 消息队列订阅收到新消息(负载 model.MqMessage)。
 	MqMessage = "mq-message"
+
+	// DockerExecData / DockerExecExit 容器交互终端(docker exec -it)输出与退出。
+	DockerExecData = "docker-exec-data"
+	DockerExecExit = "docker-exec-exit"
+	// DockerLogData / DockerLogExit 容器实时日志(docker logs -f)输出与结束。
+	DockerLogData = "docker-log-data"
+	DockerLogExit = "docker-log-exit"
 )
+
+// DockerStreamDataPayload docker exec/logs 流式输出负载(Data 序列化为 base64)。
+type DockerStreamDataPayload struct {
+	SessionID string `json:"sessionId"`
+	Data      []byte `json:"data"`
+}
+
+// DockerStreamExitPayload docker exec/logs 会话结束负载。
+// Status: exited(正常结束/有退出码) | error(异常) | closed(主动停止)
+type DockerStreamExitPayload struct {
+	SessionID string `json:"sessionId"`
+	Status    string `json:"status"`
+	ExitCode  int    `json:"exitCode,omitempty"`
+	Message   string `json:"message,omitempty"`
+}
 
 // SshStatusPayload ssh-status 负载。
 type SshStatusPayload struct {

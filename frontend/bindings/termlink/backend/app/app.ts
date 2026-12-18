@@ -268,6 +268,13 @@ export function DockerAction(connectionID: string, action: string, containerID: 
 }
 
 /**
+ * DockerContainerInspect 查看容器原始 inspect JSON 文本(只读, 前端格式化高亮展示)。
+ */
+export function DockerContainerInspect(connectionID: string, containerID: string): $CancellablePromise<string> {
+    return $Call.ByID(730401236, connectionID, containerID);
+}
+
+/**
  * DockerExec 在容器内执行命令(前端已二次确认; 默认 30s 超时, stdout/stderr 合并返回)。
  */
 export function DockerExec(connectionID: string, containerID: string, shell: string, command: string, timeoutSec: number): $CancellablePromise<model$0.DockerExecResult | null> {
@@ -277,10 +284,46 @@ export function DockerExec(connectionID: string, containerID: string, shell: str
 }
 
 /**
+ * DockerExecClose 关闭容器交互终端(幂等)。
+ */
+export function DockerExecClose(sessionID: string): $CancellablePromise<void> {
+    return $Call.ByID(1072849464, sessionID);
+}
+
+/**
+ * DockerExecOpen 打开容器交互终端: 在已连接的 SSH 通道上执行 `docker exec -it`。
+ * 返回流会话 id, 输出经 docker-exec-data 事件推送, 输入走 DockerExecWrite。
+ */
+export function DockerExecOpen(connectionID: string, containerID: string, shell: string, cols: number, rows: number): $CancellablePromise<string> {
+    return $Call.ByID(1640221732, connectionID, containerID, shell, cols, rows);
+}
+
+/**
+ * DockerExecResize 调整容器交互终端尺寸(窗口变化时由前端调用)。
+ */
+export function DockerExecResize(sessionID: string, cols: number, rows: number): $CancellablePromise<void> {
+    return $Call.ByID(1281409372, sessionID, cols, rows);
+}
+
+/**
+ * DockerExecWrite 向容器交互终端写入输入(前端 base64 编码传入 []byte)。
+ */
+export function DockerExecWrite(sessionID: string, data: string): $CancellablePromise<void> {
+    return $Call.ByID(3702531283, sessionID, data);
+}
+
+/**
  * DockerImageInspect 查看镜像关键信息(只读文本)。
  */
 export function DockerImageInspect(connectionID: string, ref: string): $CancellablePromise<string> {
     return $Call.ByID(4227262518, connectionID, ref);
+}
+
+/**
+ * DockerImageInspectRaw 查看镜像原始 inspect JSON 文本(只读, 前端格式化高亮展示)。
+ */
+export function DockerImageInspectRaw(connectionID: string, ref: string): $CancellablePromise<string> {
+    return $Call.ByID(3854555392, connectionID, ref);
 }
 
 /**
@@ -306,6 +349,21 @@ export function DockerList(connectionID: string): $CancellablePromise<model$0.Do
  */
 export function DockerLogs(connectionID: string, containerID: string, tail: number): $CancellablePromise<string> {
     return $Call.ByID(433617790, connectionID, containerID, tail);
+}
+
+/**
+ * DockerLogsFollow 开始实时跟踪容器日志: `docker logs -f --tail N`。
+ * 返回流会话 id, 输出经 docker-log-data 事件持续推送; tail 默认 500(范围 1..5000)。
+ */
+export function DockerLogsFollow(connectionID: string, containerID: string, tail: number): $CancellablePromise<string> {
+    return $Call.ByID(2042172459, connectionID, containerID, tail);
+}
+
+/**
+ * DockerLogsStop 停止实时日志跟踪(幂等)。
+ */
+export function DockerLogsStop(sessionID: string): $CancellablePromise<void> {
+    return $Call.ByID(829830326, sessionID);
 }
 
 /**

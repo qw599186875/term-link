@@ -183,9 +183,9 @@ function interval(v: number) {
 
     <!-- 主标签页(名称不带数量) -->
     <div class="min-h-0 flex-1">
-      <NTabs v-model:value="currentTab" size="small" type="line" animated class="h-full">
+      <NTabs v-model:value="currentTab" size="small" type="line" class="monitor-tabs h-full">
         <NTabPane name="performance" tab="性能">
-          <div class="h-[calc(100%-46px)] min-h-[240px]">
+          <div class="flex min-h-0 flex-1 flex-col">
             <MonitorPerformanceTab
               :snap="snap"
               :history="history"
@@ -198,7 +198,7 @@ function interval(v: number) {
           </div>
         </NTabPane>
         <NTabPane name="process" tab="进程">
-          <div class="h-[calc(100%-46px)] min-h-[240px]">
+          <div class="flex min-h-0 flex-1 flex-col">
             <div v-if="hidden('processes')" class="py-10 text-center text-xs text-text-dim">该主机不提供进程信息(缺少 ps 命令、/proc 无读取权限或受限容器环境)</div>
             <ProcessTable
               v-else
@@ -214,7 +214,7 @@ function interval(v: number) {
           </div>
         </NTabPane>
         <NTabPane name="port" tab="端口">
-          <div class="h-[calc(100%-46px)] min-h-[240px]">
+          <div class="flex min-h-0 flex-1 flex-col">
             <MonitorPortsTab
               :ports="snap?.ports || []"
               :pins="tablePins.ports"
@@ -228,7 +228,7 @@ function interval(v: number) {
           </div>
         </NTabPane>
         <NTabPane name="disk" tab="磁盘">
-          <div class="h-[calc(100%-46px)] min-h-[240px]">
+          <div class="flex min-h-0 flex-1 flex-col">
             <MonitorDisksTab
               v-if="activeConn"
               :key="activeConn"
@@ -246,7 +246,7 @@ function interval(v: number) {
           </div>
         </NTabPane>
         <NTabPane name="nic" tab="网卡">
-          <div class="h-[calc(100%-46px)] min-h-[240px]">
+          <div class="flex min-h-0 flex-1 flex-col">
             <MonitorNicsTab
               :nics="snap?.nics || []"
               :pins="tablePins.nics"
@@ -260,7 +260,7 @@ function interval(v: number) {
           </div>
         </NTabPane>
         <NTabPane name="firewall" tab="防火墙">
-          <div class="h-[calc(100%-46px)] min-h-[240px]">
+          <div class="flex min-h-0 flex-1 flex-col">
             <MonitorFirewallTab
               v-if="activeConn"
               :key="activeConn"
@@ -278,7 +278,7 @@ function interval(v: number) {
           </div>
         </NTabPane>
         <NTabPane v-if="!hidden('services')" name="service" tab="服务">
-          <div v-if="activeConn" class="h-[calc(100%-46px)] min-h-[240px]">
+          <div v-if="activeConn" class="flex min-h-0 flex-1 flex-col">
             <ServiceTable
               :services="snap?.services || []"
               :conn-id="activeConn"
@@ -293,7 +293,7 @@ function interval(v: number) {
           </div>
         </NTabPane>
         <NTabPane name="docker" tab="Docker">
-          <div class="h-[calc(100%-46px)] min-h-[240px]">
+          <div class="flex min-h-0 flex-1 flex-col">
             <DockerTable
               v-if="activeConn"
               :key="activeConn"
@@ -304,7 +304,7 @@ function interval(v: number) {
           </div>
         </NTabPane>
         <NTabPane name="system" tab="系统信息">
-          <div class="h-[calc(100%-46px)] min-h-[240px]">
+          <div class="flex min-h-0 flex-1 flex-col">
             <MonitorSystemTab
               :snap="snap"
               :unavailable="unavailable"
@@ -319,3 +319,28 @@ function interval(v: number) {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 让 n-tabs 的内容区占满剩余高度, 各页签内部列表才能用 flex-1 + overflow-auto 正常滚动。
+   naive-ui 默认 .n-tabs-pane-wrapper 不参与 flex 伸缩, 会按内容撑高导致列表无法滚动。 */
+.monitor-tabs :deep(.n-tabs-nav) {
+  flex-shrink: 0;
+}
+
+.monitor-tabs :deep(.n-tabs-pane-wrapper) {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.monitor-tabs :deep(.n-tab-pane) {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 4px 0 0;
+}
+</style>

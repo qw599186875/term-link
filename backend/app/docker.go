@@ -47,6 +47,22 @@ func (a *App) DockerImageInspect(connectionID, ref string) (string, error) {
 	return dockerx.New(a.ssh).ImageInspect(connectionID, ref)
 }
 
+// DockerImageInspectRaw 查看镜像原始 inspect JSON 文本(只读, 前端格式化高亮展示)。
+func (a *App) DockerImageInspectRaw(connectionID, ref string) (string, error) {
+	if a.ssh == nil {
+		return "", errNoService
+	}
+	return dockerx.New(a.ssh).ImageInspectRaw(connectionID, ref)
+}
+
+// DockerContainerInspect 查看容器原始 inspect JSON 文本(只读, 前端格式化高亮展示)。
+func (a *App) DockerContainerInspect(connectionID, containerID string) (string, error) {
+	if a.ssh == nil {
+		return "", errNoService
+	}
+	return dockerx.New(a.ssh).ContainerInspect(connectionID, containerID)
+}
+
 // DockerRemoveImage 删除镜像(前端已二次确认)。
 func (a *App) DockerRemoveImage(connectionID, ref string) (string, error) {
 	if a.ssh == nil {

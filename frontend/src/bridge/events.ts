@@ -2,6 +2,8 @@ import {Events} from '@wailsio/runtime'
 import {EVT} from '@/types/events'
 import type {
   AuthInfoPayload,
+  DockerStreamDataPayload,
+  DockerStreamExitPayload,
   LocalTermDataPayload,
   LocalTermStatusPayload,
   MqMessagePayload,
@@ -44,3 +46,11 @@ export const onSerialStatus = (cb: (p: SerialStatusPayload) => void) =>
 export const onSftpEditStatus = (cb: (p: SftpEditSessionPayload) => void) =>
   on(EVT.sftpEditStatus, cb)
 export const onMqMessage = (cb: (p: MqMessagePayload) => void) => on(EVT.mqMessage, cb)
+export const onDockerExecData = (cb: (p: DockerStreamDataPayload) => void) =>
+  on(EVT.dockerExecData, cb)
+export const onDockerExecExit = (cb: (p: DockerStreamExitPayload) => void) =>
+  on(EVT.dockerExecExit, cb)
+export const onDockerLogData = (cb: (p: DockerStreamDataPayload) => void) =>
+  on(EVT.dockerLogData, cb)
+export const onDockerLogExit = (cb: (p: DockerStreamExitPayload) => void) =>
+  on(EVT.dockerLogExit, cb)

@@ -1,22 +1,29 @@
 <script lang="ts" setup>
 /**
  * 远端 Docker 运维页签(REQ-11):
- * - 子页签: 容器 / 镜像 / 命令;
+ * - 子页签: 容器 / 镜像 / 命令(交互终端);
  * - 容器: 状态筛选(全部/running/exited/created/paused/restarting)带计数、搜索、排序(名称/状态/重启策略/重启次数)、
- *   置顶(随会话持久化)、重启策略与健康状态展示、启停/重启/暂停/恢复(二次确认)、详情(env 敏感值打码)、日志;
- * - 镜像: 搜索、全部/悬空/使用中筛选带计数、详情(inspect)、删除(二次确认);
- * - 命令: 选择容器与 shell 执行命令(超时控制、快捷命令、输出与退出码), 执行前二次确认。
+ *   置顶(随会话持久化)、重启策略与健康状态展示、启停/重启/暂停/恢复(二次确认)、详情(env 敏感值打码)、原始 inspect、实时日志;
+ * - 镜像: 搜索、全部/悬空/使用中筛选带计数、详情、原始 inspect、删除(二次确认);
+ * - 命令: 通过后端 `docker exec -it` 打开真正的容器交互终端(xterm.js), 支持重连/断开/清屏;
+ * - 日志: `docker logs -f --tail 500` 实时跟踪, 持续追加输出并支持自动滚动/停止;
+ * - 原始 inspect: `docker inspect` / `docker image inspect` 原始 JSON 经格式化后以只读高亮编辑器展示。
  */
-import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {
-  Copy, Eye, Pause, Pin, Play, RefreshCw, RotateCw, ScrollText, Search, Square, Terminal, Trash2, X
+  Copy, Eye, FileJson, Pause, Pin, Play, RefreshCw, RotateCw, ScrollText, Search, Square, Terminal, Trash2, X
 } from 'lucide-vue-next'
 import {useDialog, useMessage} from 'naive-ui'
 import {
-  ClipboardSetText, DockerAction, DockerExec, DockerImageInspect, DockerImages, DockerList, DockerLogs, DockerRemoveImage
+  ClipboardSetText, DockerAction, DockerContainerInspect, DockerImageInspectRaw, DockerImages,
+  DockerList, DockerLogsFollow, DockerLogsStop, DockerRemoveImage, onDockerLogData, onDockerLogExit
 } from '@/bridge'
+import type {DockerStreamDataPayload, DockerStreamExitPayload} from '@/types/events'
+import {decodeBase64ToBytes} from '@/types/events'
 import {model} from '@/bridge/models'
 import ModalFrame from '@/components/common/ModalFrame.vue'
+import JsonCodeEditor from '@/components/data/common/JsonCodeEditor.vue'
+import DockerExecTerminal from './DockerExecTerminal.vue'
 
 const props = defineProps<{connId: string; pins?: string[]}>()
 const emit = defineEmits<{'toggle-pin': [key: string]}>()
@@ -202,30 +209,172 @@ async function copyText(text: string, tip: string) {
   }
 }
 
-/* ---- 容器日志 ---- */
+/* ======================== 原始 inspect(只读高亮 JSON) ======================== */
+const rawOpen = ref(false)
+const rawTitle = ref('')
+const rawText = ref('')
+const rawLoading = ref(false)
+const rawError = ref('')
+
+/** 将 docker inspect 原始输出整理为缩进 JSON; 解析失败时保留原文(如前置警告信息)。 */
+function prettyJson(raw: string): string {
+  const text = (raw || '').trim()
+  if (!text) return ''
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2)
+  } catch { /* 继续尝试跳过前导警告行 */ }
+  const candidates = [text.indexOf('['), text.indexOf('{')].filter((i) => i >= 0)
+  if (candidates.length) {
+    const idx = Math.min(...candidates)
+    try {
+      return JSON.stringify(JSON.parse(text.slice(idx)), null, 2)
+    } catch { /* 原样展示 */ }
+  }
+  return text
+}
+
+async function openRawContainerInspect(c: model.DockerContainer) {
+  rawTitle.value = `容器原始详情 (docker inspect) — ${c.name}`
+  rawText.value = ''
+  rawError.value = ''
+  rawOpen.value = true
+  rawLoading.value = true
+  try {
+    rawText.value = prettyJson(await DockerContainerInspect(props.connId, c.id)) || '(无输出)'
+  } catch (e) {
+    rawError.value = String(e)
+  } finally {
+    rawLoading.value = false
+  }
+}
+
+async function openRawImageInspect(im: model.DockerImage) {
+  rawTitle.value = `镜像原始详情 (docker image inspect) — ${imgName(im)}`
+  rawText.value = ''
+  rawError.value = ''
+  rawOpen.value = true
+  rawLoading.value = true
+  try {
+    rawText.value = prettyJson(await DockerImageInspectRaw(props.connId, im.id || imgName(im))) || '(无输出)'
+  } catch (e) {
+    rawError.value = String(e)
+  } finally {
+    rawLoading.value = false
+  }
+}
+
+/* ======================== 容器实时日志 (docker logs -f --tail 500) ======================== */
 const logOpen = ref(false)
 const logTitle = ref('')
 const logText = ref('')
 const logLoading = ref(false)
-let logContainer = ''
+const logFollowing = ref(false)
+const logStatus = ref('')
+const logAutoScroll = ref(true)
+const logEl = ref<HTMLPreElement | null>(null)
+/** 单条日志最大保留字符数(超出仅保留最近部分, 避免长时间跟踪占满内存) */
+const MAX_LOG_CHARS = 300 * 1024
+let logSession = ''
+let logDecoder: TextDecoder = new TextDecoder('utf-8')
+let logPending: DockerStreamDataPayload[] = []
+const logPendingExit = new Map<string, DockerStreamExitPayload>()
+const logOffs: (() => void)[] = []
 
-function openLogs(c: model.DockerContainer) {
-  logContainer = c.id
-  logTitle.value = `容器日志 — ${c.name}`
-  logText.value = ''
-  logOpen.value = true
-  void loadLogs()
+function scrollLogToBottom() {
+  const el = logEl.value
+  if (el) el.scrollTop = el.scrollHeight
 }
 
-async function loadLogs() {
-  if (!logContainer) return
-  logLoading.value = true
+function appendLogData(p: DockerStreamDataPayload) {
+  if (!p.data) return
   try {
-    logText.value = (await DockerLogs(props.connId, logContainer, 300)) || '(无输出)'
-  } catch (e) {
-    logText.value = String(e)
-  } finally {
+    // stream: true 保留跨分片的多字节字符(TS 旧版 DOM 类型未声明该选项, 断言后传入)
+    logText.value += (logDecoder as any).decode(decodeBase64ToBytes(p.data), {stream: true})
+  } catch { /* 忽略非法分片 */ }
+  if (logText.value.length > MAX_LOG_CHARS) {
+    logText.value = '...(较早日志已截断)\n' + logText.value.slice(-MAX_LOG_CHARS)
+  }
+  if (logAutoScroll.value) void nextTick(scrollLogToBottom)
+}
+
+function handleLogData(p: DockerStreamDataPayload) {
+  if (logSession && p.sessionId === logSession) {
+    appendLogData(p)
+    return
+  }
+  if (logLoading.value) logPending.push(p)
+}
+
+function applyLogExit(p: DockerStreamExitPayload) {
+  logSession = ''
+  logFollowing.value = false
+  if (p.status === 'closed') {
+    logStatus.value = p.message || '已停止跟踪'
+  } else if (p.status === 'error') {
+    logStatus.value = p.message || '日志跟踪异常结束'
+  } else {
+    const parts = ['日志流已结束']
+    if (p.exitCode) parts.push(`退出码 ${p.exitCode}`)
+    if (p.message) parts.push(p.message)
+    logStatus.value = parts.join(' · ')
+  }
+}
+
+function handleLogExit(p: DockerStreamExitPayload) {
+  if (logSession && p.sessionId === logSession) {
+    applyLogExit(p)
+    return
+  }
+  if (logLoading.value) logPendingExit.set(p.sessionId, p)
+}
+
+function stopLogs() {
+  if (!logSession) return
+  const sid = logSession
+  logSession = ''
+  logFollowing.value = false
+  logStatus.value = '已停止跟踪'
+  void DockerLogsStop(sid).catch(() => { /* 会话可能已结束 */ })
+}
+
+function closeLogs() {
+  stopLogs()
+  logOpen.value = false
+  logLoading.value = false
+  logPending = []
+  logPendingExit.clear()
+}
+
+async function openLogs(c: model.DockerContainer) {
+  closeLogs()
+  logTitle.value = `实时日志 (docker logs -f --tail 500) — ${c.name}`
+  logText.value = ''
+  logStatus.value = ''
+  logOpen.value = true
+  logLoading.value = true
+  logDecoder = new TextDecoder('utf-8')
+  try {
+    const sid = await DockerLogsFollow(props.connId, c.id, 500)
+    if (!logOpen.value) {
+      void DockerLogsStop(sid).catch(() => {})
+      return
+    }
+    logSession = sid
+    // 合并打开期间已到达的输出/结束事件(避免首屏日志丢失)
+    for (const p of logPending) if (p.sessionId === sid) appendLogData(p)
+    logPending = []
+    const ex = logPendingExit.get(sid)
+    if (ex) {
+      logPendingExit.delete(sid)
+      applyLogExit(ex)
+    } else {
+      logFollowing.value = true
+    }
     logLoading.value = false
+    if (logAutoScroll.value) void nextTick(scrollLogToBottom)
+  } catch (e) {
+    logLoading.value = false
+    logStatus.value = String(e)
   }
 }
 
@@ -291,24 +440,13 @@ async function loadImages() {
   }
 }
 
-/* ---- 镜像详情 ---- */
-const inspectOpen = ref(false)
-const inspectTitle = ref('')
-const inspectText = ref('')
-const inspectLoading = ref(false)
+/* ---- 镜像详情(概要 + 原始 inspect) ---- */
+const imgDetailOpen = ref(false)
+const imgDetailRow = ref<model.DockerImage | null>(null)
 
-async function openInspect(im: model.DockerImage) {
-  inspectTitle.value = `镜像详情 — ${imgName(im)}`
-  inspectText.value = ''
-  inspectOpen.value = true
-  inspectLoading.value = true
-  try {
-    inspectText.value = (await DockerImageInspect(props.connId, im.id || imgName(im))) || '(无输出)'
-  } catch (e) {
-    inspectText.value = String(e)
-  } finally {
-    inspectLoading.value = false
-  }
+function openImageDetail(im: model.DockerImage) {
+  imgDetailRow.value = im
+  imgDetailOpen.value = true
 }
 
 function removeImage(im: model.DockerImage) {
@@ -333,31 +471,16 @@ async function doRemoveImage(im: model.DockerImage) {
   }
 }
 
-/* ======================== 命令(exec) ======================== */
+/* ======================== 命令(交互终端 docker exec -it) ======================== */
 const execId = ref('')
 const execShell = ref('/bin/sh')
-const execCmd = ref('')
-const execTimeout = ref(30)
-const execRunning = ref(false)
-const execResult = ref<model.DockerExecResult | null>(null)
-const execError = ref('')
-
 const SHELLS = ['/bin/sh', '/bin/bash', '/bin/ash', '/bin/zsh']
-const QUICK_CMDS: {label: string; cmd: string}[] = [
-  {label: '系统版本', cmd: 'cat /etc/os-release'},
-  {label: '主机名', cmd: 'hostname'},
-  {label: '当前用户', cmd: 'id'},
-  {label: '目录列表', cmd: 'ls -la /'},
-  {label: '磁盘占用', cmd: 'df -h'},
-  {label: '环境变量', cmd: 'env'},
-  {label: '进程', cmd: 'ps aux'},
-  {label: '网络', cmd: 'ip addr 2>/dev/null || ifconfig'}
-]
 
 /** 命令页可选容器: 默认优先 running 容器 */
 const execTargets = computed(() =>
   containers.value.map((c) => ({value: c.id, label: `${c.name} (${c.state || '-'})`, state: c.state}))
 )
+const execTarget = computed(() => containers.value.find((c) => c.id === execId.value) || null)
 
 function ensureExecTarget() {
   if (execId.value && containers.value.some((c) => c.id === execId.value)) return
@@ -365,42 +488,10 @@ function ensureExecTarget() {
   execId.value = running?.id || containers.value[0]?.id || ''
 }
 
-function applyQuick(cmd: string) {
-  execCmd.value = cmd
-}
-
-function runExec() {
-  const target = containers.value.find((c) => c.id === execId.value)
-  if (!target) {
-    message.warning('请选择目标容器')
-    return
-  }
-  const cmd = execCmd.value.trim()
-  if (!cmd) {
-    message.warning('请输入要执行的命令')
-    return
-  }
-  const timeout = Math.min(60, Math.max(1, Number(execTimeout.value) || 30))
-  dialog.warning({
-    title: '在容器内执行命令',
-    content: `确认在容器「${target.name}」内以 ${execShell.value} 执行命令?\n${cmd}\n超时: ${timeout}s`,
-    positiveText: '执行',
-    negativeText: '取消',
-    onPositiveClick: () => doExec(target, cmd, timeout)
-  })
-}
-
-async function doExec(target: model.DockerContainer, cmd: string, timeoutSec: number) {
-  execRunning.value = true
-  execError.value = ''
-  try {
-    execResult.value = await DockerExec(props.connId, target.id, execShell.value, cmd, timeoutSec)
-  } catch (e) {
-    execError.value = String(e)
-    execResult.value = null
-  } finally {
-    execRunning.value = false
-  }
+/** 从容器行点「终端」: 选中该容器并切到命令子页签(自动进入交互终端) */
+function enterExec(c: model.DockerContainer) {
+  execId.value = c.id
+  void switchSub('exec')
 }
 
 /** 切换子页签: 切入命令页时补齐目标容器, 切入镜像页按需刷新。 */
@@ -425,10 +516,8 @@ function refreshCurrent() {
 watch(() => props.connId, () => {
   result.value = null
   imgResult.value = null
-  execResult.value = null
-  execError.value = ''
-  execError.value = ''
   execId.value = ''
+  closeLogs()
   void loadContainers()
   void loadImages()
 })
@@ -438,15 +527,20 @@ watch(containers, () => {
 })
 
 onMounted(() => {
+  logOffs.push(onDockerLogData(handleLogData))
+  logOffs.push(onDockerLogExit(handleLogExit))
   void loadContainers()
   void loadImages()
 })
 
-// 离开页签时关闭弹层(避免旧连接弹层残留)
+// 离开页签时关闭弹层/停止实时日志跟踪, 容器交互终端由子组件卸载自动断开
 onBeforeUnmount(() => {
-  logOpen.value = false
+  for (const off of logOffs) off()
+  logOffs.length = 0
+  closeLogs()
   detailOpen.value = false
-  inspectOpen.value = false
+  imgDetailOpen.value = false
+  rawOpen.value = false
 })
 </script>
 
@@ -480,7 +574,7 @@ onBeforeUnmount(() => {
     <!-- ======================== 容器子页签 ======================== -->
     <template v-if="subTab === 'containers'">
       <!-- 状态筛选 + 搜索 -->
-      <div class="mb-1.5 flex flex-wrap items-center gap-1">
+      <div class="mb-1.5 flex shrink-0 flex-wrap items-center gap-1">
         <button
           v-for="opt in stateOptions"
           :key="opt.key"
@@ -505,8 +599,8 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 错误/不可用兜底 -->
-      <div v-if="error" class="mb-1.5 rounded border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-danger">{{ error }}</div>
-      <div v-else-if="result && !result.available" class="mb-1.5 rounded border border-warn/40 bg-warn/10 px-2 py-1.5 text-[11px] text-warn">
+      <div v-if="error" class="mb-1.5 shrink-0 rounded border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-danger">{{ error }}</div>
+      <div v-else-if="result && !result.available" class="mb-1.5 shrink-0 rounded border border-warn/40 bg-warn/10 px-2 py-1.5 text-[11px] text-warn">
         {{ result.message || '远端 Docker 不可用' }}
         <span class="text-text-dim">(如需管理容器, 可在会话中启用 sudo 提权并勾选「监控」)</span>
       </div>
@@ -529,7 +623,7 @@ onBeforeUnmount(() => {
         <span class="w-[104px] shrink-0 cursor-pointer text-center hover:text-text-main" @click="toggleSort('restartPolicy')">重启策略 {{ sortIcon('restartPolicy') }}</span>
         <span class="w-12 shrink-0 cursor-pointer text-right hover:text-text-main" @click="toggleSort('restartCount')">重启 {{ sortIcon('restartCount') }}</span>
         <span class="w-[112px] shrink-0 truncate">运行信息</span>
-        <span class="w-[248px] shrink-0 text-center">操作</span>
+        <span class="w-[264px] shrink-0 text-center">操作</span>
       </div>
 
       <!-- 容器行 -->
@@ -555,7 +649,7 @@ onBeforeUnmount(() => {
           <span class="w-[104px] shrink-0 truncate text-center text-text-sub" :title="`重启策略: ${c.restartPolicy || '-'}`">{{ c.restartPolicy || '-' }}</span>
           <span class="w-12 shrink-0 text-right font-mono" :class="(c.restartCount || 0) > 0 ? 'text-warn' : 'text-text-dim'">{{ c.restartCount || 0 }}</span>
           <span class="w-[112px] shrink-0 truncate text-text-dim" :title="`${c.status || '-'} · 端口 ${c.ports || '-'}`">{{ c.status || '-' }}</span>
-          <span class="flex w-[248px] shrink-0 items-center justify-center gap-0.5">
+          <span class="flex w-[264px] shrink-0 items-center justify-center gap-0.5">
             <button
               v-if="c.state !== 'running' && c.state !== 'paused'"
               class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[10px] text-primary hover:bg-primary/10 disabled:opacity-40"
@@ -597,13 +691,13 @@ onBeforeUnmount(() => {
             ><Eye :size="10"/>详情</button>
             <button
               class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/5 hover:text-text-main"
-              title="查看最近 300 行日志"
+              title="实时跟踪日志(docker logs -f --tail 500)"
               @click="openLogs(c)"
             ><ScrollText :size="10"/></button>
             <button
               class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/5 hover:text-text-main"
-              title="在容器内执行命令"
-              @click="execId = c.id; switchSub('exec')"
+              title="进入容器终端(docker exec -it)"
+              @click="enterExec(c)"
             ><Terminal :size="10"/></button>
           </span>
         </div>
@@ -615,7 +709,7 @@ onBeforeUnmount(() => {
 
     <!-- ======================== 镜像子页签 ======================== -->
     <template v-else-if="subTab === 'images'">
-      <div class="mb-1.5 flex flex-wrap items-center gap-1">
+      <div class="mb-1.5 flex shrink-0 flex-wrap items-center gap-1">
         <button
           v-for="opt in imgOptions"
           :key="opt.key"
@@ -637,8 +731,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="imgError" class="mb-1.5 rounded border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-danger">{{ imgError }}</div>
-      <div v-else-if="imgResult && !imgResult.available" class="mb-1.5 rounded border border-warn/40 bg-warn/10 px-2 py-1.5 text-[11px] text-warn">
+      <div v-if="imgError" class="mb-1.5 shrink-0 rounded border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-danger">{{ imgError }}</div>
+      <div v-else-if="imgResult && !imgResult.available" class="mb-1.5 shrink-0 rounded border border-warn/40 bg-warn/10 px-2 py-1.5 text-[11px] text-warn">
         {{ imgResult.message || '镜像列表不可用' }}
       </div>
 
@@ -679,8 +773,8 @@ onBeforeUnmount(() => {
           <span class="flex w-[104px] shrink-0 items-center justify-center gap-0.5">
             <button
               class="flex h-5 items-center gap-0.5 rounded px-1 text-[10px] text-text-sub hover:bg-white/5 hover:text-text-main"
-              title="查看镜像详情(docker image inspect)"
-              @click="openInspect(im)"
+              title="查看镜像详情"
+              @click="openImageDetail(im)"
             ><Eye :size="10"/>详情</button>
             <button
               class="flex h-5 items-center gap-0.5 rounded px-1 text-[10px] text-danger hover:bg-danger/10"
@@ -695,7 +789,7 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <!-- ======================== 命令(exec)子页签 ======================== -->
+    <!-- ======================== 命令(交互终端)子页签 ======================== -->
     <template v-else>
       <div class="mb-1.5 flex shrink-0 flex-wrap items-center gap-1.5">
         <span class="text-[10px] text-text-dim">目标容器</span>
@@ -712,85 +806,24 @@ onBeforeUnmount(() => {
         >
           <option v-for="s in SHELLS" :key="s" :value="s">{{ s }}</option>
         </select>
-        <span class="text-[10px] text-text-dim">超时(秒)</span>
-        <input
-          v-model.number="execTimeout"
-          type="number"
-          min="1"
-          max="60"
-          class="h-[24px] w-14 rounded border border-line bg-canvas px-1.5 text-[11px] text-text-main outline-none"
-        >
-        <button
-          class="ml-auto flex items-center gap-1 rounded border border-primary/50 bg-primary/15 px-2 py-0.5 text-[11px] text-primary hover:bg-primary/25 disabled:opacity-40"
-          :disabled="execRunning || !execTargets.length"
-          title="在所选容器内执行命令(确认)"
-          @click="runExec"
-        ><Terminal :size="11"/> 执行命令</button>
+        <span class="text-[10px] text-text-dim">切换容器/Shell 会重新进入终端</span>
       </div>
 
       <div v-if="!execTargets.length" class="rounded border border-warn/40 bg-warn/10 px-2 py-1.5 text-[11px] text-warn">
         暂无可选容器(请确认远端 Docker 可用且容器列表已加载)
       </div>
-
-      <!-- 快捷命令 -->
-      <div class="mb-1.5 flex shrink-0 flex-wrap items-center gap-1">
-        <span class="text-[10px] text-text-dim">快捷命令</span>
-        <button
-          v-for="q in QUICK_CMDS"
-          :key="q.label"
-          class="rounded border border-line bg-raised/40 px-1.5 py-0.5 text-[10px] text-text-sub transition hover:border-primary/40 hover:text-primary"
-          :title="q.cmd"
-          @click="applyQuick(q.cmd)"
-        >{{ q.label }}</button>
-      </div>
-
-      <!-- 命令输入 -->
-      <div class="mb-1.5 flex shrink-0 items-center gap-1.5">
-        <span class="shrink-0 font-mono text-[11px] text-text-dim">$</span>
-        <input
-          v-model="execCmd"
-          class="h-[26px] min-w-0 flex-1 rounded border border-line bg-canvas px-2 font-mono text-[11px] text-text-main outline-none placeholder:text-text-dim focus:border-primary/50"
-          placeholder="输入在容器内执行的命令(如 nginx -t / cat /etc/hosts)，回车执行"
-          @keydown.enter="runExec"
-        >
-        <button
-          class="flex h-[26px] shrink-0 items-center gap-1 rounded border border-line px-2 text-[10px] text-text-sub hover:bg-white/5 hover:text-text-main"
-          :disabled="execRunning || !execCmd.trim()"
-          title="清空命令与输出"
-          @click="execCmd = ''; execResult = null; execError = ''"
-        ><X :size="10"/> 清空</button>
-      </div>
-
-      <!-- 输出 -->
-      <div class="flex min-h-0 flex-1 flex-col rounded border border-line bg-canvas">
-        <div class="flex shrink-0 items-center gap-2 border-b border-line/60 px-2 py-1 text-[10px] text-text-dim">
-          <span class="font-semibold text-text-sub">执行输出</span>
-          <template v-if="execResult">
-            <span :class="execResult.exitCode === 0 ? 'text-success' : 'text-danger'">退出码 {{ execResult.exitCode }}</span>
-            <span v-if="execResult.timedOut" class="rounded bg-warn/15 px-1 text-warn">执行超时, 已强制结束</span>
-          </template>
-          <span v-else-if="execRunning" class="flex items-center gap-1 text-primary">
-            <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-primary"/> 执行中…
-          </span>
-          <span v-else>尚未执行</span>
-          <button
-            v-if="execResult?.output"
-            class="ml-auto flex items-center gap-0.5 rounded px-1 py-0.5 text-text-sub hover:bg-white/5 hover:text-text-main"
-            title="复制输出"
-            @click="copyText(execResult.output, '命令输出已复制')"
-          ><Copy :size="10"/> 复制输出</button>
-        </div>
-        <div v-if="execError" class="m-2 rounded border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-danger">{{ execError }}</div>
-        <pre
-          v-else
-          class="min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap break-all p-2 font-mono text-[11px] leading-4 text-text-2"
-        >{{ execResult ? (execResult.output || '(无输出)') : (execRunning ? '' : '选择容器并输入命令后, 点击「执行命令」查看输出; 执行前会二次确认。') }}</pre>
-      </div>
-      <div class="mt-1 shrink-0 text-[10px] text-text-dim">
-        说明: 通过 docker exec 在该容器内执行, stdout/stderr 合并输出; 单次输出上限约 200KB, 超时范围 1~60 秒。
-      </div>
+      <DockerExecTerminal
+        v-else-if="execId"
+        :key="connId"
+        class="min-h-0 flex-1"
+        :conn-id="connId"
+        :container-id="execId"
+        :shell="execShell"
+        :container-name="execTarget?.name || ''"
+      />
     </template>
 
+    <!-- ======================== 弹窗区 ======================== -->
     <!-- 容器详情弹层(可拖动) -->
     <ModalFrame v-model:show="detailOpen" :title="`容器详情 — ${detailRow?.name || ''}`" :width="680" max-height="82vh">
       <div v-if="detailRow" class="space-y-1.5 text-[11px]">
@@ -836,6 +869,12 @@ onBeforeUnmount(() => {
       <template #footer>
         <button
           v-if="detailRow"
+          class="flex items-center gap-1 rounded border border-primary/50 bg-primary/10 px-2 py-1 text-[11px] text-primary hover:bg-primary/20"
+          title="执行 docker inspect 查看完整原始 JSON(格式化+只读高亮)"
+          @click="openRawContainerInspect(detailRow)"
+        ><FileJson :size="11"/> 原始 inspect</button>
+        <button
+          v-if="detailRow"
           class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main"
           @click="copyText(JSON.stringify(detailRow, null, 2), '容器信息已复制')"
         ><Copy :size="11"/> 复制信息</button>
@@ -845,35 +884,85 @@ onBeforeUnmount(() => {
       </template>
     </ModalFrame>
 
-    <!-- 日志弹层(可拖动) -->
-    <ModalFrame v-model:show="logOpen" :title="logTitle" :width="820" max-height="62vh">
-      <div class="flex items-center gap-2 pb-1.5">
-        <span class="text-[10px] text-text-dim">最近 300 行(含 stderr)</span>
-        <button
-          class="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-text-sub hover:bg-white/5 hover:text-text-main"
-          :disabled="logLoading"
-          @click="loadLogs"
-        ><RefreshCw :size="10" :class="logLoading ? 'animate-spin' : ''"/> 刷新</button>
+    <!-- 镜像详情弹层(概要 + 原始 inspect) -->
+    <ModalFrame v-model:show="imgDetailOpen" :title="`镜像详情 — ${imgDetailRow ? imgName(imgDetailRow) : ''}`" :width="600" max-height="70vh">
+      <div v-if="imgDetailRow" class="space-y-1.5 text-[11px]">
+        <div class="flex gap-2"><span class="w-[76px] shrink-0 text-text-dim">名称</span><span class="min-w-0 flex-1 break-all text-text-main">{{ imgName(imgDetailRow) }}</span></div>
+        <div class="flex gap-2"><span class="w-[76px] shrink-0 text-text-dim">镜像 ID</span><span class="min-w-0 flex-1 break-all font-mono text-text-sub">{{ imgDetailRow.id || '-' }}</span></div>
+        <div class="flex gap-2"><span class="w-[76px] shrink-0 text-text-dim">大小</span><span class="min-w-0 flex-1 text-text-sub">{{ imgDetailRow.size || '-' }}</span></div>
+        <div class="flex gap-2"><span class="w-[76px] shrink-0 text-text-dim">创建时间</span><span class="min-w-0 flex-1 text-text-sub">{{ imgDetailRow.createdAt || '-' }}</span></div>
+        <div class="flex gap-2"><span class="w-[76px] shrink-0 text-text-dim">状态</span><span class="min-w-0 flex-1">
+          <span v-if="imgDetailRow.dangling" class="rounded bg-warn/15 px-1 text-[10px] text-warn">悬空</span>
+          <span v-else class="rounded bg-success/15 px-1 text-[10px] text-success">正常</span>
+          <span v-if="imgDetailRow.used" class="ml-1 rounded bg-primary/15 px-1 text-[10px] text-primary">使用中</span>
+        </span></div>
+        <div class="flex gap-2"><span class="w-[76px] shrink-0 text-text-dim">使用容器</span><span class="min-w-0 flex-1 break-all text-text-sub">{{ imgDetailRow.usedBy || '-' }}</span></div>
       </div>
-      <pre class="max-h-[48vh] select-text overflow-auto whitespace-pre-wrap break-all rounded border border-line bg-canvas p-2 font-mono text-[11px] leading-4 text-text-2">{{ logText || (logLoading ? '读取中…' : '(无输出)') }}</pre>
       <template #footer>
-        <button class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main" @click="copyText(logText, '日志已复制')">
-          <Copy :size="11"/> 复制日志
-        </button>
-        <button class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main" @click="logOpen = false">
+        <button
+          v-if="imgDetailRow"
+          class="flex items-center gap-1 rounded border border-primary/50 bg-primary/10 px-2 py-1 text-[11px] text-primary hover:bg-primary/20"
+          title="执行 docker image inspect 查看完整原始 JSON(格式化+只读高亮)"
+          @click="openRawImageInspect(imgDetailRow)"
+        ><FileJson :size="11"/> 原始 inspect</button>
+        <button
+          v-if="imgDetailRow"
+          class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main"
+          @click="copyText(JSON.stringify(imgDetailRow, null, 2), '镜像信息已复制')"
+        ><Copy :size="11"/> 复制信息</button>
+        <button class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main" @click="imgDetailOpen = false">
           <X :size="11"/> 关闭
         </button>
       </template>
     </ModalFrame>
 
-    <!-- 镜像详情弹层(可拖动) -->
-    <ModalFrame v-model:show="inspectOpen" :title="inspectTitle" :width="760" max-height="78vh">
-      <pre class="max-h-[58vh] select-text overflow-auto whitespace-pre-wrap break-all rounded border border-line bg-canvas p-2 font-mono text-[11px] leading-4 text-text-2">{{ inspectLoading ? '读取中…' : (inspectText || '(无输出)') }}</pre>
+    <!-- 原始 inspect 弹层(格式化的只读高亮 JSON, 复用内置 CodeMirror 编辑器) -->
+    <ModalFrame v-model:show="rawOpen" :title="rawTitle" :width="920" max-height="88vh">
+      <div v-if="rawError" class="rounded border border-danger/40 bg-danger/10 px-2 py-2 text-[11px] text-danger">{{ rawError }}</div>
+      <div v-else-if="rawLoading" class="py-16 text-center text-xs text-text-dim">正在读取 docker inspect 数据…</div>
+      <div v-else class="h-[60vh] min-h-[260px] overflow-hidden rounded border border-line bg-canvas">
+        <JsonCodeEditor :model-value="rawText" readonly :font-size="12"/>
+      </div>
       <template #footer>
-        <button class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main" @click="copyText(inspectText, '镜像信息已复制')">
-          <Copy :size="11"/> 复制
+        <span v-if="!rawError && !rawLoading" class="mr-auto text-[10px] text-text-dim">已格式化 · 只读(可选中复制)</span>
+        <button
+          v-if="!rawError && !rawLoading"
+          class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main"
+          @click="copyText(rawText, 'inspect JSON 已复制')"
+        ><Copy :size="11"/> 复制 JSON</button>
+        <button class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main" @click="rawOpen = false">
+          <X :size="11"/> 关闭
         </button>
-        <button class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main" @click="inspectOpen = false">
+      </template>
+    </ModalFrame>
+
+    <!-- 实时日志弹层(可拖动; docker logs -f --tail 500) -->
+    <ModalFrame :show="logOpen" :title="logTitle" :width="860" max-height="76vh" @update:show="(v: boolean) => { if (!v) closeLogs() }">
+      <div class="mb-1.5 flex flex-wrap items-center gap-2 text-[10px] text-text-dim">
+        <span class="flex items-center gap-1">
+          <span v-if="logFollowing" class="h-1.5 w-1.5 animate-pulse rounded-full bg-success"/>
+          <span :class="logFollowing ? 'text-success' : ''">{{ logFollowing ? '实时跟踪中 (docker logs -f --tail 500)' : (logStatus || (logLoading ? '正在连接日志流…' : '未跟踪')) }}</span>
+        </span>
+        <label class="ml-auto flex cursor-pointer items-center gap-1">
+          <input v-model="logAutoScroll" type="checkbox" class="accent-[var(--tl-primary)]"/> 自动滚动到底部
+        </label>
+        <button
+          v-if="logFollowing"
+          class="flex items-center gap-0.5 rounded border border-line px-1.5 py-0.5 text-text-sub hover:bg-white/5 hover:text-text-main"
+          title="停止实时日志跟踪"
+          @click="stopLogs"
+        ><Square :size="9"/> 停止跟踪</button>
+      </div>
+      <pre
+        ref="logEl"
+        class="h-[54vh] select-text overflow-auto whitespace-pre-wrap break-all rounded border border-line bg-canvas p-2 font-mono text-[11px] leading-4 text-text-2"
+      >{{ logText || (logLoading ? '正在读取日志…' : (logFollowing ? '等待日志输出…' : '(无输出)')) }}</pre>
+      <template #footer>
+        <span v-if="logText.length >= MAX_LOG_CHARS" class="mr-auto text-[10px] text-warn">日志过长仅保留最近内容</span>
+        <button class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main" @click="copyText(logText, '日志已复制')">
+          <Copy :size="11"/> 复制日志
+        </button>
+        <button class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main" @click="closeLogs">
           <X :size="11"/> 关闭
         </button>
       </template>

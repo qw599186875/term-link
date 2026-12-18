@@ -566,6 +566,21 @@ func (m *ConnManager) Resize(connID string, cols, rows int) error {
 	return h.sess.WindowChange(rows, cols)
 }
 
+// Client 返回已连接的底层 SSH 客户端, 供 docker exec/logs 流式会话复用同一连接。
+// 不暴露给前端, 调用方只应在已连接状态下创建临时 session channel。
+func (m *ConnManager) Client(connID string) (*ssh.Client, error) {
+	h := m.get(connID)
+	if h == nil {
+		return nil, errors.New("sshx: 连接不存在")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.client == nil {
+		return nil, errors.New("sshx: 尚未建立连接")
+	}
+	return h.client, nil
+}
+
 // Disconnect 主动关闭连接, 复用统一断线收尾(停止保活/关闭 client/移除 handle/发事件)。
 func (m *ConnManager) Disconnect(connID string) {
 	h := m.get(connID)
