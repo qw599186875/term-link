@@ -107,7 +107,7 @@ async function save() {
   const s = new model.AppSettings({...draft.value})
   s.keepAliveSecs = Math.max(5, Math.min(3600, Number(s.keepAliveSecs || 30)))
   s.fontSize = Math.max(10, Math.min(24, Number(s.fontSize || 14)))
-  s.monitorInterval = Math.max(1, Math.min(60, Number(s.monitorInterval || 5)))
+  s.monitorInterval = Math.max(1, Math.min(60, Number(s.monitorInterval || 10)))
   s.cpuAlertThreshold = Math.max(1, Math.min(100, Number(s.cpuAlertThreshold || 80)))
   s.memoryAlertThreshold = Math.max(1, Math.min(100, Number(s.memoryAlertThreshold || 85)))
   // 远程编辑: 自动保存延迟 500-5000ms, 编辑上限按 MB 取整后转回字节(1-20MB)。

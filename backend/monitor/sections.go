@@ -567,7 +567,23 @@ func collectFirewallPart(m *Monitor, connID string, snap *model.MonitorSnapshot,
 		}
 		return out
 	}
-	collectFirewall(soft, snap, mark)
+	collectFirewall(soft, snap, mark, "")
+}
+
+// SampleFirewall 按指定类型采集防火墙段(kind 为空时自动探测, 优先 firewalld)。
+// 供前端「防火墙类型切换」使用: 不复用通用段缓存, 由前端按轮询节奏/手动刷新驱动。
+func (m *Monitor) SampleFirewall(connID, kind string) (*model.MonitorSnapshot, error) {
+	snap := &model.MonitorSnapshot{Timestamp: time.Now().UTC().Format(time.RFC3339)}
+	mark := newMark(snap, map[string]bool{})
+	soft := func(cmd string) string {
+		out, err := m.run(connID, cmd)
+		if err != nil {
+			return ""
+		}
+		return out
+	}
+	collectFirewall(soft, snap, mark, kind)
+	return snap, nil
 }
 
 // collectSystem 采集系统基本信息。

@@ -42,6 +42,15 @@ func (a *App) MonitorSample(sessionID string, connectionID string, sections []st
 	return monitor.New(a.ssh).Sample(sessionID, connectionID, sections, force)
 }
 
+// MonitorFirewallSample 按指定类型采集防火墙段(kind 为空自动探测, 优先 firewalld)。
+// 供前端防火墙页的类型切换使用; 返回快照结构与 MonitorSample 一致, 前端按 firewall 段合并。
+func (a *App) MonitorFirewallSample(connectionID, kind string) (*model.MonitorSnapshot, error) {
+	if a.ssh == nil {
+		return nil, errNoService
+	}
+	return monitor.New(a.ssh).SampleFirewall(connectionID, kind)
+}
+
 // MonitorServiceAction 对远端 systemd 服务执行运维动作(通常需 root)。
 // 支持: start/stop/restart/reload(运行控制), enable/disable(开机自启开关), status(查看状态文本)。
 // status 返回原始 systemctl status 输出, 供前端弹层等宽展示。

@@ -202,3 +202,66 @@ FAN1             | 3000.000   | RPM        | ok`)
 		t.Fatalf("IPMI 传感器解析错误: %+v", sensors)
 	}
 }
+
+// fakeFirewallSoft 按完整命令匹配返回预设输出(未配置的命令返回空串)。
+func fakeFirewallSoft(m map[string]string) func(string) string {
+	return func(cmd string) string { return m[cmd] }
+}
+
+func TestCollectFirewallPriorityAndSwitch(t *testing.T) {
+	const zoneOut = "public (active)\n  target: default\n  interfaces: eth0\n  services: ssh dhcpv6-client\n"
+	const iptOut = "-P INPUT ACCEPT\n-P FORWARD ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT\n"
+	base := map[string]string{
+		"command -v firewall-cmd 2>/dev/null":         "/usr/bin/firewall-cmd",
+		"command -v iptables 2>/dev/null":             "/usr/sbin/iptables",
+		"firewall-cmd --state 2>&1":                   "Authorization failed\n",
+		"systemctl is-active firewalld 2>/dev/null":   "active\n",
+		"firewall-cmd --get-default-zone 2>/dev/null": "public\n",
+		"firewall-cmd --query-panic 2>/dev/null":      "no\n",
+		"firewall-cmd --list-all-zones 2>/dev/null":   zoneOut,
+		"iptables -S 2>/dev/null":                     iptOut,
+	}
+	collect := func(prefer string, m map[string]string) model.FirewallInfo {
+		snap := &model.MonitorSnapshot{}
+		collectFirewall(fakeFirewallSoft(m), snap, newMark(snap, map[string]bool{}), prefer)
+		return snap.Firewall
+	}
+
+	// 1) 自动模式: firewall-cmd --state 因权限失败但 systemd 显示 active, 仍应优先 firewalld
+	fw := collect("", base)
+	if fw.Type != "firewalld" || !fw.Running || fw.DefaultZone != "public" || len(fw.Zones) != 1 {
+		t.Fatalf("自动探测应优先 firewalld: %+v", fw)
+	}
+	if len(fw.Available) != 2 || fw.Available[0] != "firewalld" || fw.Available[1] != "iptables" {
+		t.Fatalf("available 应含已安装类型(优先 firewalld): %+v", fw.Available)
+	}
+
+	// 2) 指定类型: 强制切换为 iptables 查看
+	fw = collect("iptables", base)
+	if fw.Type != "iptables" || len(fw.Rules) == 0 {
+		t.Fatalf("切换 iptables 后应返回 iptables 规则: %+v", fw)
+	}
+	if len(fw.Available) != 2 {
+		t.Fatalf("切换后 available 应保留: %+v", fw.Available)
+	}
+
+	// 3) firewalld 未运行: 自动回退 iptables; 强制 firewalld 则读取离线永久配置
+	offline := map[string]string{
+		"command -v firewall-cmd 2>/dev/null":                 "/usr/bin/firewall-cmd",
+		"command -v iptables 2>/dev/null":                     "/usr/sbin/iptables",
+		"firewall-cmd --state 2>&1":                           "not running\n",
+		"systemctl is-active firewalld 2>/dev/null":           "inactive\n",
+		"iptables -S 2>/dev/null":                             iptOut,
+		"command -v firewall-offline-cmd 2>/dev/null":         "/usr/bin/firewall-offline-cmd",
+		"firewall-offline-cmd --list-all-zones 2>/dev/null":   zoneOut,
+		"firewall-offline-cmd --get-default-zone 2>/dev/null": "public\n",
+	}
+	fw = collect("", offline)
+	if fw.Type != "iptables" {
+		t.Fatalf("firewalld 未运行时自动模式应回退 iptables: %+v", fw)
+	}
+	fw = collect("firewalld", offline)
+	if fw.Type != "firewalld" || fw.Running || len(fw.Zones) != 1 || !strings.Contains(fw.Message, "离线") {
+		t.Fatalf("强制 firewalld 未运行时应展示离线配置: %+v", fw)
+	}
+}

@@ -169,6 +169,14 @@ func (s *Store) loadAll() {
 	if _, err := s.loadNamed(SettingsFile, &s.settings); err != nil {
 		s.settings = model.DefaultAppSettings()
 	}
+	// 旧版本默认采集间隔为 5s, 升级后默认 10s(仅用户未主动改过时上调, 且只迁移一次)。
+	if !s.settings.MonitorIntervalMigrated {
+		if s.settings.MonitorInterval == 0 || s.settings.MonitorInterval == 5 {
+			s.settings.MonitorInterval = 10
+		}
+		s.settings.MonitorIntervalMigrated = true
+		_ = s.saveNamed(SettingsFile, s.settings)
+	}
 	// 终端高亮内置规则平滑升级: 补齐新增类别, 未被改动过的旧默认模式换成新版。
 	if migrateTerminalHighlights(&s.settings) {
 		_ = s.saveNamed(SettingsFile, s.settings)

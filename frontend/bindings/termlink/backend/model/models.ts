@@ -31,6 +31,11 @@ export class AppSettings {
      */
     "sftpEditorMaxBytes": number;
     "monitorInterval": number;
+
+    /**
+     * MonitorIntervalMigrated 标记采集间隔已完成「旧默认 5s → 新默认 10s」一次性迁移。
+     */
+    "monitorIntervalMigrated"?: boolean;
     "cpuAlertThreshold": number;
     "memoryAlertThreshold": number;
     "x11Enabled": boolean;
@@ -188,14 +193,14 @@ export class AppSettings {
      * Creates a new AppSettings instance from a string or object.
      */
     static createFrom($$source: any = {}): AppSettings {
-        const $$createField30_0 = $$createType1;
-        const $$createField33_0 = $$createType3;
+        const $$createField31_0 = $$createType1;
+        const $$createField34_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("terminalHighlights" in $$parsedSource) {
-            $$parsedSource["terminalHighlights"] = $$createField30_0($$parsedSource["terminalHighlights"]);
+            $$parsedSource["terminalHighlights"] = $$createField31_0($$parsedSource["terminalHighlights"]);
         }
         if ("terminalCustomCommands" in $$parsedSource) {
-            $$parsedSource["terminalCustomCommands"] = $$createField33_0($$parsedSource["terminalCustomCommands"]);
+            $$parsedSource["terminalCustomCommands"] = $$createField34_0($$parsedSource["terminalCustomCommands"]);
         }
         return new AppSettings($$parsedSource as Partial<AppSettings>);
     }
@@ -1111,6 +1116,11 @@ export class FirewallInfo {
     "panic"?: boolean;
     "zones"?: FirewallZone[];
 
+    /**
+     * Available 主机上已安装的防火墙类型(按优先级排序), 供前端切换查看类型。
+     */
+    "available"?: string[];
+
     /** Creates a new FirewallInfo instance. */
     constructor($$source: Partial<FirewallInfo> = {}) {
         if (!("type" in $$source)) {
@@ -1138,12 +1148,16 @@ export class FirewallInfo {
     static createFrom($$source: any = {}): FirewallInfo {
         const $$createField4_0 = $$createType12;
         const $$createField7_0 = $$createType14;
+        const $$createField8_0 = $$createType4;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("rules" in $$parsedSource) {
             $$parsedSource["rules"] = $$createField4_0($$parsedSource["rules"]);
         }
         if ("zones" in $$parsedSource) {
             $$parsedSource["zones"] = $$createField7_0($$parsedSource["zones"]);
+        }
+        if ("available" in $$parsedSource) {
+            $$parsedSource["available"] = $$createField8_0($$parsedSource["available"]);
         }
         return new FirewallInfo($$parsedSource as Partial<FirewallInfo>);
     }

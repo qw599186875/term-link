@@ -68,7 +68,7 @@ const ui = useUiStore()
 const multi = useMultiExecStore()
 const {pasteToGroup: pasteToMultiGroup} = useMultiPaste()
 /** 监控采集间隔(秒), 取自全局设置, 仅用于按钮提示文案。 */
-const monitorIntervalSecs = computed(() => Number(ui.settings?.monitorInterval) || 3)
+const monitorIntervalSecs = computed(() => Number(ui.settings?.monitorInterval) || 10)
 const message = useMessage()
 const {runLoginScripts} = useLoginScripts()
 const {closeTab: closeTabWithConfirm} = useTabClose()

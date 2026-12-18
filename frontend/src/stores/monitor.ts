@@ -1,6 +1,6 @@
 import {defineStore} from 'pinia'
 import {reactive, ref} from 'vue'
-import {MonitorSample} from '@/bridge'
+import {MonitorFirewallSample, MonitorSample} from '@/bridge'
 import {useUiStore} from '@/stores/ui'
 import {model} from '@/bridge/models'
 
@@ -72,7 +72,8 @@ export interface MonitorState {
 }
 
 const MAX_HISTORY = 90
-const DEFAULT_INTERVAL = 3000
+/** 默认采样间隔(毫秒): 10s, 采集太重时可在设置或监控工具栏调整。 */
+const DEFAULT_INTERVAL = 10000
 /** 按需段缓存有效期(与服务端 5s 缓存对齐, 避免频繁切 tab 重复请求) */
 const SECTION_TTL = 5000
 /** 页签定时刷新最小间隔(毫秒) */
@@ -90,11 +91,29 @@ export const useMonitorStore = defineStore('monitor', () => {
   const timers: Record<string, number> = {}
   const tabTimers: Record<string, number> = {}
 
+  /** 防火墙页查看类型覆盖(connId → '' 自动 / firewalld / ufw / nftables / iptables) */
+  const firewallKinds = ref<Record<string, string>>({})
+
+  /** 读取连接的防火墙查看类型(空串=自动, 优先 firewalld) */
+  function firewallKindOf(connId: string): string {
+    return firewallKinds.value[connId] || ''
+  }
+
+  /** 切换防火墙查看类型并立即重新采集当前页签 */
+  async function setFirewallKind(connId: string, kind: string) {
+    firewallKinds.value[connId] = (kind || '').trim()
+    const st = stateOf(connId)
+    if (!st) return
+    const meta = (st.sections.firewall ||= reactive<SectionMeta>({loading: false, loaded: false, error: '', lastAt: 0})) as SectionMeta
+    meta.loaded = false
+    if (st.activeTab === 'firewall') await fetchSection(connId, 'firewall', true)
+  }
+
   function stateOf(connId: string): MonitorState | undefined {
     return states.value[connId]
   }
 
-  /** 默认采样间隔: 取全局设置 monitorInterval(秒), 未配置时回退 3s。 */
+  /** 默认采样间隔: 取全局设置 monitorInterval(秒), 未配置时回退 10s。 */
   function defaultIntervalMs(): number {
     const ui = useUiStore()
     const secs = Number(ui.settings?.monitorInterval || 0)
@@ -273,7 +292,11 @@ export const useMonitorStore = defineStore('monitor', () => {
     if (!force && meta.loaded && Date.now() - meta.lastAt < SECTION_TTL) return
     meta.loading = true
     try {
-      const part = await MonitorSample(st.sessionId, connId, [section], force)
+      // 防火墙页指定了查看类型时走专用接口(自动探测优先 firewalld)
+      const fwKind = tab === 'firewall' ? firewallKindOf(connId) : ''
+      const part = fwKind
+        ? await MonitorFirewallSample(connId, fwKind)
+        : await MonitorSample(st.sessionId, connId, [section], force)
       if (part) {
         mergeSection(st, section, part)
         if (section === 'base') {
@@ -356,6 +379,28 @@ export const useMonitorStore = defineStore('monitor', () => {
     try {
       const tab = st.activeTab || 'performance'
       const section = TAB_SECTIONS[tab] || 'base'
+      // 防火墙页指定查看类型时: base 仍走常规采样, firewall 段走专用接口
+      const fwKind = tab === 'firewall' ? firewallKindOf(connId) : ''
+      if (fwKind) {
+        const [basePart, fwPart] = await Promise.all([
+          MonitorSample(st.sessionId, connId, ['base'], true),
+          MonitorFirewallSample(connId, fwKind)
+        ])
+        if (basePart) {
+          mergeSection(st, 'base', basePart)
+          record(st, basePart)
+        }
+        if (fwPart) {
+          mergeSection(st, 'firewall', fwPart)
+          const meta = (st.sections.firewall ||= reactive<SectionMeta>({loading: false, loaded: false, error: '', lastAt: 0})) as SectionMeta
+          meta.loaded = true
+          meta.error = ''
+          meta.lastAt = Date.now()
+        }
+        st.error = ''
+        st.lastAt = Date.now()
+        return
+      }
       const sections = section === 'base' ? ['base'] : ['base', section]
       const part = await MonitorSample(st.sessionId, connId, sections, true)
       if (part) {
@@ -407,12 +452,16 @@ export const useMonitorStore = defineStore('monitor', () => {
     clearTimer(connId)
     clearTabTimer(connId)
     delete states.value[connId]
+    delete firewallKinds.value[connId]
     clearDismissedUnavailable(connId)
   }
 
   return {
     states,
     dismissedUnavailable,
+    firewallKinds,
+    firewallKindOf,
+    setFirewallKind,
     openMonitor,
     setEnabled,
     setVisible,

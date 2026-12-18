@@ -147,14 +147,16 @@ type FirewallZone struct {
 // FirewallInfo 防火墙状态与规则。
 // Rules 为扁平规则列表(兼容 iptables/ufw/nftables 旧展示); Zones 为 firewalld 的分区结构。
 type FirewallInfo struct {
-	Type        string               `json:"type"`
-	Status      string               `json:"status"`
-	Running     bool                 `json:"running"`
-	Message     string               `json:"message"`
-	Rules       []FirewallRule       `json:"rules"`
-	DefaultZone string               `json:"defaultZone,omitempty"`
-	Panic       bool                 `json:"panic,omitempty"`
-	Zones       []FirewallZone       `json:"zones,omitempty"`
+	Type        string         `json:"type"`
+	Status      string         `json:"status"`
+	Running     bool           `json:"running"`
+	Message     string         `json:"message"`
+	Rules       []FirewallRule `json:"rules"`
+	DefaultZone string         `json:"defaultZone,omitempty"`
+	Panic       bool           `json:"panic,omitempty"`
+	Zones       []FirewallZone `json:"zones,omitempty"`
+	// Available 主机上已安装的防火墙类型(按优先级排序), 供前端切换查看类型。
+	Available []string `json:"available,omitempty"`
 }
 
 // ServiceConfigFile systemd 服务单元文件(主文件或 drop-in 片段)。
@@ -258,13 +260,13 @@ type MonitorSnapshot struct {
 	// ProcessesTruncated 进程数超过采集上限(2000)时为 true。
 	ProcessesTruncated bool          `json:"processesTruncated,omitempty"`
 	Services           []ServiceInfo `json:"services"`
-	Nics             []NicInfo     `json:"nics"`
-	Ports            []PortInfo    `json:"ports"`
-	Firewall         FirewallInfo  `json:"firewall"`
-	System           SystemInfo    `json:"system"`
-	Hardware         HardwareInfo  `json:"hardware"`
-	IPMI             IPMIInfo      `json:"ipmi"`
-	Timestamp        string        `json:"timestamp"`
+	Nics               []NicInfo     `json:"nics"`
+	Ports              []PortInfo    `json:"ports"`
+	Firewall           FirewallInfo  `json:"firewall"`
+	System             SystemInfo    `json:"system"`
+	Hardware           HardwareInfo  `json:"hardware"`
+	IPMI               IPMIInfo      `json:"ipmi"`
+	Timestamp          string        `json:"timestamp"`
 	// Unavailable 本次采样不可用的指标段(权限不足/无 /proc/非 systemd 等):
 	// cpu/memory/uptime/disk/inode/network/processes/services, 前端据此隐藏对应卡片并提示。
 	Unavailable []string `json:"unavailable,omitempty"`

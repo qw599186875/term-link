@@ -44,11 +44,18 @@ function viewport() {
 
 /** 几何状态: w/h 仅 resizable 模式使用; x/y 为相对居中位置的偏移。 */
 const geo = reactive({w: 0, h: 0, x: 0, y: 0})
+/** 弹窗根元素(拖动/缩放时读取实际屏幕位置, 兼容非 resizable 的自适应高度)。 */
+const frameRef = ref<HTMLElement | null>(null)
 const interacting = ref(false)
 /** 当前交互类型: move 拖动位置 / 缩放 */
 const mode = ref<'' | 'move' | 'resize'>('')
-/** 交互开始时的指针与几何快照 */
-const snap = reactive({px: 0, py: 0, x: 0, y: 0, w: 0, h: 0})
+/** 交互开始时的指针、几何快照与屏幕绝对位置 */
+const snap = reactive({
+  px: 0, py: 0, x: 0, y: 0, w: 0, h: 0,
+  left: 0, top: 0, right: 0, bottom: 0,
+  /** 居中布局基准(绝对坐标 = 基准 + geo 偏移), 拖动过程中保持不变 */
+  baseLeft: 0, baseTop: 0
+})
 /** 缩放方向: 左/上边为 -1, 右/下边为 +1(仅对应轴参与) */
 const dir = reactive({x: 0, y: 0})
 /** 交互期间遮罩光标 */
@@ -63,13 +70,26 @@ function clampSize(w: number, h: number) {
   return {w: Math.max(loW, Math.min(maxW(), Math.round(w))), h: Math.max(loH, Math.min(maxH(), Math.round(h)))}
 }
 
-/** 位置钳制: 水平方向至少保留 80px 在视口内, 竖直方向标题栏不出视口。 */
-function clampPos(x: number, y: number, w: number) {
+/**
+ * 绝对位置钳制(视口坐标): 水平方向至少保留 80px 在视口内, 竖直方向标题栏不出视口。
+ * 说明: geo.x/geo.y 是相对居中位置的偏移(可为负), 不能直接与视口坐标比较,
+ * 因此统一换算为屏幕绝对 left/top 再钳制, 避免「拖不回左/上」以及首次拖动跳位。
+ */
+function clampAbs(left: number, top: number, w: number) {
   const {vw, vh} = viewport()
   return {
-    x: Math.max(80 - w, Math.min(vw - 80, Math.round(x))),
-    y: Math.max(0, Math.min(vh - 44, Math.round(y)))
+    left: Math.max(80 - w, Math.min(vw - 80, Math.round(left))),
+    top: Math.max(0, Math.min(vh - 44, Math.round(top)))
   }
+}
+
+/** 按居中基准把绝对位置换算回 geo 偏移并钳制(用于读取历史记忆位置)。 */
+function clampOffset(x: number, y: number, w: number, h: number) {
+  const {vw, vh} = viewport()
+  const bx = (vw - w) / 2
+  const by = (vh - h) / 2
+  const pos = clampAbs(bx + x, by + y, w)
+  return {x: pos.left - bx, y: pos.top - by}
 }
 
 /** 默认几何: 固定默认尺寸(不超过视口 95%), 居中(x=y=0)。 */
@@ -88,7 +108,7 @@ function loadGeo() {
     const raw = JSON.parse(localStorage.getItem('tl.modal.' + props.storageKey) || 'null')
     if (raw && Number.isFinite(raw.w) && Number.isFinite(raw.h)) {
       const size = clampSize(Number(raw.w), Number(raw.h))
-      const pos = clampPos(Number(raw.x) || 0, Number(raw.y) || 0, size.w)
+      const pos = clampOffset(Number(raw.x) || 0, Number(raw.y) || 0, size.w, size.h)
       return {w: size.w, h: size.h, x: pos.x, y: pos.y}
     }
   } catch { /* 本地配置损坏时回退默认 */ }
@@ -132,14 +152,24 @@ watch(() => props.show, (open) => {
 /* ---- 拖动 / 缩放交互 ---- */
 function begin(m: 'move' | 'resize', e: PointerEvent) {
   if (e.button !== 0) return
+  const el = frameRef.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
   mode.value = m
   interacting.value = true
   snap.px = e.clientX
   snap.py = e.clientY
   snap.x = geo.x
   snap.y = geo.y
-  snap.w = geo.w
-  snap.h = geo.h
+  snap.w = props.resizable ? geo.w : r.width
+  snap.h = props.resizable ? geo.h : r.height
+  snap.left = r.left
+  snap.top = r.top
+  snap.right = r.right
+  snap.bottom = r.bottom
+  // 组件由 NModal 居中布局, 记录「居中基准」: 绝对坐标 = 基准 + geo 偏移
+  snap.baseLeft = r.left - geo.x
+  snap.baseTop = r.top - geo.y
   cursor.value = m === 'move' ? 'move'
     : dir.x !== 0 && dir.y !== 0 ? 'nwse-resize'
       : dir.x !== 0 ? 'ew-resize' : 'ns-resize'
@@ -153,24 +183,26 @@ function onMove(e: PointerEvent) {
   const dx = e.clientX - snap.px
   const dy = e.clientY - snap.py
   if (mode.value === 'move') {
-    const pos = clampPos(snap.x + dx, snap.y + dy, geo.w)
-    geo.x = pos.x
-    geo.y = pos.y
+    const pos = clampAbs(snap.left + dx, snap.top + dy, snap.w)
+    geo.x = pos.left - snap.baseLeft
+    geo.y = pos.top - snap.baseTop
     return
   }
   // 缩放: 左/上边拖动 = 改尺寸同时移动位置(对边不动); 右/下边拖动 = 仅改尺寸
-  let w = snap.w + (dir.x > 0 ? dx : dir.x < 0 ? -dx : 0)
-  let h = snap.h + (dir.y > 0 ? dy : dir.y < 0 ? -dy : 0)
-  const size = clampSize(w, h)
-  const x = dir.x < 0 ? snap.x + (snap.w - size.w) : snap.x
-  const y = dir.y < 0 ? snap.y + (snap.h - size.h) : snap.y
+  const size = clampSize(
+    snap.w + (dir.x > 0 ? dx : dir.x < 0 ? -dx : 0),
+    snap.h + (dir.y > 0 ? dy : dir.y < 0 ? -dy : 0)
+  )
+  const left = dir.x < 0 ? snap.right - size.w : snap.left
+  const top = dir.y < 0 ? snap.bottom - size.h : snap.top
+  const pos = clampAbs(left, top, size.w)
+  // 尺寸变化后居中基准随宽度/高度偏移半个差值
+  const baseLeft = snap.baseLeft + (snap.w - size.w) / 2
+  const baseTop = snap.baseTop + (snap.h - size.h) / 2
   geo.w = size.w
   geo.h = size.h
-  if (dir.x !== 0 || dir.y !== 0) {
-    const pos = clampPos(x, y, size.w)
-    geo.x = pos.x
-    geo.y = pos.y
-  }
+  geo.x = pos.left - baseLeft
+  geo.y = pos.top - baseTop
 }
 
 function onUp() {
@@ -238,6 +270,7 @@ function close() {
     @update:show="(v: boolean) => emit('update:show', v)"
   >
     <div
+      ref="frameRef"
       class="relative flex flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl shadow-black/50"
       :style="frameStyle"
     >

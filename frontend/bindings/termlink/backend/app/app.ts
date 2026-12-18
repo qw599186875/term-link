@@ -949,6 +949,16 @@ export function MonitorFirewallRule(connectionID: string, action: string, zone: 
 }
 
 /**
+ * MonitorFirewallSample 按指定类型采集防火墙段(kind 为空自动探测, 优先 firewalld)。
+ * 供前端防火墙页的类型切换使用; 返回快照结构与 MonitorSample 一致, 前端按 firewall 段合并。
+ */
+export function MonitorFirewallSample(connectionID: string, kind: string): $CancellablePromise<model$0.MonitorSnapshot | null> {
+    return $Call.ByID(694987407, connectionID, kind).then(($result: any) => {
+        return $$createType61($result);
+    });
+}
+
+/**
  * MonitorSample 按指标段对活跃 SSH 连接执行一次监控采样。
  * sections 为空时仅采集基础性能段(base); force=true 忽略缓存强制重新采集。
  */

@@ -24,8 +24,10 @@ const props = defineProps<{
   error?: string
   lastAt?: number
   unavailable?: boolean
+  /** 当前查看类型覆盖: 空=自动(优先 firewalld) / firewalld / ufw / nftables / iptables */
+  kind?: string
 }>()
-const emit = defineEmits<{'toggle-pin': [key: string]; changed: []; refresh: []}>()
+const emit = defineEmits<{'toggle-pin': [key: string]; changed: []; refresh: []; 'select-kind': [kind: string]}>()
 const message = useMessage()
 const dialog = useDialog()
 
@@ -42,6 +44,28 @@ const typeLabel = computed(() => {
   return map[fwType.value] || fwType.value || '未知'
 })
 const isFirewalld = computed(() => fwType.value === 'firewalld')
+
+/** 防火墙类型展示顺序(与后端自动探测优先级一致, 优先 firewalld) */
+const KIND_ORDER = ['firewalld', 'ufw', 'nftables', 'iptables'] as const
+function kindName(k: string): string {
+  const map: Record<string, string> = {firewalld: 'firewalld', ufw: 'UFW', nftables: 'nftables', iptables: 'iptables'}
+  return map[k] || k
+}
+/** 可切换的防火墙类型(主机已安装 + 当前展示/已选类型, 按优先级排序) */
+const kindOptions = computed<string[]>(() => {
+  const set = new Set<string>()
+  for (const k of props.firewall?.available || []) set.add(String(k).toLowerCase())
+  if (fwType.value && fwType.value !== 'unknown') set.add(fwType.value)
+  if (props.kind) set.add(props.kind.toLowerCase())
+  return KIND_ORDER.filter((k) => set.has(k))
+})
+function onKindChange(e: Event) {
+  emit('select-kind', (e.target as HTMLSelectElement).value)
+}
+const autoKindLabel = computed(() => {
+  if (props.kind) return ''
+  return fwType.value && fwType.value !== 'unknown' ? `(${typeLabel.value})` : ''
+})
 const zones = computed<model.FirewallZone[]>(() => props.firewall?.zones || [])
 const defaultZone = computed(() => props.firewall?.defaultZone || '')
 const panicOn = computed(() => Boolean(props.firewall?.panic))
@@ -321,6 +345,16 @@ const keyOf = (r: model.FirewallRule) => r.id || r.raw || `${r.name}:${r.port}`
         <div class="text-[10px] text-text-dim">{{ firewall?.message || `默认 zone: ${defaultZone || '-'} · 共 ${zones.length || firewall?.rules?.length || 0} 项` }}</div>
       </div>
       <div class="ml-auto flex flex-wrap items-center gap-1">
+        <span class="text-[10px] text-text-dim">查看</span>
+        <select
+          class="h-[22px] rounded border border-line bg-canvas px-1 text-[10px] text-text-sub outline-none"
+          :value="props.kind || ''"
+          title="切换查看的防火墙类型(自动模式优先 firewalld)"
+          @change="onKindChange"
+        >
+          <option value="">自动{{ autoKindLabel }}</option>
+          <option v-for="k in kindOptions" :key="k" :value="k">{{ kindName(k) }}</option>
+        </select>
         <button
           class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-text-sub hover:bg-white/10 hover:text-text-main"
           :disabled="busy || loading"

@@ -534,46 +534,164 @@ func parseIPMISensors(raw string) []model.IPMISensor {
 	return out
 }
 
-// collectFirewall 探测并解析常见防火墙: firewalld(含 zone 明细) 优先, 其次 ufw / nftables / iptables。
-func collectFirewall(soft func(string) string, snap *model.MonitorSnapshot, mark markFunc) {
-	// 1) firewalld: 采集默认 zone、panic 状态与全部 zone 规则
-	if state := strings.TrimSpace(soft("firewall-cmd --state 2>/dev/null")); state == "running" {
-		fw := model.FirewallInfo{Type: "firewalld", Running: true, Status: "running", Rules: []model.FirewallRule{}}
-		fw.DefaultZone = strings.TrimSpace(soft("firewall-cmd --get-default-zone 2>/dev/null"))
-		panicRaw := strings.TrimSpace(soft("firewall-cmd --query-panic 2>/dev/null"))
-		fw.Panic = strings.EqualFold(panicRaw, "yes") || panicRaw == "1" || strings.EqualFold(panicRaw, "true")
-		all := soft("firewall-cmd --list-all-zones 2>/dev/null")
-		fw.Zones = parseFirewalldZones(all)
-		// 兼容字段: 用默认/首个活跃 zone 扁平化为规则列表(只读展示与旧前端兼容)
-		fw.Rules = flattenFirewalldRules(fw.Zones, fw.DefaultZone)
+// firewallKinds 防火墙类型列表: 顺序即自动探测优先级(优先 firewalld)。
+var firewallKinds = []string{"firewalld", "ufw", "nftables", "iptables"}
+
+// firewallBins 防火墙类型 → 探测/采集命令名。
+var firewallBins = map[string]string{"firewalld": "firewall-cmd", "ufw": "ufw", "nftables": "nft", "iptables": "iptables"}
+
+func isFirewallKind(kind string) bool {
+	for _, k := range firewallKinds {
+		if k == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// detectFirewallAvailable 探测主机上已安装的防火墙命令(供前端切换视图类型)。
+func detectFirewallAvailable(soft func(string) string) []string {
+	avail := []string{}
+	for _, k := range firewallKinds {
+		if strings.TrimSpace(soft("command -v "+firewallBins[k]+" 2>/dev/null")) != "" {
+			avail = append(avail, k)
+		}
+	}
+	return avail
+}
+
+// collectFirewall 探测并解析常见防火墙: 自动模式优先 firewalld, 其次 ufw / nftables / iptables;
+// prefer 非空时强制按指定类型采集(前端切换视图), available 始终返回主机上已安装的类型。
+func collectFirewall(soft func(string) string, snap *model.MonitorSnapshot, mark markFunc, prefer string) {
+	prefer = strings.ToLower(strings.TrimSpace(prefer))
+	if prefer != "" && !isFirewallKind(prefer) {
+		prefer = ""
+	}
+	available := detectFirewallAvailable(soft)
+	order := firewallKinds
+	if prefer != "" {
+		order = []string{prefer}
+	}
+	for _, kind := range order {
+		forced := prefer != ""
+		var fw model.FirewallInfo
+		var ok bool
+		switch kind {
+		case "firewalld":
+			fw, ok = probeFirewalld(soft, forced)
+		case "ufw":
+			fw, ok = probeUfw(soft, forced)
+		case "nftables":
+			fw, ok = probeNftables(soft, forced)
+		case "iptables":
+			fw, ok = probeIptables(soft, forced)
+		}
+		if !ok {
+			continue
+		}
+		fw.Available = available
 		snap.Firewall = fw
 		return
 	}
-	// 2) ufw
-	ufw := soft("ufw status verbose 2>/dev/null")
-	if strings.Contains(ufw, "Status: active") || strings.Contains(ufw, "Status: inactive") {
-		running := strings.Contains(ufw, "Status: active")
-		fw := model.FirewallInfo{Type: "ufw", Running: running, Status: map[bool]string{true: "active", false: "inactive"}[running], Rules: []model.FirewallRule{}}
-		parseUfw(ufw, &fw)
-		snap.Firewall = fw
-		return
+	snap.Firewall = model.FirewallInfo{
+		Type: "unknown", Running: false, Status: "unavailable",
+		Message: "未检测到可用防火墙(firewalld/ufw/nftables/iptables 不可用或权限不足)",
+		Rules:   []model.FirewallRule{}, Available: available,
 	}
-	// 3) nftables
-	nft := soft("nft list ruleset 2>/dev/null")
-	if strings.TrimSpace(nft) != "" {
-		fw := model.FirewallInfo{Type: "nftables", Running: true, Status: "active", Rules: parseNft(nft)}
-		snap.Firewall = fw
-		return
-	}
-	// 4) iptables
-	ipt := soft("iptables -S 2>/dev/null")
-	if strings.TrimSpace(ipt) != "" && strings.Contains(ipt, "-P ") {
-		fw := model.FirewallInfo{Type: "iptables", Running: true, Status: "active", Rules: parseIptables(ipt)}
-		snap.Firewall = fw
-		return
-	}
-	snap.Firewall = model.FirewallInfo{Type: "unknown", Running: false, Status: "unavailable", Message: "未检测到可用防火墙(firewalld/ufw/nftables/iptables 不可用或权限不足)", Rules: []model.FirewallRule{}}
 	mark("firewall", ReasonNoData, "未检测到 firewalld/ufw/nftables/iptables(未安装或权限不足)")
+}
+
+// probeFirewalld 探测 firewalld: 优先 firewall-cmd --state, 失败时以 systemctl/pgrep 兜底
+// (非 root 查询 DBus 常被拒绝, 但 systemd 服务状态可读); force=true 时始终返回 firewalld 视图。
+func probeFirewalld(soft func(string) string, force bool) (model.FirewallInfo, bool) {
+	hasCmd := strings.TrimSpace(soft("command -v firewall-cmd 2>/dev/null")) != ""
+	if !hasCmd {
+		if force {
+			return model.FirewallInfo{Type: "firewalld", Status: "unavailable", Message: "未安装 firewall-cmd(firewalld 不可用)", Rules: []model.FirewallRule{}}, true
+		}
+		return model.FirewallInfo{}, false
+	}
+	// 只取最后一行: sudo/报错文本可能前置, 例如 "Authorization failed" + 输出
+	stateOut := strings.TrimSpace(soft("firewall-cmd --state 2>&1"))
+	state := strings.ToLower(stateOut)
+	if lines := strings.Split(stateOut, "\n"); len(lines) > 0 {
+		state = strings.ToLower(strings.TrimSpace(lines[len(lines)-1]))
+	}
+	active := state == "running"
+	if !active && strings.EqualFold(strings.TrimSpace(soft("systemctl is-active firewalld 2>/dev/null")), "active") {
+		active = true
+	}
+	if !active && strings.TrimSpace(soft("pgrep -x firewalld 2>/dev/null")) != "" {
+		active = true
+	}
+	if !active {
+		if !force {
+			return model.FirewallInfo{}, false
+		}
+		// 未运行: 尝试离线查看永久配置(firewall-offline-cmd 不依赖 daemon)
+		fw := model.FirewallInfo{Type: "firewalld", Running: false, Status: "inactive", Message: "firewalld 未运行(可查看离线永久配置)", Rules: []model.FirewallRule{}}
+		if strings.TrimSpace(soft("command -v firewall-offline-cmd 2>/dev/null")) != "" {
+			all := soft("firewall-offline-cmd --list-all-zones 2>/dev/null")
+			fw.Zones = parseFirewalldZones(all)
+			fw.DefaultZone = strings.TrimSpace(soft("firewall-offline-cmd --get-default-zone 2>/dev/null"))
+			if len(fw.Zones) > 0 {
+				fw.Rules = flattenFirewalldRules(fw.Zones, fw.DefaultZone)
+				fw.Message = "firewalld 未运行, 当前为离线永久配置(firewall-offline-cmd)"
+			}
+		}
+		return fw, true
+	}
+	fw := model.FirewallInfo{Type: "firewalld", Running: true, Status: "running", Rules: []model.FirewallRule{}}
+	fw.DefaultZone = strings.TrimSpace(soft("firewall-cmd --get-default-zone 2>/dev/null"))
+	panicRaw := strings.TrimSpace(soft("firewall-cmd --query-panic 2>/dev/null"))
+	fw.Panic = strings.EqualFold(panicRaw, "yes") || panicRaw == "1" || strings.EqualFold(panicRaw, "true")
+	all := soft("firewall-cmd --list-all-zones 2>/dev/null")
+	fw.Zones = parseFirewalldZones(all)
+	// 兼容字段: 用默认/首个活跃 zone 扁平化为规则列表(只读展示与旧前端兼容)
+	fw.Rules = flattenFirewalldRules(fw.Zones, fw.DefaultZone)
+	if len(fw.Zones) == 0 {
+		fw.Message = "firewalld 运行中, 但未读取到 zone 配置(可能权限不足: 需 root 或在会话中开启监控 sudo 提权)"
+	}
+	return fw, true
+}
+
+// probeUfw 探测 ufw 状态。
+func probeUfw(soft func(string) string, force bool) (model.FirewallInfo, bool) {
+	out := soft("ufw status verbose 2>/dev/null")
+	if strings.Contains(out, "Status: active") || strings.Contains(out, "Status: inactive") {
+		running := strings.Contains(out, "Status: active")
+		fw := model.FirewallInfo{Type: "ufw", Running: running, Status: map[bool]string{true: "active", false: "inactive"}[running], Rules: []model.FirewallRule{}}
+		parseUfw(out, &fw)
+		return fw, true
+	}
+	if force {
+		return model.FirewallInfo{Type: "ufw", Status: "unavailable", Message: "ufw 无有效输出(可能未安装、未启用或权限不足)", Rules: []model.FirewallRule{}}, true
+	}
+	return model.FirewallInfo{}, false
+}
+
+// probeNftables 探测 nftables 规则集。
+func probeNftables(soft func(string) string, force bool) (model.FirewallInfo, bool) {
+	out := soft("nft list ruleset 2>/dev/null")
+	if strings.TrimSpace(out) != "" {
+		return model.FirewallInfo{Type: "nftables", Running: true, Status: "active", Rules: parseNft(out)}, true
+	}
+	if force {
+		return model.FirewallInfo{Type: "nftables", Running: true, Status: "active", Message: "nft list ruleset 输出为空(未配置规则或权限不足)", Rules: []model.FirewallRule{}}, true
+	}
+	return model.FirewallInfo{}, false
+}
+
+// probeIptables 探测 iptables 规则(需包含策略行 "-P " 才视为有效输出)。
+func probeIptables(soft func(string) string, force bool) (model.FirewallInfo, bool) {
+	out := soft("iptables -S 2>/dev/null")
+	if strings.TrimSpace(out) != "" && strings.Contains(out, "-P ") {
+		return model.FirewallInfo{Type: "iptables", Running: true, Status: "active", Rules: parseIptables(out)}, true
+	}
+	if force {
+		return model.FirewallInfo{Type: "iptables", Status: "unavailable", Message: "iptables -S 无有效输出(可能未安装或权限不足)", Rules: []model.FirewallRule{}}, true
+	}
+	return model.FirewallInfo{}, false
 }
 
 // parseFirewalldZones 解析 `firewall-cmd --list-all-zones` 输出为 zone 列表。

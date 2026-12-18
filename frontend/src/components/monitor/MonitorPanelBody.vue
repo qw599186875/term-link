@@ -158,7 +158,7 @@ function interval(v: number) {
     <div class="mb-2 flex shrink-0 items-center gap-2">
       <span v-if="showTitle !== false" class="max-w-[260px] truncate text-xs font-semibold text-text-sub" :title="title">{{ title || '远程监控' }}</span>
       <span class="text-[11px] text-text-dim">轮询</span>
-      <select class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub outline-none" :value="activeState?.intervalMs || 3000" @change="interval(Number(($event.target as HTMLSelectElement).value))">
+      <select class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub outline-none" :value="activeState?.intervalMs || 10000" @change="interval(Number(($event.target as HTMLSelectElement).value))">
         <option :value="1000">1s</option>
         <option :value="3000">3s</option>
         <option :value="5000">5s</option>
@@ -271,8 +271,10 @@ function interval(v: number) {
               :error="metaOf('firewall').error"
               :last-at="metaOf('firewall').lastAt"
               :unavailable="hidden('firewall')"
+              :kind="monitor.firewallKinds[activeConn] || ''"
               @refresh="refreshTab('firewall')"
               @toggle-pin="(k: string) => toggleTablePin('firewall', k)"
+              @select-kind="(k: string) => monitor.setFirewallKind(activeConn, k)"
               @changed="onChanged"
             />
           </div>

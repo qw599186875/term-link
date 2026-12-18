@@ -192,19 +192,21 @@ type AppSettings struct {
 	// SftpEditorAutoSaveMs 自动保存延迟(毫秒, 500-5000)。
 	SftpEditorAutoSaveMs uint32 `json:"sftpEditorAutoSaveMs"`
 	// SftpEditorMaxBytes 可在线编辑的文件大小上限(字节, 1MB-20MB)。
-	SftpEditorMaxBytes     uint32 `json:"sftpEditorMaxBytes"`
-	MonitorInterval        uint32 `json:"monitorInterval"`
-	CPUAlertThreshold      uint8  `json:"cpuAlertThreshold"`
-	MemoryAlertThreshold   uint8  `json:"memoryAlertThreshold"`
-	X11Enabled             bool   `json:"x11Enabled"`
-	X11VcxsrvPath          string `json:"x11VcxsrvPath,omitempty"`
-	MasterPasswordEnabled  bool   `json:"masterPasswordEnabled"`
-	RememberMasterPassword bool   `json:"rememberMasterPassword"`
-	PasswordPolicy         string `json:"passwordPolicy,omitempty"`
-	PasswordSavePolicy     string `json:"passwordSavePolicy"`
-	ProxyTimeout           uint32 `json:"proxyTimeout"`
-	ClientFingerprint      string `json:"clientFingerprint"`
-	CustomClientBanner     string `json:"customClientBanner"`
+	SftpEditorMaxBytes uint32 `json:"sftpEditorMaxBytes"`
+	MonitorInterval    uint32 `json:"monitorInterval"`
+	// MonitorIntervalMigrated 标记采集间隔已完成「旧默认 5s → 新默认 10s」一次性迁移。
+	MonitorIntervalMigrated bool   `json:"monitorIntervalMigrated,omitempty"`
+	CPUAlertThreshold       uint8  `json:"cpuAlertThreshold"`
+	MemoryAlertThreshold    uint8  `json:"memoryAlertThreshold"`
+	X11Enabled              bool   `json:"x11Enabled"`
+	X11VcxsrvPath           string `json:"x11VcxsrvPath,omitempty"`
+	MasterPasswordEnabled   bool   `json:"masterPasswordEnabled"`
+	RememberMasterPassword  bool   `json:"rememberMasterPassword"`
+	PasswordPolicy          string `json:"passwordPolicy,omitempty"`
+	PasswordSavePolicy      string `json:"passwordSavePolicy"`
+	ProxyTimeout            uint32 `json:"proxyTimeout"`
+	ClientFingerprint       string `json:"clientFingerprint"`
+	CustomClientBanner      string `json:"customClientBanner"`
 
 	// KeepAliveEnabled 全局连接保活总开关, 默认开启。
 	KeepAliveEnabled bool `json:"keepAliveEnabled"`
@@ -243,7 +245,7 @@ func DefaultAppSettings() AppSettings {
 		Theme:                     "dark",
 		FontSize:                  14,
 		Language:                  "zh-CN",
-		MonitorInterval:           5,
+		MonitorInterval:           10,
 		SftpEditorAutoSave:        true,
 		SftpEditorAutoSaveMs:      1200,
 		SftpEditorMaxBytes:        5 << 20,
