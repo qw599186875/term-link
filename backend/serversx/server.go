@@ -1,5 +1,5 @@
-// Package serversx 内置服务器运行时(首期支持 HTTP 静态与 Iperf 探针;
-// 其余类型由各自专用引擎接入后启用)。
+// Package serversx 内置服务器运行时(已接入 HTTP 静态、Iperf 探针、Telnet、
+// TFTP、FTP、Cron 调度; SSH/NFS/VNC 类型待各自专用引擎接入后启用)。
 package serversx
 
 import (
@@ -63,6 +63,12 @@ func (m *Manager) Start(cfg model.ServerConfig) error {
 		err = m.startIperf(ctx, r)
 	case model.ServerTelnet:
 		err = m.startTelnet(ctx, r)
+	case model.ServerTFTP:
+		err = m.startTFTP(ctx, r)
+	case model.ServerFTP:
+		err = m.startFTP(ctx, r)
+	case model.ServerCron:
+		err = m.startCron(ctx, r)
 	default:
 		err = fmt.Errorf("「%s」类型的运行时尚未接入", cfg.ServerType)
 	}

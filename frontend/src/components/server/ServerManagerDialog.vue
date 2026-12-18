@@ -25,7 +25,8 @@ const TYPE_ICON: Record<string, Component> = {
   http: Globe, ftp: Folder, tftp: Folder, ssh: TerminalSquare,
   telnet: TerminalSquare, nfs: Folder, vnc: LayoutGrid, cron: Power, iperf: Wifi
 }
-const SUPPORTED = new Set(['http', 'iperf', 'telnet', 'tftp'])
+// 已接入运行时的类型(TFTP/FTP/Cron 本轮新增; SSH/NFS/VNC 待后续接入)
+const SUPPORTED = new Set(['http', 'iperf', 'telnet', 'tftp', 'ftp', 'cron'])
 
 const runningCount = computed(() => runningIds.value.size)
 const selected = computed<ServerConfig | undefined>(() =>
