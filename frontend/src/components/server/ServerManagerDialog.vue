@@ -25,8 +25,8 @@ const TYPE_ICON: Record<string, Component> = {
   http: Globe, ftp: Folder, tftp: Folder, ssh: TerminalSquare,
   telnet: TerminalSquare, nfs: Folder, vnc: LayoutGrid, cron: Power, iperf: Wifi
 }
-// 已接入运行时的类型(TFTP/FTP/Cron 本轮新增; SSH/NFS/VNC 待后续接入)
-const SUPPORTED = new Set(['http', 'iperf', 'telnet', 'tftp', 'ftp', 'cron'])
+// 已接入运行时的类型(SSH 本轮新增; NFS/VNC 暂不接入)
+const SUPPORTED = new Set(['http', 'iperf', 'telnet', 'tftp', 'ftp', 'cron', 'ssh'])
 
 const runningCount = computed(() => runningIds.value.size)
 const selected = computed<ServerConfig | undefined>(() =>
@@ -343,9 +343,32 @@ const TYPE_LABEL: Record<string, string> = {
             <template v-if="selected.serverType === 'ssh'">
               <div class="mt-2 border-t border-line/60 pt-2">
                 <div class="mb-1 text-[10px] font-semibold uppercase tracking-wide text-text-dim">SSH/SFTP 设置</div>
+                <div class="mb-2 grid grid-cols-2 gap-2">
+                  <label class="block">
+                    <span class="mb-0.5 block text-text-dim">监听地址</span>
+                    <input v-model="editing.sshBind" placeholder="127.0.0.1" class="w-full rounded border border-line bg-canvas px-2 py-1 text-text-main outline-none focus:border-primary/50"/>
+                  </label>
+                  <label class="block">
+                    <span class="mb-0.5 block text-text-dim">用户名</span>
+                    <input v-model="editing.sshUsername" placeholder="admin" class="w-full rounded border border-line bg-canvas px-2 py-1 text-text-main outline-none focus:border-primary/50"/>
+                  </label>
+                  <label class="block">
+                    <span class="mb-0.5 block text-text-dim">密码</span>
+                    <input v-model="editing.sshPassword" type="password" placeholder="启用密码认证时必填" class="w-full rounded border border-line bg-canvas px-2 py-1 text-text-main outline-none focus:border-primary/50"/>
+                  </label>
+                  <label class="block">
+                    <span class="mb-0.5 block text-text-dim">根目录（SFTP / 命令起始目录）</span>
+                    <input v-model="editing.sshRoot" placeholder="留空使用系统临时目录" class="w-full rounded border border-line bg-canvas px-2 py-1 text-text-main outline-none focus:border-primary/50"/>
+                  </label>
+                </div>
                 <div class="flex flex-wrap gap-3">
                   <label class="flex items-center gap-1"><input type="checkbox" v-model="editing.sshAllowPassword" class="accent-primary"/> 允许密码认证</label>
                   <label class="flex items-center gap-1"><input type="checkbox" v-model="editing.sshAllowPubkey" class="accent-primary"/> 允许公钥认证</label>
+                </div>
+                <div class="mt-2 text-[11px] leading-relaxed text-text-dim">
+                  exec 与交互 shell 直连本机 cmd / sh（行模式、无 PTY，仅适合简单命令；不支持 vim/top 等全屏程序）；
+                  SFTP 子系统以根目录为界；公钥认证读取 <span class="font-mono">根目录/.ssh/authorized_keys</span>（修改后需重启服务器）。
+                  仅用于本机联调，请勿暴露到公网或长期使用默认密码。
                 </div>
               </div>
             </template>

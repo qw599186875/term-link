@@ -35,11 +35,11 @@ type ServerConfig struct {
 	OutputLog       string `json:"outputLog,omitempty"`
 
 	// TFTP
-	TFTPRoot             string `json:"tftpRoot,omitempty"`
-	TFTPBind             string `json:"tftpBind,omitempty"`
-	TFTPShowDownloadOK   bool   `json:"tftpShowDownloadOk"`
-	TFTPShowUploadOK     bool   `json:"tftpShowUploadOk"`
-	TFTPBufSize          uint32 `json:"tftpBufSize"`
+	TFTPRoot           string `json:"tftpRoot,omitempty"`
+	TFTPBind           string `json:"tftpBind,omitempty"`
+	TFTPShowDownloadOK bool   `json:"tftpShowDownloadOk"`
+	TFTPShowUploadOK   bool   `json:"tftpShowUploadOk"`
+	TFTPBufSize        uint32 `json:"tftpBufSize"`
 
 	// FTP
 	FTPRoot                string `json:"ftpRoot,omitempty"`
@@ -59,8 +59,12 @@ type ServerConfig struct {
 	HTTPBasicAuthPassword string `json:"httpBasicAuthPassword,omitempty"`
 
 	// SSH/SFTP
-	SSHAllowPassword bool `json:"sshAllowPassword"`
-	SSHAllowPubkey   bool `json:"sshAllowPubkey"`
+	SSHBind          string `json:"sshBind,omitempty"`
+	SSHRoot          string `json:"sshRoot,omitempty"`
+	SSHUsername      string `json:"sshUsername,omitempty"`
+	SSHPassword      string `json:"sshPassword,omitempty"`
+	SSHAllowPassword bool   `json:"sshAllowPassword"`
+	SSHAllowPubkey   bool   `json:"sshAllowPubkey"`
 
 	// Telnet
 	TelnetMaxConn uint32 `json:"telnetMaxConn"`

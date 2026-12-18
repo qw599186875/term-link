@@ -1,5 +1,5 @@
 // Package serversx 内置服务器运行时(已接入 HTTP 静态、Iperf 探针、Telnet、
-// TFTP、FTP、Cron 调度; SSH/NFS/VNC 类型待各自专用引擎接入后启用)。
+// TFTP、FTP、Cron 调度、SSH/SFTP; NFS/VNC 类型待各自专用引擎接入后启用)。
 package serversx
 
 import (
@@ -69,6 +69,8 @@ func (m *Manager) Start(cfg model.ServerConfig) error {
 		err = m.startFTP(ctx, r)
 	case model.ServerCron:
 		err = m.startCron(ctx, r)
+	case model.ServerSSH:
+		err = m.startSSH(ctx, r)
 	default:
 		err = fmt.Errorf("「%s」类型的运行时尚未接入", cfg.ServerType)
 	}

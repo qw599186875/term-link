@@ -19,6 +19,7 @@ func defaultServers() []model.ServerConfig {
 		{ID: model.ServerHTTP, Name: "HTTP 服务器", ServerType: model.ServerHTTP, Port: 8080,
 			HTTPRoot: `C:\http-root`, HTTPBind: "0.0.0.0", HTTPDirectoryListing: true, AutoStopSeconds: 3600, UpdatedAt: now},
 		{ID: model.ServerSSH, Name: "SSH/SFTP 服务器", ServerType: model.ServerSSH, Port: 22,
+			SSHBind: "127.0.0.1", SSHUsername: "admin", SSHPassword: "admin",
 			SSHAllowPassword: true, SSHAllowPubkey: true, AutoStopSeconds: 3600, UpdatedAt: now},
 		{ID: model.ServerTelnet, Name: "Telnet 服务器", ServerType: model.ServerTelnet, Port: 23,
 			TelnetMaxConn: 10, AutoStopSeconds: 3600, UpdatedAt: now},

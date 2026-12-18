@@ -4069,6 +4069,10 @@ export class ServerConfig {
     /**
      * SSH/SFTP
      */
+    "sshBind"?: string;
+    "sshRoot"?: string;
+    "sshUsername"?: string;
+    "sshPassword"?: string;
     "sshAllowPassword": boolean;
     "sshAllowPubkey": boolean;
 
