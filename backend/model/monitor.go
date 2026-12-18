@@ -2,13 +2,15 @@ package model
 
 // ProcessInfo 远端进程信息。
 type ProcessInfo struct {
-	PID uint32 `json:"pid"`
+	PID  uint32 `json:"pid"`
+	PPID uint32 `json:"ppid"`
 	// Name 进程名(ps comm, 不含参数); User 所属用户。
 	Name      string  `json:"name"`
 	User      string  `json:"user"`
 	CPU       float64 `json:"cpu"`
 	Mem       float64 `json:"mem"`
 	RssKB     uint64  `json:"rssKb"`
+	VszKB     uint64  `json:"vszKb"`
 	State     string  `json:"state"`
 	StartTime string  `json:"startTime"`
 	Elapsed   string  `json:"elapsed"`
@@ -69,6 +71,7 @@ type UnavailableItem struct {
 }
 
 // NicInfo 网卡信息。
+// Type 为类型分类(物理/虚拟/网桥/容器/回环/其他), Virtual 表示是否虚拟类网卡, Driver 为驱动名(可为空)。
 type NicInfo struct {
 	Name      string   `json:"name"`
 	State     string   `json:"state"`
@@ -82,7 +85,26 @@ type NicInfo struct {
 	TxBytes   uint64   `json:"txBytes"`
 	RxRate    uint64   `json:"rxRate"`
 	TxRate    uint64   `json:"txRate"`
+	// Type 网卡类型: 物理/虚拟/网桥/容器/回环/其他。
+	Type string `json:"type"`
+	// Virtual 是否虚拟类网卡(非物理、非回环)。
+	Virtual bool `json:"virtual"`
+	// Driver 内核驱动名(如 e1000e/virtio_net), 读不到时为空。
+	Driver string `json:"driver"`
 }
+
+// 网卡类型常量与默认展示顺序(物理在前)。
+const (
+	NICTypePhysical  = "物理"
+	NICTypeBridge    = "网桥"
+	NICTypeVirtual   = "虚拟"
+	NICTypeContainer = "容器"
+	NICTypeLoopback  = "回环"
+	NICTypeOther     = "其他"
+)
+
+// NICTypeOrder 网卡类型默认分组顺序。
+var NICTypeOrder = []string{NICTypePhysical, NICTypeBridge, NICTypeVirtual, NICTypeContainer, NICTypeLoopback, NICTypeOther}
 
 // PortInfo 监听/占用端口信息。
 type PortInfo struct {
@@ -109,13 +131,45 @@ type FirewallRule struct {
 	Raw       string `json:"raw"`
 }
 
+// FirewallZone firewalld 单个 zone 的规则集合。
+type FirewallZone struct {
+	Name       string   `json:"name"`
+	Target     string   `json:"target"`
+	Active     bool     `json:"active"`
+	Interfaces []string `json:"interfaces"`
+	Sources    []string `json:"sources"`
+	Services   []string `json:"services"`
+	Ports      []string `json:"ports"`
+	RichRules  []string `json:"richRules"`
+	Masquerade bool     `json:"masquerade"`
+}
+
 // FirewallInfo 防火墙状态与规则。
+// Rules 为扁平规则列表(兼容 iptables/ufw/nftables 旧展示); Zones 为 firewalld 的分区结构。
 type FirewallInfo struct {
-	Type    string         `json:"type"`
-	Status  string         `json:"status"`
-	Running bool           `json:"running"`
-	Message string         `json:"message"`
-	Rules   []FirewallRule `json:"rules"`
+	Type        string               `json:"type"`
+	Status      string               `json:"status"`
+	Running     bool                 `json:"running"`
+	Message     string               `json:"message"`
+	Rules       []FirewallRule       `json:"rules"`
+	DefaultZone string               `json:"defaultZone,omitempty"`
+	Panic       bool                 `json:"panic,omitempty"`
+	Zones       []FirewallZone       `json:"zones,omitempty"`
+}
+
+// ServiceConfigFile systemd 服务单元文件(主文件或 drop-in 片段)。
+type ServiceConfigFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	DropIn  bool   `json:"dropIn"`
+}
+
+// ServiceConfig 服务配置查看结果。
+type ServiceConfig struct {
+	Unit     string              `json:"unit"`
+	Files    []ServiceConfigFile `json:"files"`
+	Writable bool                `json:"writable"`
+	Message  string              `json:"message,omitempty"`
 }
 
 // SystemInfo 系统基本信息。
@@ -201,7 +255,9 @@ type MonitorSnapshot struct {
 	Load5            float64       `json:"load5"`
 	Load15           float64       `json:"load15"`
 	Processes        []ProcessInfo `json:"processes"`
-	Services         []ServiceInfo `json:"services"`
+	// ProcessesTruncated 进程数超过采集上限(2000)时为 true。
+	ProcessesTruncated bool          `json:"processesTruncated,omitempty"`
+	Services           []ServiceInfo `json:"services"`
 	Nics             []NicInfo     `json:"nics"`
 	Ports            []PortInfo    `json:"ports"`
 	Firewall         FirewallInfo  `json:"firewall"`

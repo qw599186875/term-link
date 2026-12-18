@@ -4,7 +4,9 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseMeminfo(t *testing.T) {
@@ -173,15 +175,15 @@ func TestParseDfSingleFs(t *testing.T) {
 }
 
 func TestParseProcesses(t *testing.T) {
-	// 列: pid user comm stat pcpu pmem rss etime cmd
-	out := "   1 root     systemd  S       0.0  0.1  10000 2-03:22:00 /sbin/init splash\n" +
-		" 123 admin    top      R       2.5  1.2 200000 00:12:00 /usr/bin/top -b\n" +
+	// 列: pid ppid user comm stat pcpu pmem rss vsz etime args
+	out := "   1     0 root     systemd  S       0.0  0.1  10000  20000 2-03:22:00 /sbin/init splash\n" +
+		" 123     1 admin    top      R       2.5  1.2 200000 400000 00:12:00 /usr/bin/top -b\n" +
 		"sh: ps: command not found\n"
 	list := parseProcesses(out)
 	if len(list) != 2 {
 		t.Fatalf("count=%d want 2(非数据行应跳过)", len(list))
 	}
-	if list[1].PID != 123 || list[1].CPU != 2.5 || list[1].RssKB != 200000 {
+	if list[1].PID != 123 || list[1].PPID != 1 || list[1].CPU != 2.5 || list[1].RssKB != 200000 || list[1].VszKB != 400000 {
 		t.Fatalf("bad proc: %+v", list[1])
 	}
 	if list[1].Name != "top" || list[1].User != "admin" {
@@ -189,6 +191,74 @@ func TestParseProcesses(t *testing.T) {
 	}
 	if list[1].Command != "/usr/bin/top -b" {
 		t.Fatalf("cmd=%q", list[1].Command)
+	}
+	if list[0].StartTime == "" || list[1].StartTime == "" {
+		t.Fatalf("应能根据 etime 推算启动时间: %+v %+v", list[0], list[1])
+	}
+	if d, ok := parseElapsed("2-03:22:00"); !ok || d != 51*time.Hour+22*time.Minute {
+		t.Fatalf("parseElapsed 2-03:22:00 = %v ok=%v", d, ok)
+	}
+	if d, ok := parseElapsed("05:30"); !ok || d != 5*time.Minute+30*time.Second {
+		t.Fatalf("parseElapsed 05:30 = %v ok=%v", d, ok)
+	}
+}
+
+// 网卡类型分类规则: 物理/网桥/虚拟/容器/回环/其他。
+func TestClassifyNIC(t *testing.T) {
+	cases := []struct {
+		name, driver, devType string
+		bridge, device        bool
+		want                  string
+		virt                  bool
+	}{
+		{"lo", "", "", false, false, "回环", false},
+		{"eth0", "e1000e", "", false, true, "物理", false},
+		{"ens33", "", "", false, true, "物理", false},
+		{"docker0", "", "bridge", true, false, "网桥", true},
+		{"br-1a2b3c", "", "bridge", true, false, "网桥", true},
+		{"veth12ab", "", "veth", false, false, "容器", true},
+		{"tun0", "", "", false, false, "虚拟", true},
+		{"wg0", "", "", false, false, "虚拟", true},
+		{"bond0", "", "bond", false, false, "虚拟", true},
+		{"virbr0", "", "bridge", true, false, "网桥", true},
+		{"weird0", "", "", false, false, "其他", false},
+	}
+	for _, c := range cases {
+		got, virt := classifyNIC(c.name, c.driver, c.devType, c.bridge, c.device)
+		if got != c.want || virt != c.virt {
+			t.Fatalf("%s: got %s(virtual=%v) want %s(virtual=%v)", c.name, got, virt, c.want, c.virt)
+		}
+	}
+	meta := parseNICMeta("eth0|e1000e||0|1\nveth1||veth|0|0\n")
+	if meta["eth0"].Driver != "e1000e" || !meta["eth0"].HasDevice || meta["veth1"].DevType != "veth" {
+		t.Fatalf("parseNICMeta: %+v", meta)
+	}
+}
+
+// firewalld --list-all-zones 解析: 活跃 zone、服务/端口/富规则续行。
+func TestParseFirewalldZones(t *testing.T) {
+	raw := "block\n  target: %%REJECT%%\n  masquerade: no\n  services:\n\n" +
+		"public (active)\n  target: default\n  interfaces: eth0 eth1\n  sources: 192.168.1.0/24\n  services: ssh dhcpv6-client\n  ports: 8080/tcp 53/udp\n  masquerade: yes\n  rich rules:\n\trule family=\"ipv4\" source address=\"10.0.0.0/8\" port port=\"80\" protocol=\"tcp\" accept\n"
+	zones := parseFirewalldZones(raw)
+	if len(zones) != 2 {
+		t.Fatalf("zones=%d want 2: %+v", len(zones), zones)
+	}
+	pub := zones[1]
+	if pub.Name != "public" || !pub.Active || pub.Target != "default" {
+		t.Fatalf("public zone 解析错误: %+v", pub)
+	}
+	if len(pub.Interfaces) != 2 || len(pub.Services) != 2 || len(pub.Ports) != 2 || !pub.Masquerade {
+		t.Fatalf("public zone 字段错误: %+v", pub)
+	}
+	if len(pub.RichRules) != 1 || !strings.Contains(pub.RichRules[0], "10.0.0.0/8") {
+		t.Fatalf("富规则续行解析错误: %+v", pub.RichRules)
+	}
+	if zones[0].Active || zones[0].Target != "%%REJECT%%" {
+		t.Fatalf("block zone 解析错误: %+v", zones[0])
+	}
+	rules := flattenFirewalldRules(zones, "public")
+	if len(rules) != 5 { // 2 services + 2 ports + 1 rich
+		t.Fatalf("扁平规则数=%d want 5: %+v", len(rules), rules)
 	}
 }
 
@@ -259,15 +329,25 @@ func TestCpuDelta(t *testing.T) {
 }
 
 // fakeExec 让 /proc/stat 与 meminfo 成功、其余命令失败, 模拟受限容器/权限不足。
-type fakeExec struct{ allFail bool }
+// cmds 记录被执行过的命令, 用于校验分段懒采集。
+type fakeExec struct {
+	mu      sync.Mutex
+	allFail bool
+	cmds    []string
+}
 
 func (f *fakeExec) ExecOutput(_ string, cmd string) (string, error) {
+	f.mu.Lock()
+	f.cmds = append(f.cmds, cmd)
+	f.mu.Unlock()
 	if !f.allFail {
 		switch {
 		case strings.Contains(cmd, "/proc/stat"):
 			return "cpu  100 0 100 800 0 0 0 0\ncpu0 100 0 100 800 0 0 0 0\n", nil
 		case strings.Contains(cmd, "meminfo"):
 			return "MemTotal: 1000000 kB\nMemAvailable: 500000 kB\n", nil
+		case strings.Contains(cmd, "ps -eo"):
+			return " 123     1 admin    top      R       2.5  1.2 200000 400000 00:12:00 /usr/bin/top -b\n", nil
 		}
 	}
 	return "", errors.New("permission denied")
@@ -275,8 +355,9 @@ func (f *fakeExec) ExecOutput(_ string, cmd string) (string, error) {
 
 // TestSamplePartialUnavailable 部分指标失败时仍返回快照并标记 unavailable。
 func TestSamplePartialUnavailable(t *testing.T) {
-	m := New(&fakeExec{})
-	snap, err := m.Sample("s1", "c1")
+	fe := &fakeExec{}
+	m := New(fe)
+	snap, err := m.Sample("s1", "c1-unavailable", nil, true)
 	if err != nil {
 		t.Fatalf("部分失败不应返回错误: %v", err)
 	}
@@ -287,13 +368,23 @@ func TestSamplePartialUnavailable(t *testing.T) {
 	for _, s := range snap.Unavailable {
 		got[s] = true
 	}
-	for _, want := range []string{"disk", "inode", "network", "processes", "services", "uptime"} {
+	// base 段仅含 cpu/memory/uptime/disk/inode/network; cpu 与 memory 可用, 其余应标记不可用
+	for _, want := range []string{"disk", "inode", "network", "uptime"} {
 		if !got[want] {
 			t.Fatalf("缺少 unavailable 标记 %q: %v", want, snap.Unavailable)
 		}
 	}
 	if got["cpu"] || got["memory"] {
 		t.Fatalf("可用指标不应被标记: %v", snap.Unavailable)
+	}
+	// base 不应触发进程/服务采集
+	for _, c := range fe.cmds {
+		if strings.Contains(c, "ps -eo") || strings.Contains(c, "systemctl") {
+			t.Fatalf("base 采集不应执行按需段命令: %s", c)
+		}
+	}
+	if len(snap.Processes) != 0 {
+		t.Fatalf("base 不应包含进程数据: %+v", snap.Processes)
 	}
 	// 诊断明细: 与 unavailable 一一对应, 且带原因枚举
 	if len(snap.UnavailableDetail) != len(snap.Unavailable) {
@@ -311,10 +402,41 @@ func TestSamplePartialUnavailable(t *testing.T) {
 	}
 }
 
+// TestSampleSectionLazy 按需段: 请求 processes 时只执行进程采集, 并返回进程数据。
+func TestSampleSectionLazy(t *testing.T) {
+	fe := &fakeExec{}
+	m := New(fe)
+	snap, err := m.Sample("s1", "c2-lazy", []string{"processes"}, true)
+	if err != nil {
+		t.Fatalf("按需采集失败: %v", err)
+	}
+	if len(snap.Processes) != 1 || snap.Processes[0].PPID != 1 {
+		t.Fatalf("进程数据错误: %+v", snap.Processes)
+	}
+	for _, c := range fe.cmds {
+		if strings.Contains(c, "/proc/stat") || strings.Contains(c, "meminfo") || strings.Contains(c, "df ") {
+			t.Fatalf("processes 段不应执行 base 命令: %s", c)
+		}
+	}
+	// 第二次非强制请求应命中缓存, 不再执行命令
+	fe.mu.Lock()
+	before := len(fe.cmds)
+	fe.mu.Unlock()
+	if _, err := m.Sample("s1", "c2-lazy", []string{"processes"}, false); err != nil {
+		t.Fatal(err)
+	}
+	fe.mu.Lock()
+	after := len(fe.cmds)
+	fe.mu.Unlock()
+	if after != before {
+		t.Fatalf("应命中缓存: cmds %d -> %d", before, after)
+	}
+}
+
 // TestSampleAllFail 所有命令失败(连接不可用)时返回错误, 由上层显示断开。
 func TestSampleAllFail(t *testing.T) {
 	m := New(&fakeExec{allFail: true})
-	if _, err := m.Sample("s1", "c1"); err == nil {
+	if _, err := m.Sample("s1", "c3-allfail", nil, true); err == nil {
 		t.Fatal("全部失败应返回错误")
 	}
 }

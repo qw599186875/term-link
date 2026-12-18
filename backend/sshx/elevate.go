@@ -301,6 +301,18 @@ func (m *ConnManager) RunRemote(connID, command string, elevated bool) (string, 
 	}
 }
 
+// ElevationState 返回连接的提权配置状态: mode(sudo/su/空)与监控提权开关。
+// 供服务配置编辑等功能判断当前连接是否具备 root 权限(不改变提权配置)。
+func (m *ConnManager) ElevationState(connID string) (string, bool) {
+	h := m.get(connID)
+	if h == nil {
+		return "", false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.elevMode, h.elevMonitor
+}
+
 // SftpElevationError 返回提权 SFTP 启动失败原因(空串表示未失败/未启用)。
 func (m *ConnManager) SftpElevationError(connID string) string {
 	h := m.get(connID)

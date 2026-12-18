@@ -4,13 +4,18 @@ import {computed, ref} from 'vue'
 import {model} from '@/bridge/models'
 import type {MonitorPoint} from '@/stores/monitor'
 import {fmtBytes, fmtDur, pct} from '@/utils/monfmt'
+import MonitorSummaryBar, {type SummaryItem} from './MonitorSummaryBar.vue'
 
 type MetricKey = 'cpu' | 'mem' | 'disk' | 'net'
 const props = defineProps<{
   snap: model.MonitorSnapshot | null
   history: MonitorPoint[]
   unavailable?: string[]
+  loading?: boolean
+  error?: string
+  lastAt?: number
 }>()
+const emit = defineEmits<{refresh: []}>()
 
 const metric = ref<MetricKey>('cpu')
 const netMode = ref<'rx' | 'tx' | 'both'>('both')
@@ -133,10 +138,32 @@ const rxChart = computed(() => netPath('rx'))
 const txChart = computed(() => netPath('tx'))
 
 const historyMax = 90
+
+/** 顶部统一摘要条的关键指标(基础段采集结果) */
+const summaryItems = computed<SummaryItem[]>(() => {
+  const s = props.snap
+  if (!s) return []
+  return [
+    {label: 'CPU', value: pct(s.cpuPercent, 1), cls: (s.cpuPercent || 0) > 85 ? 'text-danger' : 'text-text-main'},
+    {label: '内存', value: pct(s.memPercent, 1), cls: (s.memPercent || 0) > 85 ? 'text-danger' : 'text-text-main'},
+    {label: '磁盘', value: pct(s.diskPercent, 1), cls: (s.diskPercent || 0) > 85 ? 'text-danger' : 'text-text-main'},
+    {label: '负载', value: `${(s.load1 || 0).toFixed(2)}/${(s.load5 || 0).toFixed(2)}/${(s.load15 || 0).toFixed(2)}`},
+    {label: '网络', value: `↓${fmtBytes(s.netRxRate)}/s ↑${fmtBytes(s.netTxRate)}/s`}
+  ]
+})
 </script>
 
 <template>
-  <div class="flex gap-3" style="height: 470px">
+  <div class="flex h-full min-h-0 flex-col">
+    <MonitorSummaryBar
+      :items="summaryItems"
+      :loading="loading"
+      :error="error"
+      :last-at="lastAt"
+      note="仅采集基础性能段(按页懒采集)"
+      @refresh="emit('refresh')"
+    />
+  <div class="flex min-h-0 flex-1 gap-3">
     <!-- 左侧指标块(类似参考图) -->
     <div class="flex w-[196px] shrink-0 flex-col gap-1.5 overflow-y-auto pr-0.5">
       <button
@@ -258,5 +285,6 @@ const historyMax = 90
       </template>
       <div v-else class="flex h-full items-center justify-center text-xs text-text-dim">该主机不提供此项指标</div>
     </div>
+  </div>
   </div>
 </template>

@@ -10,131 +10,7 @@ import (
 	"termlink/backend/model"
 )
 
-// collectExtra 采集扩展指标; 各段独立兜底, 失败或非 Linux 工具缺失只标记 unavailable。
-// 仅使用当前登录账号权限, 不调用 sudo, 不因辅助命令失败影响整体采样。
-func (m *Monitor) collectExtra(connID string, snap *model.MonitorSnapshot, mark markFunc) {
-	soft := func(cmd string) string {
-		out, err := m.run(connID, cmd)
-		if err != nil {
-			return ""
-		}
-		return out
-	}
-	// ---- 系统信息 ----
-	sysRaw := soft(`cat /etc/os-release 2>/dev/null; echo __KERNEL__; uname -srm 2>/dev/null; echo __HOST__; hostname 2>/dev/null; echo __CPU__; grep -m1 -E 'model name|Hardware|Processor' /proc/cpuinfo 2>/dev/null; echo __FREQ__; grep -m1 'cpu MHz' /proc/cpuinfo 2>/dev/null; echo __NCORE__; grep -c '^processor' /proc/cpuinfo 2>/dev/null`)
-	if sysRaw != "" {
-		snap.System = parseSystemInfo(sysRaw)
-		snap.System.MemoryMB = snap.MemTotalMB
-		snap.System.SwapMB = snap.MemSwapTotalMB
-		if snap.System.Hostname == "" && snap.System.Kernel == "" {
-			mark("system")
-		}
-	} else {
-		mark("system", ReasonNoData, "无法读取 /etc/os-release、内核版本或主机名")
-	}
-	// ---- 网卡 ----
-	linkRaw := soft("ip -o link show 2>/dev/null")
-	addrRaw := soft("ip -o addr show 2>/dev/null")
-	routeRaw := soft("ip route show 2>/dev/null")
-	devRaw := soft("cat /proc/net/dev 2>/dev/null")
-	speedRaw := soft(`for d in /sys/class/net/*; do n=${d##*/}; echo "$n=$(cat $d/speed 2>/dev/null)"; done`)
-	if addrRaw != "" || linkRaw != "" || devRaw != "" {
-		macs := parseIPLinkMAC(linkRaw)
-		ips, mtu := parseIPAddr(addrRaw)
-		for n, v := range parseIPLinkMTU(linkRaw) {
-			if mtu[n] == 0 {
-				mtu[n] = v
-			}
-		}
-		gw, defIf := parseIPRoute(routeRaw)
-		rx, tx := parseProcNetDev(devRaw)
-		speeds := parseKVInt(speedRaw)
-		names := map[string]bool{}
-		for n := range macs {
-			names[n] = true
-		}
-		for n := range ips {
-			names[n] = true
-		}
-		for n := range rx {
-			names[n] = true
-		}
-		for n := range speeds {
-			names[n] = true
-		}
-		nics := make([]model.NicInfo, 0, len(names))
-		for n := range names {
-			if n == "lo" {
-				continue
-			}
-			st := "DOWN"
-			if ipList, ok := ips[n]; ok && len(ipList) > 0 {
-				st = "UP"
-			}
-			if strings.Contains(linkRaw, n+":") && strings.Contains(linkRaw, "state UP") {
-				st = "UP"
-			}
-			nic := model.NicInfo{
-				Name: n, State: st, MAC: macs[n], IPs: ips[n], MTU: mtu[n],
-				SpeedMbps: int64(speeds[n]), Gateway: gw[n], IsDefault: defIf == n,
-				RxBytes: rx[n], TxBytes: tx[n],
-			}
-			if nic.IPs == nil {
-				nic.IPs = []string{}
-			}
-			nics = append(nics, nic)
-		}
-		snap.Nics = nics
-		if len(nics) == 0 {
-			mark("nics")
-		}
-	} else {
-		mark("nics")
-	}
-	// ---- 端口 ----
-	ssRaw := soft("ss -tulpnH 2>/dev/null")
-	if ssRaw == "" {
-		ssRaw = soft("netstat -tulpn 2>/dev/null")
-	}
-	if ssRaw != "" {
-		snap.Ports = parsePorts(ssRaw)
-		if snap.Ports == nil {
-			snap.Ports = []model.PortInfo{}
-		}
-	} else {
-		mark("ports", ReasonMissingCmd, "ss/netstat 均无输出(可能未安装 iproute2/net-tools 或无权限)")
-	}
-	// ---- 磁盘设备 ----
-	if lsblk := soft("lsblk -J -b -o NAME,KNAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,UUID,MODEL,ROTA,STATE,SERIAL 2>/dev/null"); lsblk != "" {
-		snap.Disks = mergeLsblk(snap.Disks, lsblk)
-	}
-	// ---- 防火墙 ----
-	collectFirewall(soft, snap, mark)
-	// ---- 硬件 ----
-	dmi := soft(`for f in sys_vendor product_name product_serial bios_version bios_date board_vendor board_name; do echo "$f=$(cat /sys/class/dmi/id/$f 2>/dev/null)"; done`)
-	if strings.TrimSpace(dmi) != "" {
-		snap.Hardware = parseDMI(dmi)
-	} else {
-		mark("hardware", ReasonPermission, "无法读取 /sys/class/dmi/id(非物理机或权限受限)")
-	}
-	if dmidecode := soft("dmidecode -t memory 2>/dev/null"); dmidecode != "" {
-		snap.Hardware.Memory = parseDMIMemory(dmidecode)
-	}
-	if snap.Hardware.Manufacturer == "" && snap.Hardware.Product == "" && len(snap.Hardware.Memory) == 0 {
-		mark("hardware", ReasonNoData, "未获取到 DMI 硬件信息")
-	}
-	// ---- IPMI ----
-	mc := soft("command -v ipmitool >/dev/null 2>&1 && ipmitool mc info 2>/dev/null")
-	if strings.TrimSpace(mc) != "" {
-		snap.IPMI.Available = true
-		snap.IPMI.Version = parseIPMIVersion(mc)
-		sensors := soft("ipmitool sensor 2>/dev/null | head -n 80")
-		snap.IPMI.Sensors = parseIPMISensors(sensors)
-	} else {
-		snap.IPMI.Message = "未安装 ipmitool 或当前账号无权限访问 IPMI/BMC"
-		mark("ipmi", ReasonMissingCmd, snap.IPMI.Message)
-	}
-}
+// 本文件为扩展指标解析函数与防火墙探测; 采集调度见 sections.go。
 
 // parseSystemInfo 解析 /etc/os-release + uname + hostname + cpuinfo 组合输出。
 func parseSystemInfo(raw string) model.SystemInfo {
@@ -658,14 +534,18 @@ func parseIPMISensors(raw string) []model.IPMISensor {
 	return out
 }
 
-// collectFirewall 探测并解析常见防火墙(firewalld/ufw/iptables/nftables)。
+// collectFirewall 探测并解析常见防火墙: firewalld(含 zone 明细) 优先, 其次 ufw / nftables / iptables。
 func collectFirewall(soft func(string) string, snap *model.MonitorSnapshot, mark markFunc) {
-	// 1) firewalld
-	state := strings.TrimSpace(soft("firewall-cmd --state 2>/dev/null"))
-	if state == "running" {
-		raw := soft("firewall-cmd --list-all 2>/dev/null")
+	// 1) firewalld: 采集默认 zone、panic 状态与全部 zone 规则
+	if state := strings.TrimSpace(soft("firewall-cmd --state 2>/dev/null")); state == "running" {
 		fw := model.FirewallInfo{Type: "firewalld", Running: true, Status: "running", Rules: []model.FirewallRule{}}
-		parseFirewalld(raw, &fw)
+		fw.DefaultZone = strings.TrimSpace(soft("firewall-cmd --get-default-zone 2>/dev/null"))
+		panicRaw := strings.TrimSpace(soft("firewall-cmd --query-panic 2>/dev/null"))
+		fw.Panic = strings.EqualFold(panicRaw, "yes") || panicRaw == "1" || strings.EqualFold(panicRaw, "true")
+		all := soft("firewall-cmd --list-all-zones 2>/dev/null")
+		fw.Zones = parseFirewalldZones(all)
+		// 兼容字段: 用默认/首个活跃 zone 扁平化为规则列表(只读展示与旧前端兼容)
+		fw.Rules = flattenFirewalldRules(fw.Zones, fw.DefaultZone)
 		snap.Firewall = fw
 		return
 	}
@@ -678,22 +558,166 @@ func collectFirewall(soft func(string) string, snap *model.MonitorSnapshot, mark
 		snap.Firewall = fw
 		return
 	}
-	// 3) iptables
-	ipt := soft("iptables -S 2>/dev/null")
-	if strings.TrimSpace(ipt) != "" && strings.Contains(ipt, "-P ") {
-		fw := model.FirewallInfo{Type: "iptables", Running: true, Status: "active", Rules: parseIptables(ipt)}
-		snap.Firewall = fw
-		return
-	}
-	// 4) nftables
+	// 3) nftables
 	nft := soft("nft list ruleset 2>/dev/null")
 	if strings.TrimSpace(nft) != "" {
 		fw := model.FirewallInfo{Type: "nftables", Running: true, Status: "active", Rules: parseNft(nft)}
 		snap.Firewall = fw
 		return
 	}
-	snap.Firewall = model.FirewallInfo{Type: "unknown", Running: false, Status: "unavailable", Message: "未检测到可用防火墙(firewalld/ufw/iptables/nftables 不可用或权限不足)", Rules: []model.FirewallRule{}}
-	mark("firewall", ReasonNoData, "未检测到 firewalld/ufw/iptables/nftables(未安装或权限不足)")
+	// 4) iptables
+	ipt := soft("iptables -S 2>/dev/null")
+	if strings.TrimSpace(ipt) != "" && strings.Contains(ipt, "-P ") {
+		fw := model.FirewallInfo{Type: "iptables", Running: true, Status: "active", Rules: parseIptables(ipt)}
+		snap.Firewall = fw
+		return
+	}
+	snap.Firewall = model.FirewallInfo{Type: "unknown", Running: false, Status: "unavailable", Message: "未检测到可用防火墙(firewalld/ufw/nftables/iptables 不可用或权限不足)", Rules: []model.FirewallRule{}}
+	mark("firewall", ReasonNoData, "未检测到 firewalld/ufw/nftables/iptables(未安装或权限不足)")
+}
+
+// parseFirewalldZones 解析 `firewall-cmd --list-all-zones` 输出为 zone 列表。
+// 每个 zone 以顶格行开始(活跃 zone 带 " (active)" 后缀), 其后为缩进的 key: value 行;
+// rich rules 可能跨多行(续行无已知 key 前缀), 归入当前 zone 的富规则列表。
+func parseFirewalldZones(raw string) []model.FirewallZone {
+	var zones []model.FirewallZone
+	var cur *model.FirewallZone
+	curKey := ""
+	knownKeys := map[string]bool{
+		"target": true, "icmp-block-inversion": true, "interfaces": true, "sources": true,
+		"services": true, "ports": true, "protocols": true, "forward": true, "masquerade": true,
+		"source-ports": true, "icmp-blocks": true, "rich rules": true,
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		indented := strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")
+		if !indented {
+			name := strings.TrimSpace(line)
+			active := false
+			if strings.HasSuffix(name, "(active)") {
+				active = true
+				name = strings.TrimSpace(strings.TrimSuffix(name, "(active)"))
+			}
+			zones = append(zones, model.FirewallZone{
+				Name: name, Active: active,
+				Interfaces: []string{}, Sources: []string{}, Services: []string{},
+				Ports: []string{}, RichRules: []string{},
+			})
+			cur = &zones[len(zones)-1]
+			curKey = ""
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		t := strings.TrimSpace(line)
+		key, val, hasColon := t, "", false
+		if i := strings.Index(t, ":"); i > 0 {
+			key = strings.TrimSpace(t[:i])
+			val = strings.TrimSpace(t[i+1:])
+			hasColon = true
+		}
+		if hasColon && knownKeys[key] {
+			curKey = key
+			switch key {
+			case "target":
+				cur.Target = val
+			case "interfaces":
+				cur.Interfaces = strings.Fields(val)
+			case "sources":
+				cur.Sources = strings.Fields(val)
+			case "services":
+				cur.Services = strings.Fields(val)
+			case "ports":
+				cur.Ports = strings.Fields(val)
+			case "masquerade":
+				cur.Masquerade = val == "yes"
+			case "rich rules":
+				if val != "" {
+					cur.RichRules = append(cur.RichRules, val)
+				}
+			}
+			continue
+		}
+		// 续行: 当前处于 rich rules 区块时视为富规则文本
+		if curKey == "rich rules" {
+			cur.RichRules = append(cur.RichRules, t)
+		}
+	}
+	if zones == nil {
+		zones = []model.FirewallZone{}
+	}
+	for i := range zones {
+		if zones[i].Interfaces == nil {
+			zones[i].Interfaces = []string{}
+		}
+		if zones[i].Sources == nil {
+			zones[i].Sources = []string{}
+		}
+		if zones[i].Services == nil {
+			zones[i].Services = []string{}
+		}
+		if zones[i].Ports == nil {
+			zones[i].Ports = []string{}
+		}
+		if zones[i].RichRules == nil {
+			zones[i].RichRules = []string{}
+		}
+	}
+	return zones
+}
+
+// flattenFirewalldRules 将指定 zone(默认 zone 优先, 否则首个活跃 zone)扁平化为规则列表。
+func flattenFirewalldRules(zones []model.FirewallZone, defaultZone string) []model.FirewallRule {
+	out := []model.FirewallRule{}
+	pick := -1
+	for i, z := range zones {
+		if defaultZone != "" && z.Name == defaultZone {
+			pick = i
+			break
+		}
+	}
+	if pick < 0 {
+		for i, z := range zones {
+			if z.Active {
+				pick = i
+				break
+			}
+		}
+	}
+	if pick < 0 && len(zones) > 0 {
+		pick = 0
+	}
+	if pick < 0 {
+		return out
+	}
+	z := zones[pick]
+	for _, svc := range z.Services {
+		out = append(out, model.FirewallRule{
+			ID: "svc:" + svc, Name: svc, Protocol: "service", Action: "allow",
+			Direction: "inbound", Enabled: true, Raw: "service=" + svc,
+		})
+	}
+	for _, pp := range z.Ports {
+		parts := strings.SplitN(pp, "/", 2)
+		proto := ""
+		if len(parts) == 2 {
+			proto = parts[1]
+		}
+		out = append(out, model.FirewallRule{
+			ID: "port:" + pp, Name: pp, Port: parts[0], Protocol: proto, Action: "allow",
+			Direction: "inbound", Enabled: true, Raw: "port=" + pp,
+		})
+	}
+	for _, rr := range z.RichRules {
+		out = append(out, model.FirewallRule{
+			ID: "rich:" + rr, Name: "rich rule", Protocol: "any", Action: "rich",
+			Direction: "inbound", Enabled: true, Raw: rr,
+		})
+	}
+	return out
 }
 
 func parseFirewalld(raw string, fw *model.FirewallInfo) {

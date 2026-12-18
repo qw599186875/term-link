@@ -27,7 +27,7 @@ const props = withDefaults(defineProps<{
   pinTitle?: string
   showPin?: boolean
   maxHeight?: string
-}>(), {pins: () => [], showPin: true, maxHeight: '300px'})
+}>(), {pins: () => [], showPin: true, maxHeight: ''})
 
 const emit = defineEmits<{
   'toggle-pin': [key: string]
@@ -246,7 +246,7 @@ function togglePin(row: any) {
     </div>
 
     <!-- 数据 -->
-    <div class="min-h-0 flex-1 overflow-auto" :style="{maxHeight: maxHeight}">
+    <div class="min-h-0 flex-1 overflow-auto" :style="maxHeight ? {maxHeight: maxHeight} : undefined">
       <div
         v-for="row in filtered"
         :key="rowKey(row)"

@@ -2,9 +2,17 @@
 import {computed} from 'vue'
 import {model} from '@/bridge/models'
 import MonitorDataTable, {type MonitorColumn} from './MonitorDataTable.vue'
+import MonitorSummaryBar, {type SummaryItem} from './MonitorSummaryBar.vue'
 
-const props = defineProps<{ports: model.PortInfo[]; pins: string[]; loading?: boolean; unavailable?: boolean}>()
-const emit = defineEmits<{'toggle-pin': [key: string]}>()
+const props = defineProps<{
+  ports: model.PortInfo[]
+  pins: string[]
+  loading?: boolean
+  error?: string
+  lastAt?: number
+  unavailable?: boolean
+}>()
+const emit = defineEmits<{'toggle-pin': [key: string]; refresh: []}>()
 
 const columns: MonitorColumn[] = [
   {key: 'port', label: '端口', width: 78, align: 'right', text: (r: model.PortInfo) => String(r.port || '')},
@@ -21,31 +29,29 @@ const tcpCount = computed(() => props.ports.filter((p) => (p.protocol || '').sta
 const udpCount = computed(() => props.ports.filter((p) => (p.protocol || '').startsWith('udp')).length)
 const procSet = computed(() => new Set(props.ports.map((p) => p.process).filter(Boolean)).size)
 const keyOf = (r: model.PortInfo) => `${r.protocol}:${r.address}:${r.port}:${r.pid}`
+
+const summaryItems = computed<SummaryItem[]>(() => [
+  {label: '监听', value: listenCount.value, cls: 'text-success'},
+  {label: 'TCP', value: tcpCount.value},
+  {label: 'UDP', value: udpCount.value},
+  {label: '关联进程', value: procSet.value}
+])
 </script>
 
 <template>
-  <div class="flex h-[470px] flex-col">
-    <div class="mb-2 grid grid-cols-4 gap-2">
-      <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
-        <div class="text-[10px] text-text-dim">监听端口</div>
-        <div class="text-lg font-semibold text-text-main">{{ listenCount }}</div>
-      </div>
-      <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
-        <div class="text-[10px] text-text-dim">TCP / UDP</div>
-        <div class="text-lg font-semibold text-text-main">{{ tcpCount }} / {{ udpCount }}</div>
-      </div>
-      <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
-        <div class="text-[10px] text-text-dim">端口总数</div>
-        <div class="text-lg font-semibold text-text-main">{{ ports.length }}</div>
-      </div>
-      <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
-        <div class="text-[10px] text-text-dim">关联进程</div>
-        <div class="text-lg font-semibold text-text-main">{{ procSet }}</div>
-      </div>
-    </div>
+  <div class="flex h-full min-h-0 flex-col">
+    <MonitorSummaryBar
+      :total="ports.length"
+      :items="summaryItems"
+      :loading="loading"
+      :error="error"
+      :last-at="lastAt"
+      @refresh="emit('refresh')"
+    />
     <div v-if="unavailable" class="py-10 text-center text-xs text-text-dim">该主机不提供端口信息(ss/netstat 不可用或权限不足)</div>
     <MonitorDataTable
       v-else
+      class="min-h-0 flex-1"
       table-id="ports"
       :columns="columns"
       :rows="ports"
@@ -55,7 +61,6 @@ const keyOf = (r: model.PortInfo) => `${r.protocol}:${r.address}:${r.port}:${r.p
       search-placeholder="搜索端口/协议/地址/进程/PID…"
       pin-title="置顶该端口"
       empty-text="暂无端口数据"
-      max-height="310px"
       @toggle-pin="(k: string) => emit('toggle-pin', k)"
     >
       <template #cell-protocol="{row}">

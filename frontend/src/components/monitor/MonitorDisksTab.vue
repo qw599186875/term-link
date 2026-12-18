@@ -1,8 +1,8 @@
 <script lang="ts" setup>
 /**
  * 监控-磁盘页(只读)。
- * - 顶部汇总(总容量/已用/剩余/使用率)只统计物理磁盘, 同一设备多次挂载在采集层已去重;
- * - 虚拟/容器挂载(overlay 等)默认不展示, 勾选「显示所有挂载」后以类型徽标区分, 不计入汇总;
+ * - 顶部统一摘要条(总容量/已用/剩余/总使用率, 仅统计物理磁盘);
+ * - 虚拟/容器挂载(overlay 等)默认不展示, 勾选「显示所有挂载」后以类型徽标区分;
  * - 需求决议(Q11): 卸载/格式化/挂载/扩容等写操作已全部下线, 本页只保留复制挂载点。
  */
 import {computed, ref} from 'vue'
@@ -12,15 +12,18 @@ import {model} from '@/bridge/models'
 import {ClipboardSetText} from '@/bridge'
 import {fmtBytes, pct} from '@/utils/monfmt'
 import MonitorDataTable, {type MonitorColumn} from './MonitorDataTable.vue'
+import MonitorSummaryBar, {type SummaryItem} from './MonitorSummaryBar.vue'
 
 const props = defineProps<{
   connId: string
   disks: model.DiskInfo[]
   pins: string[]
   loading?: boolean
+  error?: string
+  lastAt?: number
   unavailable?: boolean
 }>()
-const emit = defineEmits<{'toggle-pin': [key: string]; changed: []}>()
+const emit = defineEmits<{'toggle-pin': [key: string]; changed: []; refresh: []}>()
 const message = useMessage()
 
 /** 是否物理盘(旧快照无 category 字段时按非 virtual 视为物理盘)。 */
@@ -45,6 +48,13 @@ const virtualCount = computed(() => props.disks.length - physDisks.value.length)
 const totalGB = computed(() => summaryDisks.value.reduce((a, d) => a + Number(d.totalGb || 0), 0))
 const usedGB = computed(() => summaryDisks.value.reduce((a, d) => a + Number(d.usedGb || 0), 0))
 const usedPct = computed(() => (totalGB.value > 0 ? Math.min(100, (usedGB.value / totalGB.value) * 100) : 0))
+
+const summaryItems = computed<SummaryItem[]>(() => [
+  {label: '总容量', value: fmtBytes(totalGB.value * 1024 ** 3)},
+  {label: '已用', value: fmtBytes(usedGB.value * 1024 ** 3), cls: 'text-warn'},
+  {label: '剩余', value: fmtBytes((totalGB.value - usedGB.value) * 1024 ** 3), cls: 'text-success'},
+  {label: '总使用率', value: pct(usedPct.value, 1), cls: usedPct.value > 85 ? 'text-danger' : 'text-text-main'},
+])
 
 const columns: MonitorColumn[] = [
   {key: 'name', label: '名称/设备', width: 170, text: (r: model.DiskInfo) => `${r.name || '-'} (${r.device || '-'})`},
@@ -81,42 +91,35 @@ async function copyMount(d: model.DiskInfo) {
 </script>
 
 <template>
-  <div class="flex h-[470px] flex-col">
-    <!-- 汇总条(仅物理磁盘口径) -->
-    <div class="mb-2 grid grid-cols-4 gap-2">
-      <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
-        <div class="text-[10px] text-text-dim">总容量 · 仅物理磁盘 {{ summaryDisks.length }} 块</div>
-        <div class="text-lg font-semibold text-text-main">{{ fmtBytes(totalGB * 1024 ** 3) }}</div>
-      </div>
-      <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
-        <div class="text-[10px] text-text-dim">已用</div>
-        <div class="text-lg font-semibold text-warn">{{ fmtBytes(usedGB * 1024 ** 3) }}</div>
-      </div>
-      <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
-        <div class="text-[10px] text-text-dim">剩余</div>
-        <div class="text-lg font-semibold text-success">{{ fmtBytes((totalGB - usedGB) * 1024 ** 3) }}</div>
-      </div>
-      <div class="rounded-md border border-line bg-raised/50 px-2.5 py-2">
-        <div class="text-[10px] text-text-dim">总使用率</div>
-        <div class="text-lg font-semibold text-text-main">{{ pct(usedPct, 1) }}</div>
-      </div>
-    </div>
+  <div class="flex h-full min-h-0 flex-col">
+    <!-- 统一摘要条(仅物理磁盘口径) -->
+    <MonitorSummaryBar
+      :total="disks.length"
+      :filtered="rows.length"
+      :items="summaryItems"
+      :note="`汇总口径: 仅物理磁盘 ${summaryDisks.length} 块 · 容器等虚拟挂载不计入`"
+      :loading="loading"
+      :error="error"
+      :last-at="lastAt"
+      @refresh="emit('refresh')"
+    />
 
-    <div class="mb-1.5 flex items-center gap-2">
+    <div class="mb-1.5 flex flex-wrap items-center gap-2">
       <span class="text-[11px] font-semibold text-text-sub">磁盘列表</span>
-      <span class="text-[10px] text-text-dim">只读展示 · Docker 等虚拟挂载不计入上方汇总</span>
+      <span class="text-[10px] text-text-dim">只读展示</span>
       <label class="ml-auto flex cursor-pointer items-center gap-1 text-[10px] text-text-sub">
         <input v-model="showAll" type="checkbox" class="accent-[var(--tl-primary)]"/>
         显示所有挂载{{ virtualCount ? `（另 ${virtualCount} 项虚拟/容器）` : '' }}
       </label>
     </div>
-    <div class="mb-2 h-1.5 w-full overflow-hidden rounded bg-overlay/40">
-      <div class="h-full rounded bg-warn" :style="{width: usedPct + '%'}"/>
+    <div class="mb-2 h-1.5 w-full shrink-0 overflow-hidden rounded bg-overlay/40">
+      <div class="h-full rounded bg-warn transition-all" :style="{width: usedPct + '%'}"/>
     </div>
 
     <div v-if="unavailable" class="py-8 text-center text-xs text-text-dim">该主机不提供磁盘信息</div>
     <MonitorDataTable
       v-else
+      class="min-h-0 flex-1"
       table-id="disks"
       :columns="columns"
       :rows="rows"
@@ -126,7 +129,6 @@ async function copyMount(d: model.DiskInfo) {
       search-placeholder="搜索设备/挂载点/文件系统/UUID…"
       pin-title="置顶该磁盘"
       empty-text="暂无磁盘数据"
-      max-height="250px"
       @toggle-pin="(k: string) => emit('toggle-pin', k)"
     >
       <template #cell-category="{row}">

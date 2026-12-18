@@ -15,6 +15,42 @@ export interface MonitorPoint {
   tx: number
 }
 
+/** 监控页签 key(与 MonitorPanelBody 的 tab 名一致)。 */
+export type MonitorTab = 'performance' | 'process' | 'port' | 'disk' | 'nic' | 'firewall' | 'service' | 'docker' | 'system'
+
+/** 页签 → 后端采集段名称(REQ-15 按页懒采集; docker 由 DockerTable 自行加载)。 */
+export const TAB_SECTIONS: Record<MonitorTab, string> = {
+  performance: 'base',
+  process: 'processes',
+  port: 'ports',
+  disk: 'disks',
+  nic: 'nics',
+  firewall: 'firewall',
+  service: 'services',
+  docker: '',
+  system: 'system'
+}
+
+/** 页签 → 不可用指标的 section 列表(合并 unavailableDetail 时用于清理旧项)。 */
+const TAB_UNAVAILABLE_KEYS: Record<string, string[]> = {
+  base: ['cpu', 'memory', 'uptime', 'disk', 'inode', 'network'],
+  processes: ['processes'],
+  ports: ['ports'],
+  disks: ['disk'],
+  nics: ['nics'],
+  firewall: ['firewall'],
+  services: ['services'],
+  system: ['system', 'hardware', 'ipmi']
+}
+
+/** 各页签按需采集状态。 */
+export interface SectionMeta {
+  loading: boolean
+  loaded: boolean
+  error: string
+  lastAt: number
+}
+
 export interface MonitorState {
   connId: string
   sessionId: string
@@ -29,21 +65,30 @@ export interface MonitorState {
   loading: boolean
   error: string
   lastAt: number
+  /** 当前激活页签(用于按页懒采集与页签定时器) */
+  activeTab: MonitorTab
+  /** 各页签采集状态(按 tab key 索引) */
+  sections: Record<string, SectionMeta>
 }
 
 const MAX_HISTORY = 90
-
 const DEFAULT_INTERVAL = 3000
+/** 按需段缓存有效期(与服务端 5s 缓存对齐, 避免频繁切 tab 重复请求) */
+const SECTION_TTL = 5000
+/** 页签定时刷新最小间隔(毫秒) */
+const TAB_MIN_INTERVAL = 5000
 
 /**
  * 会话监控采样中心: 按 connId(即 pane.id)保存一份快照与轮询循环。
- * 简版监控条与详情对话框共享同一份数据, 避免同一会话被重复轮询。
+ * 采集分层: base(性能页常驻轮询) + 按需段(进入对应页签才采集, 离开后停止该页签定时器)。
+ * 简版监控条、停靠面板与详情对话框共享同一份数据, 避免同一会话被重复轮询。
  */
 export const useMonitorStore = defineStore('monitor', () => {
   const states = ref<Record<string, MonitorState>>({})
 
-  // 模块级 timer 表: 非响应式
+  // 模块级 timer 表: 非响应式; timers 为 base 轮询, tabTimers 为当前页签按需刷新
   const timers: Record<string, number> = {}
+  const tabTimers: Record<string, number> = {}
 
   function stateOf(connId: string): MonitorState | undefined {
     return states.value[connId]
@@ -70,7 +115,9 @@ export const useMonitorStore = defineStore('monitor', () => {
       history: [],
       loading: false,
       error: '',
-      lastAt: 0
+      lastAt: 0,
+      activeTab: 'performance',
+      sections: {}
     }) as MonitorState
     states.value[connId] = st
     return st
@@ -101,6 +148,14 @@ export const useMonitorStore = defineStore('monitor', () => {
     }
   }
 
+  function clearTabTimer(connId: string) {
+    if (tabTimers[connId]) {
+      clearTimeout(tabTimers[connId])
+      delete tabTimers[connId]
+    }
+  }
+
+  /** 安排下一次 base 轮询 */
   function schedule(connId: string) {
     clearTimer(connId)
     const st = stateOf(connId)
@@ -109,6 +164,20 @@ export const useMonitorStore = defineStore('monitor', () => {
       delete timers[connId]
       void tick(connId)
     }, st.intervalMs || DEFAULT_INTERVAL)
+  }
+
+  /** 安排当前页签的按需刷新(非性能页; 间隔取轮询间隔与 5s 的较大值) */
+  function scheduleTab(connId: string) {
+    clearTabTimer(connId)
+    const st = stateOf(connId)
+    if (!st || !st.enabled || !st.visible) return
+    const tab = st.activeTab
+    if (!tab || tab === 'performance' || tab === 'docker') return
+    const every = Math.max(TAB_MIN_INTERVAL, st.intervalMs || DEFAULT_INTERVAL)
+    tabTimers[connId] = window.setTimeout(() => {
+      delete tabTimers[connId]
+      void fetchSection(connId, tab, false).finally(() => scheduleTab(connId))
+    }, every)
   }
 
   function record(st: MonitorState, snap: Snap) {
@@ -123,15 +192,62 @@ export const useMonitorStore = defineStore('monitor', () => {
     if (st.history.length > MAX_HISTORY) st.history.splice(0, st.history.length - MAX_HISTORY)
   }
 
+  /** 基础段字段列表(合并到已有快照, 保留按需段数据) */
+  const BASE_FIELDS: (keyof Snap)[] = [
+    'cpuPercent', 'cpuCores', 'memTotalMb', 'memUsedMb', 'memPercent', 'memAvailableMb', 'memBuffersMb', 'memCachedMb',
+    'memSwapTotalMb', 'memSwapUsedMb', 'memSwapPercent', 'netRxBytes', 'netTxBytes', 'netRxRate', 'netTxRate',
+    'netRxTotal', 'netTxTotal', 'diskTotalGb', 'diskUsedGb', 'diskPercent', 'diskInodeUsed', 'diskInodeTotal',
+    'diskInodePercent', 'uptimeSecs', 'load1', 'load5', 'load15'
+  ]
+
+  /** 页签 → 快照字段映射 */
+  const TAB_FIELDS: Record<string, (keyof Snap)[]> = {
+    processes: ['processes', 'processesTruncated'],
+    ports: ['ports'],
+    disks: ['disks', 'diskTotalGb', 'diskUsedGb', 'diskPercent'],
+    nics: ['nics'],
+    firewall: ['firewall'],
+    services: ['services'],
+    system: ['system', 'hardware', 'ipmi']
+  }
+
+  /**
+   * 将按需段返回的部分快照合并进 st.snap:
+   * 仅覆盖本次采集段的字段; unavailable/unavailableDetail 按 section 替换。
+   */
+  function mergeSection(st: MonitorState, section: string, part: Snap) {
+    if (!part) return
+    const base = st.snap
+    const next: any = base ? {...base} : part
+    if (base) {
+      const fields = section === 'base' ? BASE_FIELDS : (TAB_FIELDS[section] || [])
+      for (const k of fields) {
+        const v = (part as any)[k]
+        if (v !== undefined && v !== null) next[k] = v
+      }
+      // 按 section 替换不可用项
+      const keys = TAB_UNAVAILABLE_KEYS[section] || []
+      const oldDetail: model.UnavailableItem[] = (base.unavailableDetail || []).filter((it) => !keys.includes(it.section))
+      const addDetail: model.UnavailableItem[] = (part.unavailableDetail || []).filter((it) => keys.includes(it.section))
+      const merged = [...oldDetail, ...addDetail]
+      next.unavailableDetail = merged
+      next.unavailable = merged.map((it) => it.section)
+      if (section === 'base') next.timestamp = part.timestamp || base.timestamp
+    }
+    // 避免 Vue 深度代理性能损耗: 直接替换整个对象
+    st.snap = next as Snap
+  }
+
+  /** 基础段轮询: 仅采集 base */
   async function tick(connId: string) {
     const st = stateOf(connId)
     if (!st || !st.enabled || !st.visible) return
     st.loading = !st.snap
     try {
-      const next = await MonitorSample(st.sessionId, connId)
-      if (next) {
-        st.snap = next
-        record(st, next)
+      const part = await MonitorSample(st.sessionId, connId, ['base'], false)
+      if (part) {
+        mergeSection(st, 'base', part)
+        record(st, part)
       }
       st.error = ''
       st.lastAt = Date.now()
@@ -143,16 +259,73 @@ export const useMonitorStore = defineStore('monitor', () => {
     }
   }
 
-  /** 开关监控。开启时若面板可见立即采样一次并进入 3s 循环。 */
+  /**
+   * 按页签采集(REQ-15): 切到对应页签才请求对应段; 5s 内重复请求用缓存;
+   * docker 页由 DockerTable 自行加载, 这里仅记录状态。
+   */
+  async function fetchSection(connId: string, tab: MonitorTab, force = false) {
+    const st = stateOf(connId)
+    if (!st) return
+    const section = TAB_SECTIONS[tab]
+    if (!section) return
+    const meta = (st.sections[tab] ||= reactive<SectionMeta>({loading: false, loaded: false, error: '', lastAt: 0})) as SectionMeta
+    if (meta.loading) return
+    if (!force && meta.loaded && Date.now() - meta.lastAt < SECTION_TTL) return
+    meta.loading = true
+    try {
+      const part = await MonitorSample(st.sessionId, connId, [section], force)
+      if (part) {
+        mergeSection(st, section, part)
+        if (section === 'base') {
+          record(st, part)
+          st.error = ''
+          st.lastAt = Date.now()
+        }
+      }
+      meta.loaded = true
+      meta.error = ''
+      meta.lastAt = Date.now()
+    } catch (e) {
+      meta.error = String(e)
+    } finally {
+      meta.loading = false
+    }
+  }
+
+  /** 切换当前页签: 触发按需采集并管理该页签的定时刷新 */
+  function setActiveTab(connId: string, tab: MonitorTab) {
+    const st = stateOf(connId)
+    if (!st) return
+    if (st.activeTab !== tab) {
+      clearTabTimer(connId)
+      st.activeTab = tab
+    }
+    if (!st.enabled) return
+    if (tab === 'performance') {
+      // 性能页由 base 轮询驱动, 无需额外采集
+      if (!st.snap) void tick(connId)
+      return
+    }
+    if (tab === 'docker') return
+    void fetchSection(connId, tab, false)
+    if (st.visible) scheduleTab(connId)
+  }
+
+  /** 开关监控。开启时立即采样 base 与当前页签段并进入轮询循环。 */
   function setEnabled(connId: string, on: boolean) {
     const st = stateOf(connId)
     if (!st) return
     st.enabled = on
     if (on) {
-      if (st.visible) void tick(connId)
-      else clearTimer(connId)
+      if (st.visible) {
+        void tick(connId)
+        if (st.activeTab !== 'performance') setActiveTab(connId, st.activeTab)
+      } else {
+        clearTimer(connId)
+      }
     } else {
       clearTimer(connId)
+      clearTabTimer(connId)
       // 关闭监控视为一次会话结束, 重新开启时不可用提示重新展示
       clearDismissedUnavailable(connId)
     }
@@ -163,20 +336,38 @@ export const useMonitorStore = defineStore('monitor', () => {
     const st = stateOf(connId)
     if (!st) return
     st.visible = visible
-    if (!visible) clearTimer(connId)
-    else if (st.enabled) void tick(connId)
+    if (!visible) {
+      clearTimer(connId)
+      clearTabTimer(connId)
+    } else if (st.enabled) {
+      void tick(connId)
+      if (st.activeTab !== 'performance' && st.activeTab !== 'docker') {
+        void fetchSection(connId, st.activeTab, false)
+        scheduleTab(connId)
+      }
+    }
   }
 
-  /** 立即采样一次(手动刷新)。 */
+  /** 立即采样一次(手动刷新): 强制刷新 base 与当前页签段, 忽略缓存 */
   async function refreshNow(connId: string) {
     const st = stateOf(connId)
     if (!st) return
     st.loading = true
     try {
-      const next = await MonitorSample(st.sessionId, connId)
-      if (next) {
-        st.snap = next
-        record(st, next)
+      const tab = st.activeTab || 'performance'
+      const section = TAB_SECTIONS[tab] || 'base'
+      const sections = section === 'base' ? ['base'] : ['base', section]
+      const part = await MonitorSample(st.sessionId, connId, sections, true)
+      if (part) {
+        mergeSection(st, 'base', part)
+        if (section !== 'base') {
+          mergeSection(st, section, part)
+          const meta = (st.sections[tab] ||= reactive<SectionMeta>({loading: false, loaded: false, error: '', lastAt: 0})) as SectionMeta
+          meta.loaded = true
+          meta.error = ''
+          meta.lastAt = Date.now()
+        }
+        record(st, part)
       }
       st.error = ''
       st.lastAt = Date.now()
@@ -187,6 +378,17 @@ export const useMonitorStore = defineStore('monitor', () => {
     }
   }
 
+  /** 强制刷新指定页签(页签内刷新按钮) */
+  async function refreshTab(connId: string, tab: MonitorTab) {
+    const st = stateOf(connId)
+    if (!st) return
+    if (tab === 'performance') return refreshNow(connId)
+    if (tab === 'docker') return
+    const meta = (st.sections[tab] ||= reactive<SectionMeta>({loading: false, loaded: false, error: '', lastAt: 0})) as SectionMeta
+    await fetchSection(connId, tab, true)
+    if (meta.error) st.error = ''
+  }
+
   /** 调整轮询间隔(毫秒), 生效于下一次采样。 */
   function setIntervalMs(connId: string, ms: number) {
     const st = stateOf(connId)
@@ -195,12 +397,15 @@ export const useMonitorStore = defineStore('monitor', () => {
     if (st.enabled && st.visible) {
       clearTimer(connId)
       schedule(connId)
+      clearTabTimer(connId)
+      if (st.activeTab !== 'performance' && st.activeTab !== 'docker') scheduleTab(connId)
     }
   }
 
   /** 关闭/断开连接: 停止轮询并释放状态。 */
   function stopMonitor(connId: string) {
     clearTimer(connId)
+    clearTabTimer(connId)
     delete states.value[connId]
     clearDismissedUnavailable(connId)
   }
@@ -212,6 +417,9 @@ export const useMonitorStore = defineStore('monitor', () => {
     setEnabled,
     setVisible,
     refreshNow,
+    refreshTab,
+    fetchSection,
+    setActiveTab,
     setIntervalMs,
     stopMonitor,
     tick,

@@ -74,152 +74,6 @@ func briefErr(err error) string {
 	return s
 }
 
-// Sample 采集一次完整快照(约需执行多次命令, 采样间隔 300ms 计算速率)。
-// 各指标段独立兜底: 无 /proc 读权限、非 Linux、非 systemd 时只标记 Unavailable(含原因明细),
-// 不整体失败; 只有所有命令都失败(连接已断)才返回错误。
-func (m *Monitor) Sample(sessionID, connID string) (*model.MonitorSnapshot, error) {
-	snap := &model.MonitorSnapshot{SessionID: sessionID, Timestamp: time.Now().UTC().Format(time.RFC3339)}
-	// 同一指标段只记录一次不可用, 避免重复项
-	seen := map[string]bool{}
-	mark := markFunc(func(section string, reasonDetail ...string) {
-		if seen[section] {
-			return
-		}
-		seen[section] = true
-		reason, detail := ReasonNoData, ""
-		if len(reasonDetail) > 0 && reasonDetail[0] != "" {
-			reason = reasonDetail[0]
-		}
-		if len(reasonDetail) > 1 {
-			detail = reasonDetail[1]
-		}
-		snap.Unavailable = append(snap.Unavailable, section)
-		snap.UnavailableDetail = append(snap.UnavailableDetail, model.UnavailableItem{
-			Section: section, Reason: reason, Detail: detail,
-		})
-	})
-	okRuns := 0
-	var firstErr error
-	run := func(cmd string) (string, error) {
-		out, err := m.run(connID, cmd)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			return "", err
-		}
-		okRuns++
-		return out, nil
-	}
-
-	// ---- CPU ----
-	cpu1, err := m.readCPULines(connID)
-	if err != nil {
-		mark("cpu", errReason(err), briefErr(err))
-	} else {
-		okRuns++
-		time.Sleep(300 * time.Millisecond)
-		cpu2, err := m.readCPULines(connID)
-		if err != nil {
-			mark("cpu", errReason(err), briefErr(err))
-		} else {
-			okRuns++
-			snap.CPUPercent, snap.CPUCores = cpuDelta(cpu1, cpu2)
-		}
-	}
-
-	// ---- 内存 ----
-	if mem, err := run("cat /proc/meminfo"); err != nil {
-		mark("memory", errReason(err), briefErr(err))
-	} else {
-		snap.MemTotalMB, snap.MemUsedMB, snap.MemAvailableMB, snap.MemBuffersMB, snap.MemCachedMB,
-			snap.MemSwapTotalMB, snap.MemSwapUsedMB, snap.MemPercent, snap.MemSwapPercent = parseMeminfo(mem)
-		if snap.MemTotalMB <= 0 {
-			mark("memory", ReasonParseFailed, "未能从 /proc/meminfo 解析 MemTotal")
-		}
-	}
-
-	// ---- 负载与运行时长 ----
-	if up, err := run("cat /proc/uptime /proc/loadavg"); err != nil {
-		mark("uptime", errReason(err), briefErr(err))
-	} else {
-		snap.UptimeSecs, snap.Load1, snap.Load5, snap.Load15 = parseUptimeLoad(up)
-	}
-
-	// ---- 磁盘(全部本地文件系统 + 根分区 inode) ----
-	// 强制 LC_ALL=C: 避免中文等 locale 下 df 表头/小数格式变化导致解析失败。
-	if df, err := run("LC_ALL=C df -kPT 2>/dev/null"); err != nil {
-		mark("disk", errReason(err), briefErr(err))
-	} else {
-		tot, usedGb, diskPct, disks := parseDfAll(df)
-		snap.DiskTotalGB, snap.DiskUsedGB, snap.DiskPercent = tot, usedGb, diskPct
-		snap.Disks = disks
-		if snap.DiskTotalGB <= 0 {
-			mark("disk", ReasonUnsupported, "未从 df 输出中解析到可用的磁盘挂载信息")
-		}
-	}
-	if dfi, err := run("LC_ALL=C df -iP / 2>/dev/null"); err != nil {
-		mark("inode", errReason(err), briefErr(err))
-	} else {
-		iUsed, iTot, iPct := parseRootInode(dfi)
-		snap.DiskInodeUsed, snap.DiskInodeTotal = uint64(iUsed), uint64(iTot)
-		snap.DiskInodePercent = iPct
-		if iTot <= 0 {
-			mark("inode", ReasonUnsupported, "df -iP / 未返回有效 Inode 数据(容器 overlay 根分区等文件系统可能不支持 inode 统计)")
-		}
-	}
-
-	// ---- 网络(两次采样算速率) ----
-	netCmd := "awk '{srx+=$2; stx+=$10} END {print srx, stx}' /proc/net/dev 2>/dev/null"
-	if n1, err := run(netCmd); err != nil {
-		mark("network", errReason(err), briefErr(err))
-	} else {
-		time.Sleep(300 * time.Millisecond)
-		if n2, err := run(netCmd); err != nil {
-			mark("network", errReason(err), briefErr(err))
-		} else {
-			snap.NetRxTotal, snap.NetTxTotal, snap.NetRxRate, snap.NetTxRate = netDelta(n1, n2, 300)
-		}
-	}
-
-	// ---- 进程(按 CPU 降序由 ps 排序, 取前 60) ----
-	if ps, err := run("ps -eo pid,user,comm,stat,pcpu,pmem,rss,etime,cmd --no-headers 2>/dev/null | head -n 60"); err != nil {
-		mark("processes", errReason(err), briefErr(err))
-	} else {
-		snap.Processes = parseProcesses(ps)
-		if len(snap.Processes) == 0 {
-			mark("processes", ReasonUnsupported, "ps 无有效输出(可能缺少 ps 命令或权限受限)")
-		}
-	}
-
-	// ---- systemd 服务(运行状态 + 开机自启) ----
-	svc, err := run("systemctl list-units --type=service --no-pager --no-legend 2>/dev/null | head -n 120")
-	if err != nil {
-		mark("services", errReason(err), briefErr(err))
-	} else {
-		enabled, eerr := run("systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null")
-		if eerr != nil {
-			enabled = ""
-		}
-		snap.Services = parseServices(svc, enabled)
-		if len(snap.Services) == 0 {
-			mark("services", ReasonUnsupported, "未检测到 systemd 服务(非 systemd 系统或权限受限)")
-		}
-	}
-
-	// ---- 扩展采集: 网卡/端口/磁盘设备/防火墙/系统/硬件/IPMI ----
-	m.collectExtra(connID, snap, mark)
-
-	// 一条命令都没成功: 视为连接不可用, 交由上层显示连接错误而不是空指标。
-	if okRuns == 0 {
-		if firstErr == nil {
-			firstErr = fmt.Errorf("监控采集失败: 无法读取远端指标")
-		}
-		return nil, firstErr
-	}
-	return snap, nil
-}
-
 func (m *Monitor) readCPULines(connID string) (map[int]cpuTimes, error) {
 	out, err := m.run(connID, "cat /proc/stat")
 	if err != nil {
@@ -589,44 +443,89 @@ func netDelta(a, b string, ms uint64) (rxTotal, txTotal, rxRate, txRate uint64) 
 	return
 }
 
-// parseProcesses 解析 `ps -eo pid,user,comm,stat,pcpu,pmem,rss,etime,cmd` 输出。
+// parseProcesses 解析 `ps -eo pid,ppid,user,comm,stat,pcpu,pmem,rss,vsz,etime,args` 输出。
 // comm 为进程名(不含参数), user 为所属用户; 非数据行(命令不存在的报错等)直接跳过。
+// StartTime 由当前时间减去 etime 推算, 仅用于展示。
 func parseProcesses(out string) []model.ProcessInfo {
 	var list []model.ProcessInfo
-	sc := bufio.NewScanner(strings.NewReader(out))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+	now := time.Now()
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
 		f := strings.Fields(line)
-		if len(f) < 8 {
+		// 至少: pid ppid user comm stat pcpu pmem rss vsz etime args
+		if len(f) < 10 {
 			continue
 		}
 		pid, err := strconv.ParseUint(f[0], 10, 32)
 		if err != nil {
 			continue
 		}
-		user := f[1]
-		comm := f[2]
-		state := f[3]
-		cpu, _ := strconv.ParseFloat(f[4], 64)
-		mem, _ := strconv.ParseFloat(f[5], 64)
-		rss, _ := strconv.ParseUint(f[6], 10, 64)
-		elapsed := f[7]
-		cmd := strings.Join(f[8:], " ")
-		if len(cmd) > 200 {
-			cmd = cmd[:200]
+		ppid, _ := strconv.ParseUint(f[1], 10, 32)
+		user := f[2]
+		comm := f[3]
+		state := f[4]
+		cpu, _ := strconv.ParseFloat(f[5], 64)
+		mem, _ := strconv.ParseFloat(f[6], 64)
+		rss, _ := strconv.ParseUint(f[7], 10, 64)
+		vsz, _ := strconv.ParseUint(f[8], 10, 64)
+		elapsed := f[9]
+		cmd := ""
+		if len(f) > 10 {
+			cmd = strings.Join(f[10:], " ")
 		}
-		list = append(list, model.ProcessInfo{
-			PID: uint32(pid), Name: comm, User: user, CPU: cpu, Mem: mem, RssKB: rss,
-			State: state, Elapsed: elapsed, Command: cmd,
-		})
+		// 命令过长时按 1000 字符截断, 避免单条事件负载过大
+		if len(cmd) > 1000 {
+			cmd = cmd[:1000]
+		}
+		p := model.ProcessInfo{
+			PID: uint32(pid), PPID: uint32(ppid), Name: comm, User: user, CPU: cpu, Mem: mem,
+			RssKB: rss, VszKB: vsz, State: state, Elapsed: elapsed, Command: cmd,
+		}
+		if d, ok := parseElapsed(elapsed); ok {
+			p.StartTime = now.Add(-d).Format("01-02 15:04")
+		}
+		list = append(list, p)
 	}
 	if list == nil {
 		list = []model.ProcessInfo{}
 	}
 	return list
+}
+
+// parseElapsed 解析 ps etime 格式: [[dd-]hh:]mm:ss 或 mm:ss。
+func parseElapsed(s string) (time.Duration, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	var days int
+	if i := strings.Index(s, "-"); i > 0 {
+		days, _ = strconv.Atoi(s[:i])
+		s = s[i+1:]
+	}
+	f := strings.Split(s, ":")
+	nums := make([]int, 0, 3)
+	for _, x := range f {
+		n, err := strconv.Atoi(x)
+		if err != nil {
+			return 0, false
+		}
+		nums = append(nums, n)
+	}
+	var h, m, sec int
+	switch len(nums) {
+	case 3:
+		h, m, sec = nums[0], nums[1], nums[2]
+	case 2:
+		m, sec = nums[0], nums[1]
+	default:
+		return 0, false
+	}
+	d := time.Duration(days)*24*time.Hour + time.Duration(h)*time.Hour + time.Duration(m)*time.Minute + time.Duration(sec)*time.Second
+	return d, true
 }
 
 // parseServiceUnitName 去掉 unit 的 .service / @实例 后缀, 便于去重与合并 enabled。
