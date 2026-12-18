@@ -20,7 +20,11 @@ export const EVT = {
   dockerExecData: 'docker-exec-data',
   dockerExecExit: 'docker-exec-exit',
   dockerLogData: 'docker-log-data',
-  dockerLogExit: 'docker-log-exit'
+  dockerLogExit: 'docker-log-exit',
+  vncStatus: 'vnc-status',
+  vncFrame: 'vnc-frame',
+  vncClipboard: 'vnc-clipboard',
+  vncBell: 'vnc-bell'
 } as const
 
 export interface AuthPromptItem {
@@ -174,4 +178,46 @@ export interface DockerStreamExitPayload {
   status: 'exited' | 'error' | 'closed' | string
   exitCode?: number
   message?: string
+}
+
+/** VNC 单个矩形像素更新(与后端 events.VncRect 对应, data 为 base64 RGBA)。 */
+export interface VncRectPayload {
+  x: number
+  y: number
+  w: number
+  h: number
+  /** base64 编码的 RGBA 像素(w*h*4 字节) */
+  data: string
+}
+
+/** VNC 帧更新(与后端 events.VncFramePayload 对应)。 */
+export interface VncFramePayload {
+  connectionId: string
+  sessionId?: string
+  width: number
+  height: number
+  /** 可空: 仅表示桌面尺寸变化 */
+  rects?: VncRectPayload[]
+}
+
+/** VNC 连接状态(与后端 events.VncStatusPayload 对应)。 */
+export interface VncStatusPayload {
+  connectionId: string
+  sessionId?: string
+  status: 'connecting' | 'connected' | 'disconnected' | 'error' | string
+  message?: string
+  desktopName?: string
+}
+
+/** VNC 远端剪贴板文本(与后端 events.VncClipboardPayload 对应)。 */
+export interface VncClipboardPayload {
+  connectionId: string
+  sessionId?: string
+  text: string
+}
+
+/** VNC 远端响铃(与后端 events.VncBellPayload 对应)。 */
+export interface VncBellPayload {
+  connectionId: string
+  sessionId?: string
 }

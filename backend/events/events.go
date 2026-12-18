@@ -41,6 +41,12 @@ const (
 	// DockerLogData / DockerLogExit 容器实时日志(docker logs -f)输出与结束。
 	DockerLogData = "docker-log-data"
 	DockerLogExit = "docker-log-exit"
+
+	// VncStatus / VncFrame / VncClipboard / VncBell 内置 VNC(RFB) 客户端事件。
+	VncStatus    = "vnc-status"
+	VncFrame     = "vnc-frame"
+	VncClipboard = "vnc-clipboard"
+	VncBell      = "vnc-bell"
 )
 
 // DockerStreamDataPayload docker exec/logs 流式输出负载(Data 序列化为 base64)。
@@ -142,4 +148,45 @@ type SerialStatusPayload struct {
 	SessionID string `json:"sessionId"`
 	Status    string `json:"status"`
 	Message   string `json:"message,omitempty"`
+}
+
+// VncRect 一帧画面更新中的单个矩形, Data 为 RGBA 像素(宽*高*4, JSON base64)。
+type VncRect struct {
+	X    int    `json:"x"`
+	Y    int    `json:"y"`
+	W    int    `json:"w"`
+	H    int    `json:"h"`
+	Data []byte `json:"data"`
+}
+
+// VncFramePayload vnc-frame 负载: 桌面尺寸 + 本次更新的矩形列表(可空, 仅表示尺寸变化)。
+type VncFramePayload struct {
+	ConnectionID string    `json:"connectionId"`
+	SessionID    string    `json:"sessionId,omitempty"`
+	Width        int       `json:"width"`
+	Height       int       `json:"height"`
+	Rects        []VncRect `json:"rects,omitempty"`
+}
+
+// VncStatusPayload vnc-status 负载。
+// Status: "connecting" | "connected" | "disconnected" | "error"
+type VncStatusPayload struct {
+	ConnectionID string `json:"connectionId"`
+	SessionID    string `json:"sessionId,omitempty"`
+	Status       string `json:"status"`
+	Message      string `json:"message,omitempty"`
+	DesktopName  string `json:"desktopName,omitempty"`
+}
+
+// VncClipboardPayload vnc-clipboard 负载(远端剪贴板文本)。
+type VncClipboardPayload struct {
+	ConnectionID string `json:"connectionId"`
+	SessionID    string `json:"sessionId,omitempty"`
+	Text         string `json:"text"`
+}
+
+// VncBellPayload vnc-bell 负载(远端响铃提示)。
+type VncBellPayload struct {
+	ConnectionID string `json:"connectionId"`
+	SessionID    string `json:"sessionId,omitempty"`
 }

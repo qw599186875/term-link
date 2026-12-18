@@ -13,7 +13,11 @@ import type {
   SshStatusPayload,
   TerminalDataPayload,
   TelnetStatusPayload,
-  TransferProgressPayload
+  TransferProgressPayload,
+  VncBellPayload,
+  VncClipboardPayload,
+  VncFramePayload,
+  VncStatusPayload
 } from '@/types/events'
 
 export {EVT}
@@ -54,3 +58,7 @@ export const onDockerLogData = (cb: (p: DockerStreamDataPayload) => void) =>
   on(EVT.dockerLogData, cb)
 export const onDockerLogExit = (cb: (p: DockerStreamExitPayload) => void) =>
   on(EVT.dockerLogExit, cb)
+export const onVncStatus = (cb: (p: VncStatusPayload) => void) => on(EVT.vncStatus, cb)
+export const onVncFrame = (cb: (p: VncFramePayload) => void) => on(EVT.vncFrame, cb)
+export const onVncClipboard = (cb: (p: VncClipboardPayload) => void) => on(EVT.vncClipboard, cb)
+export const onVncBell = (cb: (p: VncBellPayload) => void) => on(EVT.vncBell, cb)

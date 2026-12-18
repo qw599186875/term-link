@@ -59,6 +59,8 @@ type App struct {
 	mq *mqx.Manager
 	// dockerStreams 远端 docker 流式会话(exec 交互终端 / logs -f 实时日志)。
 	dockerStreams *dockerStreamManager
+	// vnc 内置 VNC(RFB) 客户端连接管理。
+	vnc *vncManager
 }
 
 // New 创建应用实例(组装全部服务)。
@@ -110,6 +112,7 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	a.sql = sqlx.NewManager()
 	a.nosql = nosqlx.NewManager()
 	a.mq = mqx.NewManager(emit)
+	a.vnc = newVncManager(emit)
 	if km, err := keysx.NewManager(st.ConfigDir(), filepath.Join(st.DataDir(), sshx.KnownHostsFile)); err == nil {
 		a.keys = km
 	}
@@ -151,6 +154,9 @@ func (a *App) ShutdownDataServices() {
 	}
 	if a.mq != nil {
 		a.mq.CloseAll()
+	}
+	if a.vnc != nil {
+		a.vnc.CloseAll()
 	}
 	// 结束仍存活的会话浏览器窗口并停止其本地代理。
 	if a.browser != nil {

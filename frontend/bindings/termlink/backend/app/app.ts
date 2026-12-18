@@ -43,6 +43,9 @@ import * as store$0 from "../store/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as transfer$0 from "../transfer/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as vncx$0 from "../vncx/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -2383,6 +2386,71 @@ export function UpdateSessionMonitorTablePins(id: string, table: string, pins: s
  */
 export function UpdateSessionQuick(id: string, folders: string[], items: model$0.QuickItem[]): $CancellablePromise<void> {
     return $Call.ByID(1126456743, id, folders, items);
+}
+
+/**
+ * VncClipboard 发送本地剪贴板文本到远端(ClientCutText)。
+ */
+export function VncClipboard(connID: string, text: string): $CancellablePromise<void> {
+    return $Call.ByID(2472203260, connID, text);
+}
+
+/**
+ * VncConnect 建立内置 VNC 连接并开始接收帧更新。
+ * connID 为标签级连接 id(事件按该 id 过滤); sessionID 非空时会话配置补齐缺失的主机/端口/密码。
+ * 连接/握手同步完成: 成功返回 nil 并通过 vnc-status(connected) 通知; 失败返回错误原因。
+ */
+export function VncConnect(connID: string, sessionID: string, req: vncx$0.ConnectRequest): $CancellablePromise<void> {
+    return $Call.ByID(2598865312, connID, sessionID, req);
+}
+
+/**
+ * VncDisconnect 主动断开指定 VNC 连接(幂等); 关闭标签时调用。
+ */
+export function VncDisconnect(connID: string): $CancellablePromise<void> {
+    return $Call.ByID(3910556100, connID);
+}
+
+/**
+ * VncKey 发送键盘输入(keysym 为 X11 keysym; down=true 按下, false 抬起)。
+ */
+export function VncKey(connID: string, keysym: number, down: boolean): $CancellablePromise<void> {
+    return $Call.ByID(4177412361, connID, keysym, down);
+}
+
+/**
+ * VncPointer 发送鼠标输入; mask: bit0 左键, bit1 中键, bit2 右键, bit3 滚轮下, bit4 滚轮上。
+ */
+export function VncPointer(connID: string, mask: number, x: number, y: number): $CancellablePromise<void> {
+    return $Call.ByID(2550627715, connID, mask, x, y);
+}
+
+/**
+ * VncRefresh 请求一次整屏刷新(非增量)。
+ */
+export function VncRefresh(connID: string): $CancellablePromise<void> {
+    return $Call.ByID(2734293113, connID);
+}
+
+/**
+ * VncSaveOptions 将 VNC 会话选项写回会话 extra["vnc"](不触碰凭据等其他字段)。
+ */
+export function VncSaveOptions(sessionID: string, options: vncx$0.Options): $CancellablePromise<void> {
+    return $Call.ByID(1216886123, sessionID, options);
+}
+
+/**
+ * VncSetEncodings 运行时调整 Tight 画质/压缩等级(1-9; 0=服务端默认)并请求整屏刷新。
+ */
+export function VncSetEncodings(connID: string, quality: number, compression: number): $CancellablePromise<void> {
+    return $Call.ByID(2745068464, connID, quality, compression);
+}
+
+/**
+ * VncSetReadOnly 运行时切换指定连接的只读模式(只读时后端拒绝鼠标/键盘/剪贴板发送)。
+ */
+export function VncSetReadOnly(connID: string, readOnly: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3199447356, connID, readOnly);
 }
 
 // Private type creation functions

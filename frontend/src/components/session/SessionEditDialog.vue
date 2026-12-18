@@ -30,6 +30,10 @@ import {
   RDP_AUDIO_CAPTURE, RDP_AUDIO_MODES, RDP_AUTH_LEVELS, RDP_BPP_OPTIONS, RDP_GATEWAY_CREDS, RDP_GATEWAY_USAGES,
   RDP_RESOLUTION_PRESETS, RDP_SCREEN_MODES, defaultRdpOptions, encodeRdpOptions, parseRdpOptions, type RdpOptions
 } from '@/utils/rdp'
+import {
+  VNC_AUTH_MODES, VNC_COLOR_DEPTHS, VNC_SCALE_MODES, defaultVncOptions, encodeVncOptions, levelOptions,
+  parseVncOptions, type VncOptions
+} from '@/utils/vnc'
 
 type Session = model.SessionConfig
 type Folder = model.SessionFolder
@@ -217,6 +221,8 @@ interface FormState {
   propDisabled: string[]
   /** RDP 专属参数(存 extra.rdp JSON; gatewayPassword 存 extraSecrets) */
   rdp: RdpOptions
+  /** VNC 专属参数(存 extra.vnc JSON; 密码沿用会话密码字段/全局凭据) */
+  vnc: VncOptions
 }
 
 const form = reactive<FormState>({
@@ -303,11 +309,15 @@ const form = reactive<FormState>({
   zmqBind: false,
   propRows: [],
   propDisabled: [],
-  rdp: defaultRdpOptions()
+  rdp: defaultRdpOptions(),
+  vnc: defaultVncOptions()
 })
 
 const isSerial = computed(() => form.protocol === 'serial')
 const isRdp = computed(() => form.protocol === 'rdp')
+const isVnc = computed(() => form.protocol === 'vnc')
+/** 全局默认密码凭据是否已配置(VNC 表单提示/校验用)。 */
+const hasPasswordGlobalDefault = computed(() => Boolean(ui.settings?.sshPasswordCredentialId))
 /** SSH 与独立 SFTP 共用连接配置(代理/跳板、SFTP 默认路径、保活等)。 */
 const needProxy = computed(() => form.protocol === 'ssh' || form.protocol === 'sftp')
 
@@ -403,6 +413,7 @@ watch(
       form.propDisabled = parseDisabled(s.extra?.['_disabled'])
       form.rdp = parseRdpOptions(s.extra?.['rdp'])
       form.rdp.gatewayPassword = s.extraSecrets?.['rdpGatewayPassword'] || ''
+      form.vnc = parseVncOptions(s.extra?.['vnc'])
       extraKeep = preserveUnknownExtra(s.extra)
     } else {
       const proto = protocolMeta(defProto)
@@ -441,6 +452,7 @@ watch(
       form.enableX11 = false
       form.propDisabled = []
       form.rdp = defaultRdpOptions()
+      form.vnc = defaultVncOptions()
       extraKeep = {}
     }
     activeCategory.value = categoryKeyOf(form.protocol)
@@ -537,10 +549,11 @@ function buildSession(): Session {
   const mq = isMq.value
   const data = sql || nosql || mq
   const rdp = isRdp.value
-  const auth = sshLike ? form.authMethod : (data ? 'password' : '')
+  const vnc = isVnc.value
+  const auth = sshLike ? form.authMethod : ((data || rdp || vnc) ? 'password' : '')
   const useGlobal = form.credentialSource === 'global'
-  // 数据库/NoSQL/MQ/RDP 会话沿用密码/全局凭据逻辑; 其他非 SSH 协议保持原有行为(不保存密码)。
-  const passwordEnabled = sshLike ? auth === 'password' : (data || rdp)
+  // 数据库/NoSQL/MQ/RDP/VNC 会话沿用密码/全局凭据逻辑; 其他非 SSH 协议保持原有行为(不保存密码)。
+  const passwordEnabled = sshLike ? auth === 'password' : (data || rdp || vnc)
   // 属性启用开关(未启用=按默认处理, 保存时不写入对应字段)
   const aliveOn = enabled('keepAlive')
   const scriptsOn = enabled('loginScripts')
@@ -591,6 +604,12 @@ function buildSession(): Session {
       delete extraSecrets['rdpGatewayPassword']
     }
   }
+  // VNC 参数: 认证/显示/剪贴板/画质整体写 extra["vnc"]; 密码沿用会话密码字段/全局凭据
+  if (vnc) {
+    extra = {...(extra || {}), vnc: encodeVncOptions(form.vnc)}
+  } else if (extra) {
+    delete extra['vnc']
+  }
   // 属性启用开关: 仅记录未启用项(缺省=全部启用), 旧会话无该键天然兼容
   if (form.propDisabled.length) {
     extra = {...(extra || {}), _disabled: JSON.stringify(form.propDisabled)}
@@ -605,7 +624,7 @@ function buildSession(): Session {
     host: isSerial.value ? '' : form.host,
     port: isSerial.value ? 0 : form.port,
     username: form.username,
-    authMethod: data || rdp ? 'password' : form.authMethod,
+    authMethod: data || rdp || vnc ? 'password' : form.authMethod,
     // 凭据按认证方式写入: 密码认证只留密码, 公钥认证只留私钥/口令; 全局凭据时不写明文。
     password: passwordEnabled && !useGlobal ? form.password : '',
     privateKey: sshLike && auth === 'publickey' && !useGlobal ? form.privateKey : '',
@@ -683,6 +702,20 @@ function validate(): string {
       if (o.gatewayUsage !== 0 && o.gatewayCredSource === 1 && !o.gatewayUsername.trim()) {
         return '网关单独凭据需填写网关用户名'
       }
+    }
+    if (form.credentialSource === 'global') {
+      const picked = form.passwordCredentialId
+      if (picked && !passwordOptions.value.some((opt) => opt.value === picked)) {
+        return '所选的全局密码凭据已不存在, 请重新选择或删除该引用'
+      }
+      if (!picked && !ui.settings?.sshPasswordCredentialId) {
+        return '请选择全局密码凭据(或在全局设置中配置默认密码凭据)'
+      }
+    }
+  }
+  if (isVnc.value) {
+    if (form.vnc.scaleMode === 'custom' && (!(form.vnc.customScale >= 25) || form.vnc.customScale > 400)) {
+      return 'VNC 自定义缩放需在 25–400(%) 之间'
     }
     if (form.credentialSource === 'global') {
       const picked = form.passwordCredentialId
@@ -1024,7 +1057,7 @@ async function copyTestReport() {
           <div class="flex gap-2.5">
             <label class="flex-1">
               <span class="text-text-dim">用户名</span>
-              <n-input v-model:value="form.username" size="small" :placeholder="isSQL ? '数据库用户名' : (isNosql ? '数据库/NoSQL 用户名(可留空)' : (isMq ? 'MQ 用户名/访问密钥(可留空)' : 'root'))"/>
+              <n-input v-model:value="form.username" size="small" :placeholder="isSQL ? '数据库用户名' : (isNosql ? '数据库/NoSQL 用户名(可留空)' : (isMq ? 'MQ 用户名/访问密钥(可留空)' : (isVnc ? '用户名(可选, 部分认证使用)' : 'root')))"/>
             </label>
             <label v-if="form.protocol === 'ssh' || form.protocol === 'sftp'" class="w-[150px]">
               <span class="text-text-dim">认证方式(SSH)</span>
@@ -1525,6 +1558,93 @@ async function copyTestReport() {
                   <n-input v-model:value="form.rdp.shellWorkingDir" size="small" placeholder="Shell 工作目录(可留空)" class="w-[220px]"/>
                 </div>
               </PropSwitchRow>
+            </div>
+          </template>
+
+          <!-- VNC(RFB) 参数: 认证、显示/会话、剪贴板与画质, 整体写 extra["vnc"] -->
+          <template v-else-if="isVnc">
+            <div class="grid grid-cols-2 gap-2.5">
+              <label class="min-w-0">
+                <span class="text-text-dim">认证方式</span>
+                <n-select v-model:value="form.vnc.authMode" :options="VNC_AUTH_MODES" size="small"/>
+              </label>
+              <div class="min-w-0">
+                <span class="text-text-dim">密码凭据</span>
+                <div class="flex items-center gap-1.5">
+                  <n-radio-group v-model:value="form.credentialSource" size="small">
+                    <n-radio-button value="manual">手动</n-radio-button>
+                    <n-radio-button value="global">全局密码</n-radio-button>
+                  </n-radio-group>
+                  <n-input
+                    v-if="form.credentialSource === 'manual'"
+                    v-model:value="form.password"
+                    class="min-w-0 flex-1"
+                    type="password"
+                    show-password-on="click"
+                    size="small"
+                    placeholder="留空表示空密码"
+                  />
+                  <n-select
+                    v-else
+                    v-model:value="form.passwordCredentialId"
+                    :options="passwordOptions"
+                    size="small"
+                    clearable
+                    placeholder="选择密码凭据"
+                    class="min-w-0 flex-1"
+                  />
+                </div>
+              </div>
+            </div>
+            <div class="text-[10px] text-text-dim">
+              VNC 密码仅前 8 位有效; 密码沿用会话密码字段(主密码加密存储), 全局凭据不保存明文到会话。
+              <span v-if="hasPasswordGlobalDefault"> 未选择时使用全局设置中的默认密码凭据。</span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <label class="min-w-0">
+                <span class="text-text-dim">缩放</span>
+                <n-select v-model:value="form.vnc.scaleMode" :options="VNC_SCALE_MODES" size="small"/>
+              </label>
+              <label v-if="form.vnc.scaleMode === 'custom'" class="min-w-0">
+                <span class="text-text-dim">缩放比例(%)</span>
+                <input
+                  v-model.number="form.vnc.customScale"
+                  type="number"
+                  min="25"
+                  max="400"
+                  step="5"
+                  class="h-7 w-full rounded border border-line bg-canvas px-2 text-[12px] text-text-main outline-none placeholder:text-text-dim focus:border-primary/50"
+                  placeholder="25-400"
+                />
+              </label>
+              <label class="min-w-0">
+                <span class="text-text-dim">颜色深度</span>
+                <n-select v-model:value="form.vnc.colorDepth" :options="VNC_COLOR_DEPTHS" size="small"/>
+              </label>
+              <label class="min-w-0">
+                <span class="text-text-dim">Tight 画质</span>
+                <n-select v-model:value="form.vnc.quality" :options="levelOptions(9)" size="small"/>
+              </label>
+              <label class="min-w-0">
+                <span class="text-text-dim">压缩等级</span>
+                <n-select v-model:value="form.vnc.compression" :options="levelOptions(9)" size="small"/>
+              </label>
+            </div>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-text-sub">
+              <label class="flex items-center gap-1">
+                <input v-model="form.vnc.shared" type="checkbox" class="accent-primary"/>共享会话
+              </label>
+              <label class="flex items-center gap-1">
+                <input v-model="form.vnc.readOnly" type="checkbox" class="accent-primary"/>只读模式
+              </label>
+              <label class="flex items-center gap-1">
+                <input v-model="form.vnc.clipboardSync" type="checkbox" class="accent-primary"/>剪贴板自动同步
+              </label>
+            </div>
+            <div class="text-[10px] leading-relaxed text-text-dim">
+              内置 RFB 客户端(一期): 支持 RFB 3.3/3.7/3.8、无认证与 VNC 密码(DES)、Tight/ZRLE/Hextile/Raw/CopyRect 编码;
+              不支持 TLS/VeNCrypt 与跳板隧道。关闭「共享会话」为独占连接, 会踢掉其它已连接的客户端。
             </div>
           </template>
         </template>
