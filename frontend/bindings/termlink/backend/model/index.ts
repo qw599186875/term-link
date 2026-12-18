@@ -3,6 +3,8 @@
 
 export {
     AppSettings,
+    BrowserOpenResult,
+    BrowserStatus,
     Command,
     Credential,
     DiskInfo,

@@ -9,7 +9,7 @@ import '@xterm/xterm/css/xterm.css'
 import {NButton, NInput, NModal, useMessage} from 'naive-ui'
 import {
   Activity, ArrowDownToLine, ArrowLeftRight, CaseSensitive, ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser,
-  KeyRound, LoaderCircle, PlugZap, RotateCw, Save, Search, TextSelect, X
+  Globe, KeyRound, LoaderCircle, PlugZap, RotateCw, Save, Search, TextSelect, X
 } from 'lucide-vue-next'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
@@ -53,6 +53,7 @@ import CompletionLayer from '@/components/terminal/CompletionLayer.vue'
 import GhostSuggestion from '@/components/terminal/GhostSuggestion.vue'
 import DeployKeyDialog from '@/components/terminal/DeployKeyDialog.vue'
 import RzSzDialog from '@/components/terminal/RzSzDialog.vue'
+import BrowserOpenDialog from '@/components/terminal/BrowserOpenDialog.vue'
 import {useTerminalCompletions} from '@/composables/useTerminalCompletions'
 import {useMultiExecStore} from '@/stores/multiExec'
 import {useMultiPaste} from '@/composables/useMultiPaste'
@@ -685,7 +686,8 @@ function openTermMenu(ev: MouseEvent) {
     items.push(
       {divider: true},
       {label: 'rz/sz 文件传输…', icon: ArrowLeftRight, onClick: () => { rzszOpen.value = true }},
-      {label: '部署公钥到服务器…', icon: KeyRound, onClick: () => { deployKeyOpen.value = true }}
+      {label: '部署公钥到服务器…', icon: KeyRound, onClick: () => { deployKeyOpen.value = true }},
+      {label: '打开代理浏览器…', icon: Globe, onClick: () => { browserOpen.value = true }}
     )
   }
   if (multi.active) {
@@ -815,6 +817,8 @@ async function copyStopReason() {
 const detailOpen = ref(false)
 const deployKeyOpen = ref(false)
 const rzszOpen = ref(false)
+/** SSH 代理浏览器启动确认弹窗 */
+const browserOpen = ref(false)
 const isSshSession = computed(() => engine() === 'ssh' && props.pane.kind === 'session')
 const isConnected = computed(() => state.value === 'connected')
 const monitorEntry = computed(() => monitorStore.states[connId])
@@ -1018,7 +1022,7 @@ if (typeof ResizeObserver !== 'undefined') {
       <!-- 终端主体 -->
       <div class="relative min-w-0 flex-1" @contextmenu="openTermMenu">
         <div ref="host" class="absolute inset-0"/>
-        <!-- SSH 已连接时右上角常驻操作: 文件传输 / 部署公钥 / 监控开关 -->
+        <!-- SSH 已连接时右上角常驻操作: 文件传输 / 部署公钥 / 监控开关 / 代理浏览器 -->
         <div v-if="canStartMonitor" class="absolute right-2 top-2 z-20 flex items-center gap-1">
           <button
             class="flex items-center gap-1 rounded-full border border-primary/40 bg-primary/15 px-2 py-0.5 text-[10px] text-primary shadow transition hover:bg-primary/25"
@@ -1043,6 +1047,13 @@ if (typeof ResizeObserver !== 'undefined') {
             @click="monitorOn ? disableMonitor() : enableMonitor()"
           >
             <Activity :size="11"/> {{ monitorOn ? '监控中' : '监控' }}
+          </button>
+          <button
+            class="flex items-center gap-1 rounded-full border border-primary/40 bg-primary/15 px-2 py-0.5 text-[10px] text-primary shadow transition hover:bg-primary/25"
+            title="通过当前 SSH 会话打开系统浏览器(全部流量经服务器代理)"
+            @click="browserOpen = true"
+          >
+            <Globe :size="11"/> 浏览器
           </button>
         </div>
         <!-- 查找条(Ctrl+Shift+F): 终端固定深色, 不随皮肤; 有监控按钮时下移避让 -->
@@ -1186,6 +1197,13 @@ if (typeof ResizeObserver !== 'undefined') {
     <RzSzDialog
       v-model:show="rzszOpen"
       :connection-id="connId"
+      :target-label="pane.title"
+    />
+
+    <!-- 代理浏览器(确认后拉起系统浏览器独立窗口, 流量经当前 SSH 会话代理) -->
+    <BrowserOpenDialog
+      v-model:show="browserOpen"
+      :session-id="groupId"
       :target-label="pane.title"
     />
 

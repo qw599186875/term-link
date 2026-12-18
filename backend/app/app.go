@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/crypto/ssh"
 
+	"termlink/backend/browserx"
 	"termlink/backend/crypto"
 	"termlink/backend/events"
 	"termlink/backend/ftpx"
@@ -40,7 +41,9 @@ type App struct {
 	local    *localterm.Manager
 	transfer *transfer.Queue
 	tunnels  *tunnelx.Manager
-	ftp      *ftpx.Manager
+	// browser 会话浏览器管理器(本地 SOCKS5 + 系统浏览器窗口)。
+	browser *browserx.Manager
+	ftp     *ftpx.Manager
 	servers  *serversx.Manager
 	// sftpEdits 本机编辑器编辑会话(远端文件 ↔ 本地临时副本)。
 	sftpEdits *sftpEditManager
@@ -85,6 +88,12 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 		},
 		a.dialTunnelSession,
 	)
+	a.browser = browserx.NewManager(browserx.Options{
+		DataDir: st.DataDir(),
+		GetClient: func(sessionID string) *ssh.Client {
+			return a.ssh.ClientBySession(sessionID)
+		},
+	})
 	a.ftp = ftpx.NewManager()
 	a.servers = serversx.NewManager()
 	// 本机编辑器编辑会话: 复用同一套 SFTP 文本读写与全局设置(大小上限/编辑器路径)。
@@ -142,5 +151,9 @@ func (a *App) ShutdownDataServices() {
 	}
 	if a.mq != nil {
 		a.mq.CloseAll()
+	}
+	// 结束仍存活的会话浏览器窗口并停止其本地代理。
+	if a.browser != nil {
+		a.browser.CloseAll()
 	}
 }

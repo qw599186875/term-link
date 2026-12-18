@@ -4,10 +4,8 @@ package tunnelx
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"sort"
@@ -20,6 +18,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"termlink/backend/model"
+	"termlink/backend/socksx"
 )
 
 // directDialTimeout 直连动作的连接超时。
@@ -399,19 +398,9 @@ func (m *Manager) handleRemoteForward(st *runState, conn net.Conn) {
 	relay(conn, local)
 }
 
-// relay 双向拷贝直至任一端关闭。
+// relay 双向拷贝直至任一端关闭(转发逻辑统一由 socksx.Relay 提供)。
 func relay(a, b net.Conn) {
-	done := make(chan struct{}, 2)
-	copyOne := func(dst, src net.Conn) {
-		_, _ = io.Copy(dst, src)
-		if tc, ok := dst.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
-		done <- struct{}{}
-	}
-	go copyOne(a, b)
-	go copyOne(b, a)
-	<-done
+	socksx.Relay(a, b)
 }
 
 // ---- 动态 SOCKS5 ----
@@ -423,72 +412,37 @@ func (m *Manager) handleSocks(st *runState, conn net.Conn) {
 		st.release(conn)
 		_ = conn.Close()
 	}()
-
-	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
-	head := make([]byte, 2)
-	if _, err := io.ReadFull(conn, head); err != nil {
-		slog.Debug("socks handshake failed", "tunnel", st.id, "err", err)
-		return
-	}
-	if head[0] != 0x05 {
-		return
-	}
-	methods := make([]byte, int(head[1]))
-	if _, err := io.ReadFull(conn, methods); err != nil {
-		return
-	}
-	if _, err := conn.Write([]byte{0x05, 0x00}); err != nil {
-		return
-	}
-	req := make([]byte, 4)
-	if _, err := io.ReadFull(conn, req); err != nil {
-		return
-	}
-	if req[0] != 0x05 || req[1] != 0x01 {
-		_, _ = conn.Write(socksReply(0x07))
-		return
-	}
-	host, err := readSocksAddr(conn, req[3])
-	if err != nil {
-		_, _ = conn.Write(socksReply(0x08))
-		return
-	}
-	portB := make([]byte, 2)
-	if _, err := io.ReadFull(conn, portB); err != nil {
-		return
-	}
-	port := binary.BigEndian.Uint16(portB)
-
-	action, rule, segment := matchAction(st.rs.Load(), host, port)
-	remote, derr := m.dialByAction(st, action, host, port)
-	if derr != nil {
-		slog.Warn("socks dial failed", "tunnel", st.id, "host", host, "port", port,
-			"action", action, "rule", rule, "err", derr)
-		_, _ = conn.Write(socksReply(0x05))
-		return
-	}
-	st.track(remote)
-	defer func() {
-		st.release(remote)
-		_ = remote.Close()
-	}()
-
-	// 回复成功 + 绑定地址(使用连接本地地址)
-	resp := []byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}
-	if la, ok := remote.LocalAddr().(*net.TCPAddr); ok && la.IP != nil {
-		ip := la.IP.To4()
-		if ip != nil {
-			copy(resp[4:8], ip)
-			binary.BigEndian.PutUint16(resp[8:10], uint16(la.Port))
+	socksx.Handle(conn, func(host string, port uint16) (net.Conn, error) {
+		action, rule, segment := matchAction(st.rs.Load(), host, port)
+		remote, err := m.dialByAction(st, action, host, port)
+		if err != nil {
+			slog.Warn("socks dial failed", "tunnel", st.id, "host", host, "port", port,
+				"action", action, "rule", rule, "err", err)
+			return nil, err
 		}
-	}
-	if _, err := conn.Write(resp); err != nil {
-		return
-	}
-	_ = conn.SetDeadline(time.Time{})
-	slog.Info("socks connect", "tunnel", st.id, "host", host, "port", port,
-		"action", action, "rule", rule, "segment", segment)
-	relay(conn, remote)
+		st.track(remote)
+		slog.Info("socks connect", "tunnel", st.id, "host", host, "port", port,
+			"action", action, "rule", rule, "segment", segment)
+		// 连接关闭时从运行态连接表移除, 避免长期运行后 map 累积已关闭连接。
+		return &releaseConn{Conn: remote, onClose: func() { st.release(remote) }}, nil
+	})
+}
+
+// releaseConn 在出站连接关闭时执行一次清理回调(从 runState 连接表移除)。
+type releaseConn struct {
+	net.Conn
+	once    sync.Once
+	onClose func()
+}
+
+// Close 关闭底层连接并触发一次清理回调。
+func (c *releaseConn) Close() error {
+	c.once.Do(func() {
+		if c.onClose != nil {
+			c.onClose()
+		}
+	})
+	return c.Conn.Close()
 }
 
 // dialByAction 按动作建立出站连接: direct 本机直连, proxy 经承载会话。
@@ -502,39 +456,6 @@ func (m *Manager) dialByAction(st *runState, action, host string, port uint16) (
 		return nil, errors.New("承载隧道的 SSH 会话未连接")
 	}
 	return client.Dial("tcp", target)
-}
-
-func socksReply(code byte) []byte {
-	return []byte{0x05, code, 0, 1, 0, 0, 0, 0, 0, 0}
-}
-
-func readSocksAddr(conn net.Conn, atyp byte) (string, error) {
-	switch atyp {
-	case 0x01: // IPv4
-		b := make([]byte, 4)
-		if _, err := io.ReadFull(conn, b); err != nil {
-			return "", err
-		}
-		return net.IP(b).String(), nil
-	case 0x03: // 域名
-		lb := make([]byte, 1)
-		if _, err := io.ReadFull(conn, lb); err != nil {
-			return "", err
-		}
-		b := make([]byte, int(lb[0]))
-		if _, err := io.ReadFull(conn, b); err != nil {
-			return "", err
-		}
-		return string(b), nil
-	case 0x04: // IPv6
-		b := make([]byte, 16)
-		if _, err := io.ReadFull(conn, b); err != nil {
-			return "", err
-		}
-		return net.IP(b).String(), nil
-	default:
-		return "", errors.New("未知地址类型")
-	}
 }
 
 // ---- 连接与状态维护 ----
