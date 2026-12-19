@@ -2,13 +2,12 @@
 import {computed, ref} from 'vue'
 import {
   Activity, ArrowRight, BookOpen, Folder, Globe, Keyboard, Rocket, Server,
-  Shield, Star, Terminal
+  Shield, Terminal
 } from 'lucide-vue-next'
 import {useMessage} from 'naive-ui'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {uid} from '@/utils/uid'
-import {protocolMeta} from '@/utils/protocol'
 
 const session = useSessionStore()
 const tabStore = useTabStore()
@@ -22,16 +21,6 @@ function startLocal(shell: string) {
     shell
   })
 }
-
-function protoColor(protocol: string): string {
-  return protocolMeta(protocol).color
-}
-
-const recent = computed(() =>
-  [...session.sessions]
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .slice(0, 6)
-)
 
 const stats = computed(() => [
   {label: '会话', value: session.sessions.length},
@@ -105,38 +94,6 @@ function tip(name: string) {
           <div class="text-lg font-semibold">{{ s.value }}</div>
           <div class="mt-0.5 text-[11px] text-text-dim">{{ s.label }}</div>
         </div>
-      </div>
-
-      <!-- 最近会话 -->
-      <div class="mt-6 flex items-center gap-2 text-[13px] font-semibold">
-        <Star :size="14" class="text-warn"/> 最近会话
-      </div>
-      <div
-        v-if="recent.length"
-        class="mt-3 grid grid-cols-3 gap-3"
-      >
-        <button
-          v-for="r in recent"
-          :key="r.id"
-          class="group flex items-center gap-3 rounded-lg border border-line bg-panel p-3 text-left transition hover:border-primary/40"
-          @click="tip(r.name)"
-        >
-          <span
-            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
-            :style="{background: protoColor(r.protocol) + '22', color: protoColor(r.protocol)}"
-          >
-            <Terminal :size="15"/>
-          </span>
-          <span class="min-w-0">
-            <span class="tl-ellipsis block text-[13px] font-medium">{{ r.name }}</span>
-            <span class="tl-ellipsis block text-[11px] text-text-dim">
-              {{ r.protocol.toUpperCase() }} · {{ r.username }}@{{ r.host }}:{{ r.port }}
-            </span>
-          </span>
-        </button>
-      </div>
-      <div v-else class="mt-3 rounded-lg border border-dashed border-line p-5 text-center text-xs text-text-dim">
-        暂无会话 — 从左侧新建或使用顶部快速连接发起 SSH
       </div>
 
       <!-- 功能矩阵 -->
