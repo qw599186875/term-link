@@ -5,9 +5,6 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
-/**
- * ConnManager 管理全部 SSH 连接与键盘交互请求。
- */
 export class ConnManager {
 
     /** Creates a new ConnManager instance. */

@@ -32,6 +32,7 @@ const (
 	ServersFile         = "servers.json"
 	TransferHistoryFile = "transfer_history.json"
 	CryptoFile          = "crypto.json"
+	AIProvidersFile     = "ai_providers.json"
 
 	// ConfigFileName 固定目录中的全局配置文件。
 	ConfigFileName = "config.json"
@@ -64,6 +65,8 @@ type Store struct {
 	servers          []model.ServerConfig
 	transferHistory  []model.TransferHistoryEntry
 	transferOrderNew bool // true: transfer_history.json 内容按最新在前
+	// aiProviders AI Provider 配置(API Key 在解锁主密码时为密文)。
+	aiProviders []model.AIProvider
 }
 
 // Options Open 可选参数。
@@ -209,6 +212,9 @@ func (s *Store) loadAll() {
 	s.servers = srv
 
 	s.loadTransferHistory()
+
+	// AI Provider 配置(可选文件, 不存在视为空列表)。
+	_, _ = s.loadNamed(AIProvidersFile, &s.aiProviders)
 }
 
 // legacyHighlightPatterns 旧版内置高亮模式: 命中说明该条从未被用户改过, 可安全升级为新版。
@@ -263,6 +269,7 @@ func (s *Store) persist() {
 	_ = s.saveNamed(TunnelsFile, s.tunnels)
 	_ = s.saveNamed(ServersFile, s.servers)
 	_ = s.saveNamed(TransferHistoryFile, s.transferHistory)
+	_ = s.saveNamed(AIProvidersFile, s.aiProviders)
 }
 
 // loadServers 读取服务器配置。

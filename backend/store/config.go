@@ -62,7 +62,7 @@ func dataFiles() []string {
 		MacrosFile, MacroFoldersFile,
 		NotesFile, NoteFoldersFile,
 		StarredFile, TrashFile, CredentialsFile, TunnelsFile, ServersFile,
-		TransferHistoryFile, CryptoFile, "known_hosts",
+		TransferHistoryFile, CryptoFile, AIProvidersFile, "known_hosts",
 	}
 }
 

@@ -107,6 +107,9 @@ func (m *Manager) CloseAll() {
 	}
 }
 
+// Dialect 返回连接对应的数据库方言(如 mysql / postgresql / oracle / sqlserver)。
+func (c *Conn) Dialect() string { return string(c.dialect) }
+
 // Conn 获取指定连接。
 func (m *Manager) Conn(connectionID string) (*Conn, error) {
 	m.mu.Lock()

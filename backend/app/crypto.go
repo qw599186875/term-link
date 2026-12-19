@@ -87,6 +87,11 @@ func (a *App) CryptoChangePassword(oldPassword, newPassword string) error {
 			return err
 		}
 	}
+	// AI Provider 的 API Key 也随主密码换密钥重新加密(解密失败视为明文, 容错手工写入的数据)。
+	aiProviders := a.store.AIProviders()
+	for i := range aiProviders {
+		aiProviders[i] = a.decryptProviderKeyPlain(aiProviders[i])
+	}
 	// 设置新主密码(内存密钥切换为新密钥)。
 	newMeta, err := a.crypto.SetupMasterPassword(newPassword)
 	if err != nil {
@@ -103,10 +108,23 @@ func (a *App) CryptoChangePassword(oldPassword, newPassword string) error {
 			return err
 		}
 	}
+	for i := range aiProviders {
+		if aiProviders[i].APIKey == "" {
+			continue
+		}
+		enc, err := a.crypto.EncryptField(aiProviders[i].APIKey)
+		if err != nil {
+			return err
+		}
+		aiProviders[i].APIKey = enc
+	}
 	if err := a.store.SaveSessions(sessions); err != nil {
 		return err
 	}
 	if err := a.store.SaveCredentials(credentials); err != nil {
+		return err
+	}
+	if err := a.store.SaveAIProviders(aiProviders); err != nil {
 		return err
 	}
 	// 记住的旧 token 失效。
@@ -134,10 +152,17 @@ func (a *App) CryptoRemove() error {
 			return err
 		}
 	}
+	aiProviders := a.store.AIProviders()
+	for i := range aiProviders {
+		aiProviders[i] = a.decryptProviderKeyPlain(aiProviders[i])
+	}
 	if err := a.store.SaveSessions(sessions); err != nil {
 		return err
 	}
 	if err := a.store.SaveCredentials(credentials); err != nil {
+		return err
+	}
+	if err := a.store.SaveAIProviders(aiProviders); err != nil {
 		return err
 	}
 	if err := a.store.DeleteCryptoMeta(); err != nil {

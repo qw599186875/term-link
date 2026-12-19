@@ -6,8 +6,9 @@
  */
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSwitch, useMessage} from 'naive-ui'
-import {Activity, KeyRound, Settings, Terminal} from 'lucide-vue-next'
-import {GetSettings, PickLocalFile, SaveSettings} from '@/bridge'
+import {Activity, KeyRound, Settings, Sparkles, Terminal} from 'lucide-vue-next'
+import {AIProviderList, GetSettings, PickLocalFile, SaveSettings} from '@/bridge'
+import AIProviderDialog from '@/components/settings/AIProviderDialog.vue'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
 import {TERMINAL_THEMES, resolveTerminalTheme} from '@/theme/terminalThemes'
@@ -25,13 +26,25 @@ const message = useMessage()
 const ui = useUiStore()
 const credentialStore = useCredentialStore()
 
-type TabKey = 'ssh' | 'terminal' | 'monitor'
+type TabKey = 'ssh' | 'terminal' | 'monitor' | 'ai'
 const tabs: {key: TabKey; label: string; icon: typeof Terminal}[] = [
   {key: 'ssh', label: 'SSH 默认', icon: KeyRound},
   {key: 'terminal', label: '终端', icon: Terminal},
-  {key: 'monitor', label: '监控', icon: Activity}
+  {key: 'monitor', label: '监控', icon: Activity},
+  {key: 'ai', label: 'AI 助手', icon: Sparkles}
 ]
 const tab = ref<TabKey>('ssh')
+
+/** AI Provider 摘要(设置页展示用, 不展示明文 Key)与 Provider 管理弹窗开关。 */
+const aiProviders = ref<model.AIProvider[]>([])
+const aiDialogOpen = ref(false)
+async function reloadAIProviders() {
+  try {
+    aiProviders.value = await AIProviderList()
+  } catch {
+    aiProviders.value = []
+  }
+}
 
 const draft = ref<model.AppSettings | null>(null)
 const loading = ref(false)
@@ -74,6 +87,7 @@ watch(
     drag.x = 0
     drag.y = 0
     tab.value = props.initialTab || 'ssh'
+    void reloadAIProviders()
     loading.value = true
     try {
       await credentialStore.load().catch(() => undefined)
@@ -449,7 +463,7 @@ function endDrag() {
           </template>
 
           <!-- 监控 -->
-          <template v-else>
+          <template v-else-if="tab === 'monitor'">
             <div class="text-[11px] font-semibold text-text-sub">采集间隔</div>
             <div class="flex items-center gap-2">
               <n-input-number v-model:value="draft.monitorInterval" size="small" :min="1" :max="60" style="width: 120px"/>
@@ -466,6 +480,40 @@ function endDrag() {
             </div>
             <div class="text-[10px] text-text-dim">超过阈值时远程监控面板以告警色标记。</div>
           </template>
+
+          <!-- AI 助手 -->
+          <template v-else>
+            <div class="text-[11px] font-semibold text-text-sub">AI Provider</div>
+            <div class="space-y-1">
+              <div
+                v-if="!aiProviders.length"
+                class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[11px] text-text-dim"
+              >
+                尚未配置 AI Provider。配置后可在 SQL 查询面板使用「AI 助手」生成、优化或解释 SQL。
+              </div>
+              <div
+                v-for="p in aiProviders"
+                :key="p.id"
+                class="flex items-center gap-2 rounded border border-line/60 bg-canvas/40 px-2 py-1 text-[11px]"
+              >
+                <span class="font-medium text-text-main">{{ p.name }}</span>
+                <span v-if="p.isDefault" class="rounded bg-primary/15 px-1 text-[10px] text-primary">默认</span>
+                <span class="min-w-0 truncate text-text-dim">{{ p.model || '未设置模型' }}</span>
+                <span v-if="p.hasKey" class="ml-auto shrink-0 text-[10px] text-text-dim">{{ p.keyMasked }}</span>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <n-button size="small" type="primary" secondary @click="aiDialogOpen = true">管理 AI Provider…</n-button>
+              <span class="text-[10px] text-text-dim">支持 OpenAI 兼容接口、国内厂商预设与本地 Ollama / LM Studio</span>
+            </div>
+            <div class="text-[11px] font-semibold text-text-sub">使用说明与安全提示</div>
+            <div class="space-y-0.5 rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] leading-4 text-text-dim">
+              <div>· SQL 助手只给出建议与 SQL 代码块，需要手动点击插入/替换，不会自动执行任何语句。</div>
+              <div>· API Key 加密保存在数据目录，界面与日志不展示明文。</div>
+              <div>· 勾选「附带表结构」时，当前库的表结构 DDL 会随请求发送给所选服务商，请评估数据敏感度。</div>
+              <div>· 后续版本将在此扩展 AI 侧边助手、工具调用策略与审批（阶段 B）。</div>
+            </div>
+          </template>
         </div>
       </div>
 
@@ -478,4 +526,6 @@ function endDrag() {
       </div>
     </div>
   </n-modal>
+
+  <AIProviderDialog v-model:show="aiDialogOpen"/>
 </template>

@@ -1,9 +1,10 @@
 <script lang="ts" setup>
 // SQL 查询面板: CodeMirror SQL 编辑器 + 多结果集 + 写/DDL 二次确认 + 历史 + 导出。
-import {computed, ref, watch} from 'vue'
+import {computed, nextTick, ref, watch} from 'vue'
 import {NButton, NSelect, useMessage} from 'naive-ui'
-import {Clock, Download, History, Play, Square, X} from 'lucide-vue-next'
+import {Clock, Download, History, Play, Sparkles, Square, X} from 'lucide-vue-next'
 import SqlEditor from '@/components/data/common/SqlEditor.vue'
+import SqlAIAssistDialog from '@/components/data/sql/SqlAIAssistDialog.vue'
 import DataGrid, {type GridColumn, type GridRow} from '@/components/data/common/DataGrid.vue'
 import ConfirmDialog from '@/components/data/common/ConfirmDialog.vue'
 import ResizableSplit from '@/components/common/ResizableSplit.vue'
@@ -299,6 +300,30 @@ function formatTime(iso: string): string {
 
 const editorRef = ref<InstanceType<typeof SqlEditor> | null>(null)
 
+/* ---- AI 助手(阶段 A): 生成/优化/解释 SQL, 只插入不自动执行 ---- */
+const aiOpen = ref(false)
+/** 打开弹窗时的选中 SQL 快照(用于优化/解释); 无选中时子组件回退到全文。 */
+const aiSelected = ref('')
+/** 打开弹窗时的报错快照(作为 AI 上下文)。 */
+const aiError = ref('')
+
+function openAIAssist() {
+  aiSelected.value = editorRef.value?.getSelection() || ''
+  aiError.value = errorText.value
+  aiOpen.value = true
+}
+
+function onAIReplace(text: string) {
+  sql.value = text
+  nextTick(() => editorRef.value?.focus())
+}
+
+function onAIAppend(text: string) {
+  const base = sql.value.trimEnd()
+  sql.value = base ? `${base}\n\n${text}` : text
+  nextTick(() => editorRef.value?.focus())
+}
+
 function setSQL(text: string) {
   sql.value = text
 }
@@ -337,6 +362,16 @@ watch(
       <span class="mx-0.5 h-4 w-px bg-line"/>
       <span class="text-[11px] text-text-dim">最大行数</span>
       <NSelect v-model:value="maxRows" :options="maxRowsOptions" size="tiny" class="w-[74px]"/>
+      <button
+        type="button"
+        class="flex h-6 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-1.5 text-[11px] text-primary transition hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
+        :disabled="!props.connected"
+        title="AI 生成 / 优化 / 解释 SQL（只给建议，不自动执行）"
+        @click="openAIAssist"
+      >
+        <Sparkles :size="11"/>
+        AI 助手
+      </button>
       <button
         type="button"
         class="flex h-6 items-center gap-1 rounded border border-line px-1.5 text-[11px] text-text-sub transition hover:border-primary/50 hover:text-primary"
@@ -492,5 +527,20 @@ watch(
       <div class="text-[11px] text-text-dim">以下语句将修改数据库结构或数据, 请确认后执行:</div>
       <pre class="max-h-[46vh] overflow-auto whitespace-pre-wrap break-all rounded border border-line bg-canvas p-2 font-mono text-[11px] leading-4 text-text-main select-text">{{ confirmPreview }}</pre>
     </ConfirmDialog>
+
+    <!-- AI 助手(生成/优化/解释, 只插入不执行) -->
+    <SqlAIAssistDialog
+      v-model:show="aiOpen"
+      :connection-id="props.connectionId"
+      :protocol="props.protocol"
+      :database="props.database"
+      :schema="props.schema"
+      :sql="sql"
+      :selected-sql="aiSelected"
+      :error-text="aiError"
+      :connected="props.connected"
+      @replace="onAIReplace"
+      @append="onAIAppend"
+    />
   </div>
 </template>
