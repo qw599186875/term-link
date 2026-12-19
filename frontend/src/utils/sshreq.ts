@@ -19,6 +19,8 @@ type SessionConfig = {
   passwordCredentialId?: string
   privateKeyCredentialId?: string
   proxySessionId?: string
+  /** 多级代理链(SSH/SFTP), 从最外层到最内层。 */
+  proxyChain?: string[]
   // 提权配置(SSH): sudo 覆盖终端/监控/SFTP, su 仅终端。
   elevateEnabled?: boolean
   elevateMode?: string
@@ -99,6 +101,7 @@ export function buildSSHRequest(s?: SessionConfig | null): sshx.ConnectRequest {
     verifyHostKey: settings?.verifySshHostKey === true,
     clientVersion: resolveClientVersion(settings),
     proxySessionId: s?.proxySessionId || '',
+    proxyChain: s?.proxyChain || [],
     elevateEnabled,
     elevateMode: elevateEnabled ? (s?.elevateMode || 'sudo') : '',
     elevateUser: s?.elevateUser || '',

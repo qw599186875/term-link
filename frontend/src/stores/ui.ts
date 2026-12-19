@@ -17,7 +17,8 @@ export const useUiStore = defineStore('ui', () => {
   const settings = ref<AppSettings | null>(null)
 
   /* ---- 皮肤状态: skinId(预设 id 或 'custom') + 自定义色/模式 ---- */
-  const skinId = ref<string>('blue-dark')
+  // 默认皮肤 One Dark(2026-12-19 需求)
+  const skinId = ref<string>('one-dark')
   const customColor = ref<string>('#3D8BFF')
   const customMode = ref<SkinMode>('dark')
 
@@ -141,7 +142,8 @@ export const useUiStore = defineStore('ui', () => {
       } else if (PRESET_BY_ID.has(id)) {
         skinId.value = id
       } else {
-        skinId.value = s.theme === 'light' ? 'blue-light' : 'blue-dark'
+        // 老配置 skin 为空时统一回退到 One Dark(2026-12-19 需求)
+        skinId.value = s.theme === 'light' ? 'blue-light' : 'one-dark'
       }
       fontSize.value = s.fontSize || 14
       document.documentElement.style.fontSize = fontSize.value + 'px'

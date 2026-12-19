@@ -178,6 +178,7 @@ func (a *App) buildTunnelConnectRequest(sess model.SessionConfig) (sshx.ConnectR
 		KeepAliveMethod: keepMethod,
 		VerifyHostKey:   settings.VerifySSHHostKey,
 		ProxySessionID:  sess.ProxySessionID,
+		ProxyChain:      sess.ProxyChain,
 		ClientVersion:   tunnelClientVersion(settings),
 		ElevateEnabled:  elevEnabled,
 		ElevateMode:     sess.ElevateMode,

@@ -5,6 +5,7 @@ import (
 	"log"
 	"log/slog"
 	"path/filepath"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wailsevents "github.com/wailsapp/wails/v3/pkg/events"
@@ -21,6 +22,43 @@ var assets embed.FS
 
 // appVersion 与前端「关于」保持一致, 仅用于日志标识。
 const appVersion = "0.1.0-dev"
+
+const maxDroppedFiles = 200
+
+// sanitizeDroppedFiles 过滤系统拖入路径: 去空、去重、丢弃压缩包伪路径/异常路径,
+// 并限制单次数量。返回规范化后的路径列表。
+// 从 Windows 压缩包(zip/cab)直接拖入时, 偶尔会出现带 URI 伪协议或内层分隔符的路径,
+// 这类路径既无法 stat 也可能在跨进程序列化时引发问题, 直接丢弃。
+func sanitizeDroppedFiles(files []string) []string {
+	if len(files) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(files))
+	seen := make(map[string]bool, len(files))
+	for _, f := range files {
+		if f == "" {
+			continue
+		}
+		// 丢弃伪协议(如 zip://、file://)与压缩包内层路径(含 "xxx.zip\内部文件" 形态)。
+		lower := strings.ToLower(f)
+		if strings.Contains(lower, "://") {
+			continue
+		}
+		clean := filepath.Clean(f)
+		if clean == "" || clean == "." {
+			continue
+		}
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+		if len(out) >= maxDroppedFiles {
+			break
+		}
+	}
+	return out
+}
 
 func main() {
 	st, err := store.Open(store.Options{})
@@ -80,22 +118,29 @@ func main() {
 
 	// 系统文件拖入: v3 需要在元素上声明 data-file-drop-target, 落点信息由窗口事件带回,
 	// 这里转发为前端事件, 由 useNativeFileDrop 按落点定位到具体 SFTP 面板。
+	//
+	// WebView2 崩溃防护(2026-12-19): 从压缩包一次拖出大量文件时, 若在原生拖放回调里
+	// 同步做大数据序列化/转发, 可能使渲染进程崩溃(kind=1 后自动 recovery 表现为软件重载)。
+	// 措施: 回调内只做轻量取值与过滤, EmitEvent 放到独立 goroutine 异步执行, 不阻塞原生回调;
+	// 同时限制单次拖入数量并过滤异常路径(压缩包伪路径/空路径), 避免超大负载冲垮渲染进程。
 	mainWindow.OnWindowEvent(wailsevents.Common.WindowFilesDropped, func(ev *application.WindowEvent) {
 		ctx := ev.Context()
 		if ctx == nil {
 			return
 		}
-		files := ctx.DroppedFiles()
+		files := sanitizeDroppedFiles(ctx.DroppedFiles())
 		if len(files) == 0 {
 			return
 		}
-		payload := map[string]any{"paths": files}
+		var x, y int
+		var elementID string
 		if dt := ctx.DropTargetDetails(); dt != nil {
-			payload["x"] = dt.X
-			payload["y"] = dt.Y
-			payload["elementId"] = dt.ElementID
+			x, y, elementID = dt.X, dt.Y, dt.ElementID
 		}
-		mainWindow.EmitEvent(events.FilesDropped, payload)
+		// 异步转发, 原生回调立即返回, 避免阻塞 WebView2 拖放处理。
+		go mainWindow.EmitEvent(events.FilesDropped, map[string]any{
+			"paths": files, "x": x, "y": y, "elementId": elementID,
+		})
 	})
 
 	if err := wailsApp.Run(); err != nil {

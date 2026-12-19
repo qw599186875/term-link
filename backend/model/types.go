@@ -88,7 +88,10 @@ type SessionConfig struct {
 	TagColor          string `json:"tagColor,omitempty"`
 	EnableX11         bool   `json:"enableX11"`
 	KeepAliveInterval uint32 `json:"keepAliveInterval"`
-	ProxySessionID    string `json:"proxySessionId,omitempty"`
+	ProxySessionID string `json:"proxySessionId,omitempty"`
+	// ProxyChain 多级代理会话 id 列表(从最外层到最内层), 仅 SSH/SFTP 使用。
+	// 单代理仍走 ProxySessionID; 多级时按本列表逐级拨号, 最后一级直连目标。
+	ProxyChain []string `json:"proxyChain,omitempty"`
 	// Extra 协议专属扩展参数(串口参数、数据库/NoSQL/MQ 连接参数等), 任意 string→string, 原样往返持久化。
 	Extra map[string]string `json:"extra,omitempty"`
 	// ExtraSecrets 高级属性中的敏感键值(Token/API Secret/管理密码等), 加解密规则与 Password 一致。
@@ -246,6 +249,8 @@ type AppSettings struct {
 func DefaultAppSettings() AppSettings {
 	return AppSettings{
 		Theme:                     "dark",
+		// 默认应用皮肤改为 One Dark(2026-12-19 需求); 老配置 skin 为空时前端亦回退到 one-dark。
+		Skin:                      "one-dark",
 		FontSize:                  14,
 		Language:                  "zh-CN",
 		MonitorInterval:           10,

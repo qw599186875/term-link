@@ -52,10 +52,11 @@ func (m *ConnManager) DialBackground(ctx context.Context, req ConnectRequest) (*
 	addr := net.JoinHostPort(req.Host, strconv.Itoa(req.Port))
 
 	var raw net.Conn
-	if req.ProxySessionID != "" {
-		proxy := m.ClientBySession(req.ProxySessionID)
-		if proxy == nil {
-			return nil, errors.New("跳板会话未连接: 请先打开承载跳板的 SSH 会话")
+	proxyID := innermostProxy(req)
+	if proxyID != "" {
+		proxy, resolveErr := m.resolveProxyClient(proxyID)
+		if resolveErr != nil {
+			return nil, resolveErr
 		}
 		raw, err = proxy.Dial("tcp", addr)
 		if err != nil {

@@ -124,7 +124,27 @@ const proxyPickerData = computed(() => sessionPickerData({
   sshOnly: true,
   excludeId: props.session?.id || undefined
 }))
-const proxyName = computed(() => sessionStore.sessionById(form.proxySessionId)?.name || '')
+/** 是否允许多级代理: 仅 SSH/SFTP 支持, 其他协议只支持单代理。 */
+const proxyMulti = computed(() => form.protocol === 'ssh' || form.protocol === 'sftp')
+/** 代理显示名: 多级时按顺序拼接, 单代理时显示单个名字。 */
+const proxyName = computed(() => {
+  const chain = form.proxyChain.length ? form.proxyChain : (form.proxySessionId ? [form.proxySessionId] : [])
+  return chain.map((id) => sessionStore.sessionById(id)?.name || id).join(' → ')
+})
+/** 当前选择器初始值: 多级链优先, 否则单代理。 */
+const proxyPickerSelected = computed(() =>
+  form.proxyChain.length ? form.proxyChain : (form.proxySessionId ? [form.proxySessionId] : [])
+)
+/** 选择器确认: SSH/SFTP 写多级链并同步末级到 proxySessionId; 其他协议仅单代理。 */
+function onProxyConfirm(ids: string[]) {
+  if (proxyMulti.value) {
+    form.proxyChain = [...ids]
+    form.proxySessionId = ids[ids.length - 1] || ''
+  } else {
+    form.proxyChain = []
+    form.proxySessionId = ids[0] || ''
+  }
+}
 
 interface FormState {
   protocol: string
@@ -147,6 +167,8 @@ interface FormState {
   credentialSource: 'manual' | 'global'
   loginScripts: model.LoginScriptRef[]
   proxySessionId: string
+  /** 多级代理链(SSH/SFTP), 从最外层到最内层; 单代理仍用 proxySessionId。 */
+  proxyChain: string[]
   /** SFTP 面板起始目录(会话级, 留空表示登录用户家目录)。 */
   sftpInitialDir: string
   // 自动提权(SSH): 登录后用 sudo/su 切换到目标用户(通常 root)
@@ -245,6 +267,7 @@ const form = reactive<FormState>({
   credentialSource: 'manual',
   loginScripts: [],
   proxySessionId: '',
+  proxyChain: [],
   sftpInitialDir: '',
   elevateEnabled: false,
   elevateMode: 'sudo',
@@ -387,6 +410,7 @@ watch(
         (x) => new model.LoginScriptRef({id: x.id, type: x.type, refId: x.refId, content: x.content || ''})
       )
       form.proxySessionId = s.proxySessionId || ''
+      form.proxyChain = [...(s.proxyChain || [])]
       form.sftpInitialDir = s.sftpInitialDir || ''
       // 提权配置: 旧会话无这些字段时按「未启用」处理, 作用范围默认全部勾选。
       form.elevateEnabled = !!s.elevateEnabled
@@ -436,6 +460,7 @@ watch(
       form.credentialSource = 'manual'
       form.loginScripts = []
       form.proxySessionId = ''
+      form.proxyChain = []
       form.sftpInitialDir = ''
       form.elevateEnabled = false
       form.elevateMode = 'sudo'
@@ -647,6 +672,8 @@ function buildSession(): Session {
           }))
       : undefined,
     proxySessionId: needProxy.value && proxyOn ? form.proxySessionId : '',
+    // 多级代理链仅 SSH/SFTP 写; 其他协议只保留单代理(proxySessionId)。
+    proxyChain: needProxy.value && proxyOn ? [...form.proxyChain] : undefined,
     // SFTP 起始目录仅 SSH 会话有效; 留空表示登录用户家目录。
     sftpInitialDir: needProxy.value && sftpOn ? (form.sftpInitialDir.trim() || undefined) : undefined,
     // 提权仅对 SSH 生效; su 只作用于终端, 其余作用范围一律写 false。
@@ -1189,16 +1216,19 @@ async function copyTestReport() {
                 <button
                   type="button"
                   class="h-7 min-w-0 flex-1 truncate rounded border border-line bg-canvas px-2 text-left text-[12px] text-text-main hover:border-primary/50"
-                  :title="proxyName || '直连'"
+                  :title="proxyName || '直连（点击选择代理会话）'"
                   @click="proxyPicker.show = true"
                 >{{ proxyName || '直连' }}</button>
                 <button
-                  v-if="form.proxySessionId"
+                  v-if="form.proxySessionId || form.proxyChain.length"
                   type="button"
                   class="h-7 w-6 shrink-0 rounded border border-line text-[12px] text-text-dim hover:text-danger"
                   title="清除代理"
-                  @click="form.proxySessionId = ''"
+                  @click="form.proxySessionId = ''; form.proxyChain = []"
                 >✕</button>
+              </div>
+              <div v-if="proxyMulti" class="mt-1 text-[10px] text-text-dim">
+                可按「最外层 → 最内层」顺序多选, 组成多级代理链; 其他协议仅支持单代理。
               </div>
             </PropSwitchRow>
 
@@ -1231,12 +1261,13 @@ async function copyTestReport() {
 
             <TreePickerDialog
               v-model:show="proxyPicker.show"
-              title="选择代理/跳板会话"
+              :title="proxyMulti ? '选择代理链（最外层 → 最内层）' : '选择代理/跳板会话'"
               :items="proxyPickerData.items"
               :folders="proxyPickerData.folders"
-              :initial-selected="form.proxySessionId ? [form.proxySessionId] : []"
+              :multiple="proxyMulti"
+              :initial-selected="proxyPickerSelected"
               empty-text="没有可用的 SSH 会话"
-              @confirm="(ids: string[]) => (form.proxySessionId = ids[0] || '')"
+              @confirm="onProxyConfirm"
             />
 
             <!-- 登录后自动提权: sudo 覆盖终端/监控/SFTP, su 仅作用于终端 -->

@@ -29,6 +29,7 @@ import type {HighlightRule, TerminalHighlighter} from '@/utils/terminalHighlight
 import {dropSessionConn, setSessionConn} from '@/utils/sessionConn'
 import {
   ClipboardGetText, ClipboardSetText,
+  UpdateSession,
   LocalTermClose, LocalTermResize, LocalTermSpawn, LocalTermWrite,
   PickSaveFile, SaveTextFile,
   SshAuthRespond, SshConnect, SshDisconnect, SshElevate, SshOpenShell, SshResize, SshWrite,
@@ -38,6 +39,7 @@ import {
   onSshStatus, onTelnetData
 } from '@/bridge'
 import {buildSSHRequest} from '@/utils/sshreq'
+import {showOpError} from '@/utils/opError'
 import {useLoginScripts} from '@/composables/useLoginScripts'
 import {useTabClose} from '@/composables/useTabClose'
 import {useHostKeyTrust} from '@/composables/useHostKeyTrust'
@@ -86,10 +88,29 @@ const authAnswers = ref<string[]>([])
 /* 连接前补录登录密码: 会话未配置密码时仅用于本次连接, 不落盘。 */
 const pwdPromptOpen = ref(false)
 const pwdPromptValue = ref('')
+/** 密码弹窗: 是否勾选"保存密码"(仅非全局密码场景可选)。 */
+const pwdSaveWanted = ref(false)
+/** 密码弹窗: 会话是否引用了全局密码凭据(全局密码不允许自动保存)。 */
+const pwdGlobalHint = ref('')
+/** 本次连接成功后是否要把输入密码写回会话(由 pwdSaveWanted 决定)。 */
+let pendingSavePassword = ''
 let pwdResolve: ((v: string | null) => void) | null = null
+
+/** 取会话的全局密码提示: 配置了全局密码凭据时返回说明文案, 否则空串。 */
+function globalPasswordHint(): string {
+  const s = sessionStore.sessionById(groupId)
+  if (s?.passwordCredentialId) return '当前会话使用全局密码凭据, 密码由凭据库统一管理, 不能自动保存到会话。'
+  const globalId = useUiStore().settings?.sshPasswordCredentialId
+  if (s && !s.password && !s.passwordCredentialId && globalId) {
+    return '当前使用全局默认密码, 不能自动保存到会话。'
+  }
+  return ''
+}
 
 function askPassword(): Promise<string | null> {
   pwdPromptValue.value = ''
+  pwdSaveWanted.value = false
+  pwdGlobalHint.value = globalPasswordHint()
   pwdPromptOpen.value = true
   return new Promise((resolve) => {
     pwdResolve = resolve
@@ -98,13 +119,32 @@ function askPassword(): Promise<string | null> {
 function submitPwdPrompt() {
   if (!pwdPromptValue.value) return
   pwdPromptOpen.value = false
+  // 有全局密码提示时不允许保存(禁用勾选框, 此处再兜底一次)
+  pendingSavePassword = pwdSaveWanted.value && !pwdGlobalHint.value ? pwdPromptValue.value : ''
   pwdResolve?.(pwdPromptValue.value)
   pwdResolve = null
 }
 function cancelPwdPrompt() {
   pwdPromptOpen.value = false
+  pendingSavePassword = ''
   pwdResolve?.(null)
   pwdResolve = null
+}
+
+/** 连接成功后把临时输入的密码写回会话(用户勾选了"保存密码"时)。 */
+async function persistPendingPassword() {
+  if (!pendingSavePassword) return
+  const pwd = pendingSavePassword
+  pendingSavePassword = ''
+  const s = sessionStore.sessionById(groupId)
+  if (!s) return
+  try {
+    await UpdateSession({...s, password: pwd, authMethod: 'password'})
+    await sessionStore.refreshSessions()
+    message.success('密码已保存到会话')
+  } catch (e) {
+    showOpError('保存密码失败', e)
+  }
 }
 
 /* 主机密钥指纹确认(首次连接 TOFU): 信任后自动重连本窗格。 */
@@ -428,6 +468,8 @@ function subscribe() {
       stopReason.value = ''
       stoppedAt.value = ''
       patchStatus('connected')
+      // 连接成功后才落盘用户勾选保存的密码(2026-12-19 需求)
+      void persistPendingPassword()
       setSessionConn(groupId, connId)
       const d = currentDim()
       if (!shellOpened) {
@@ -1215,9 +1257,7 @@ if (typeof ResizeObserver !== 'undefined') {
       max-height="40vh"
       @update:show="(v: boolean) => { if (!v) cancelPwdPrompt() }"
     >
-      <div class="text-[11px] leading-5 text-text-dim">
-        会话未配置密码。输入的密码仅用于本次连接，不会保存到会话配置。
-      </div>
+      <div class="text-[11px] leading-5 text-text-dim">会话未配置密码，请输入登录密码。</div>
       <NInput
         v-model:value="pwdPromptValue"
         type="password"
@@ -1227,6 +1267,17 @@ if (typeof ResizeObserver !== 'undefined') {
         autofocus
         @keydown.enter="submitPwdPrompt"
       />
+      <label
+        v-if="!pwdGlobalHint"
+        class="mt-2 flex cursor-pointer items-center gap-1.5 text-[11px] text-text-sub"
+      >
+        <input v-model="pwdSaveWanted" type="checkbox" class="accent-primary"/>
+        保存密码到会话（下次连接自动使用）
+      </label>
+      <div
+        v-else
+        class="mt-2 rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[11px] leading-4 text-warn"
+      >{{ pwdGlobalHint }}</div>
       <template #footer>
         <NButton size="small" @click="cancelPwdPrompt">取消</NButton>
         <NButton size="small" type="primary" :disabled="!pwdPromptValue" @click="submitPwdPrompt">连接</NButton>

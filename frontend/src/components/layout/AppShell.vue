@@ -343,7 +343,7 @@ onBeforeUnmount(() => {
     <div class="absolute inset-x-0 top-0 z-10 h-[92px]">
       <TitleBar/>
       <MenuBar @action="onMenuAction"/>
-      <FavoriteToolbar/>
+      <FavoriteToolbar @action="onMenuAction"/>
     </div>
 
     <!-- 中部工作区 -->

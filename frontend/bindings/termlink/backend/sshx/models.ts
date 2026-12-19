@@ -54,9 +54,14 @@ export class ConnectRequest {
     "verifyHostKey"?: boolean;
 
     /**
-     * M8 跳板复用
+     * M8 跳板复用(单代理)
      */
     "proxySessionId"?: string;
+
+    /**
+     * 多级代理会话 id(从外到内), 仅 SSH/SFTP
+     */
+    "proxyChain"?: string[];
     "clientVersion"?: string;
 
     /**
@@ -106,7 +111,11 @@ export class ConnectRequest {
      * Creates a new ConnectRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): ConnectRequest {
+        const $$createField12_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("proxyChain" in $$parsedSource) {
+            $$parsedSource["proxyChain"] = $$createField12_0($$parsedSource["proxyChain"]);
+        }
         return new ConnectRequest($$parsedSource as Partial<ConnectRequest>);
     }
 }
@@ -146,3 +155,6 @@ export class HostKeyInfo {
         return new HostKeyInfo($$parsedSource as Partial<HostKeyInfo>);
     }
 }
+
+// Private type creation functions
+const $$createType0 = $Create.Array($Create.Any);

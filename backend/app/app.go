@@ -35,6 +35,8 @@ type App struct {
 	crypto *crypto.Manager
 
 	ssh      *sshx.ConnManager
+	// proxyResolver 代理会话解析器(复用已连接/后台自动连接, 递归支持多级代理)。
+	proxyResolver *proxyClientResolver
 	telnet   *telnetx.Manager
 	serial   *serialx.Manager
 	keys     *keysx.Manager
@@ -73,6 +75,9 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 		}
 	})
 	a.ssh = sshx.NewConnManager(emit, st.DataDir())
+	// 注入代理解析器: 单代理/多级代理在承载会话未连接时自动后台连接, 失败原因回显到连接状态。
+	a.proxyResolver = newProxyClientResolver(a)
+	a.ssh.SetProxyResolver(a.proxyResolver.Resolve)
 	a.dockerStreams = newDockerStreamManager(emit)
 	a.telnet = telnetx.NewManager(emit)
 	a.serial = serialx.NewManager(emit)
@@ -157,6 +162,10 @@ func (a *App) ShutdownDataServices() {
 	}
 	if a.vnc != nil {
 		a.vnc.CloseAll()
+	}
+	// 关闭后台自动连接的代理会话连接。
+	if a.proxyResolver != nil {
+		a.proxyResolver.CloseAll()
 	}
 	// 结束仍存活的会话浏览器窗口并停止其本地代理。
 	if a.browser != nil {

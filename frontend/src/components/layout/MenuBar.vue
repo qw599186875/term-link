@@ -91,11 +91,10 @@ const menus: Menu[] = [
   {key: 'tools',
     label: '工具',
     icon: Server,
+    // 远程监控/宏管理入口已移到 SSH 面板与左侧边栏, 工具菜单不再重复(2026-12-19 需求)
     items: [
       {label: '内置服务器', icon: Server},
       {label: '网络工具', icon: Network},
-      {label: '远程监控', icon: Monitor},
-      {label: '宏管理', icon: Terminal},
       {label: '凭据管理…', icon: KeyRound},
       {label: 'SSH 隧道', icon: Globe}
     ]
@@ -104,9 +103,8 @@ const menus: Menu[] = [
     key: 'view',
     label: '查看',
     icon: Monitor,
+    // 字体大小已并入全局设置, 查看菜单不再单列(2026-12-19 需求)
     items: [
-      {label: '字体大小…'},
-      {divider: true},
       {label: '显示/隐藏左侧面板', hint: shortcutHint('view-toggle-left')}
     ]
   },
@@ -149,7 +147,7 @@ function onPick(m: Menu, item: MenuItem) {
 const customDialog = ref(false)
 const draftColor = ref('#3D8BFF')
 const draftMode = ref<SkinMode>('dark')
-let snap: {id: string; color: string; mode: SkinMode} = {id: 'blue-dark', color: '#3D8BFF', mode: 'dark'}
+let snap: {id: string; color: string; mode: SkinMode} = {id: 'one-dark', color: '#3D8BFF', mode: 'dark'}
 
 /** 皮肤主色圆点: 命名皮肤取整包主色, 预设取 tone 主色, custom 取自定义主色 */
 function toneColor(id: string): string {

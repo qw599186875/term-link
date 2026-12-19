@@ -4326,6 +4326,12 @@ export class SessionConfig {
     "proxySessionId"?: string;
 
     /**
+     * ProxyChain 多级代理会话 id 列表(从最外层到最内层), 仅 SSH/SFTP 使用。
+     * 单代理仍走 ProxySessionID; 多级时按本列表逐级拨号, 最后一级直连目标。
+     */
+    "proxyChain"?: string[];
+
+    /**
      * Extra 协议专属扩展参数(串口参数、数据库/NoSQL/MQ 连接参数等), 任意 string→string, 原样往返持久化。
      */
     "extra"?: { [_ in string]?: string };
@@ -4467,42 +4473,46 @@ export class SessionConfig {
      * Creates a new SessionConfig instance from a string or object.
      */
     static createFrom($$source: any = {}): SessionConfig {
-        const $$createField17_0 = $$createType39;
+        const $$createField17_0 = $$createType5;
         const $$createField18_0 = $$createType39;
-        const $$createField25_0 = $$createType56;
-        const $$createField34_0 = $$createType5;
-        const $$createField35_0 = $$createType58;
-        const $$createField36_0 = $$createType60;
-        const $$createField37_0 = $$createType5;
+        const $$createField19_0 = $$createType39;
+        const $$createField26_0 = $$createType56;
+        const $$createField35_0 = $$createType5;
+        const $$createField36_0 = $$createType58;
+        const $$createField37_0 = $$createType60;
         const $$createField38_0 = $$createType5;
-        const $$createField39_0 = $$createType61;
+        const $$createField39_0 = $$createType5;
+        const $$createField40_0 = $$createType61;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("proxyChain" in $$parsedSource) {
+            $$parsedSource["proxyChain"] = $$createField17_0($$parsedSource["proxyChain"]);
+        }
         if ("extra" in $$parsedSource) {
-            $$parsedSource["extra"] = $$createField17_0($$parsedSource["extra"]);
+            $$parsedSource["extra"] = $$createField18_0($$parsedSource["extra"]);
         }
         if ("extraSecrets" in $$parsedSource) {
-            $$parsedSource["extraSecrets"] = $$createField18_0($$parsedSource["extraSecrets"]);
+            $$parsedSource["extraSecrets"] = $$createField19_0($$parsedSource["extraSecrets"]);
         }
         if ("loginScripts" in $$parsedSource) {
-            $$parsedSource["loginScripts"] = $$createField25_0($$parsedSource["loginScripts"]);
+            $$parsedSource["loginScripts"] = $$createField26_0($$parsedSource["loginScripts"]);
         }
         if ("quickFolders" in $$parsedSource) {
-            $$parsedSource["quickFolders"] = $$createField34_0($$parsedSource["quickFolders"]);
+            $$parsedSource["quickFolders"] = $$createField35_0($$parsedSource["quickFolders"]);
         }
         if ("quickItems" in $$parsedSource) {
-            $$parsedSource["quickItems"] = $$createField35_0($$parsedSource["quickItems"]);
+            $$parsedSource["quickItems"] = $$createField36_0($$parsedSource["quickItems"]);
         }
         if ("localMappings" in $$parsedSource) {
-            $$parsedSource["localMappings"] = $$createField36_0($$parsedSource["localMappings"]);
+            $$parsedSource["localMappings"] = $$createField37_0($$parsedSource["localMappings"]);
         }
         if ("monitorPinnedProcesses" in $$parsedSource) {
-            $$parsedSource["monitorPinnedProcesses"] = $$createField37_0($$parsedSource["monitorPinnedProcesses"]);
+            $$parsedSource["monitorPinnedProcesses"] = $$createField38_0($$parsedSource["monitorPinnedProcesses"]);
         }
         if ("monitorPinnedServices" in $$parsedSource) {
-            $$parsedSource["monitorPinnedServices"] = $$createField38_0($$parsedSource["monitorPinnedServices"]);
+            $$parsedSource["monitorPinnedServices"] = $$createField39_0($$parsedSource["monitorPinnedServices"]);
         }
         if ("monitorTablePins" in $$parsedSource) {
-            $$parsedSource["monitorTablePins"] = $$createField39_0($$parsedSource["monitorTablePins"]);
+            $$parsedSource["monitorTablePins"] = $$createField40_0($$parsedSource["monitorTablePins"]);
         }
         return new SessionConfig($$parsedSource as Partial<SessionConfig>);
     }

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import {computed, ref} from 'vue'
 import type {Component} from 'vue'
-import {ChevronDown, FileText, Keyboard, Plug, Star, Terminal, X} from 'lucide-vue-next'
+import {ChevronDown, FileText, Globe, KeyRound, Layers3, Keyboard, Plug, Star, Terminal, X} from 'lucide-vue-next'
 import {useMessage} from 'naive-ui'
 import NoteEditDialog from '@/components/note/NoteEditDialog.vue'
 import {useSessionStore} from '@/stores/session'
@@ -21,6 +21,14 @@ const session = useSessionStore()
 const tabStore = useTabStore()
 const message = useMessage()
 const {replayMacro} = useMacroReplay()
+
+/** 快捷区入口: 复用 AppShell 的菜单 action 分发, 避免重复实现弹窗开关。 */
+const emit = defineEmits<{action: [key: string]}>()
+const quickActions = [
+  {key: 'terminal-multiexec', label: '多窗口批量执行', icon: Layers3},
+  {key: 'tools-tunnel', label: 'SSH 隧道', icon: Globe},
+  {key: 'tools-credential', label: '凭证管理', icon: KeyRound}
+] as const
 
 const typeDefs: {type: Favorite['type']; label: string; icon: Component; color: string}[] = [
   {type: 'session', label: '会话', icon: Plug, color: '#3D8BFF'},
@@ -225,6 +233,24 @@ async function onDrop(it: Item, ev: Event) {
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- 快捷区(与收藏分栏): 常用功能直接入口, 复用菜单 action -->
+    <div class="ml-auto flex shrink-0 items-center gap-0.5 border-l border-line pl-2">
+      <span class="mr-1 flex shrink-0 items-center gap-1 text-[11px] font-semibold text-text-sub">
+        <Layers3 :size="12" class="text-primary"/>
+        快捷
+      </span>
+      <button
+        v-for="q in quickActions"
+        :key="q.key"
+        class="flex items-center gap-1 rounded px-2 py-[3px] text-[11px] text-text-sub transition hover:bg-primary/10 hover:text-primary"
+        :title="q.label"
+        @click="emit('action', q.key)"
+      >
+        <component :is="q.icon" :size="12"/>
+        {{ q.label }}
+      </button>
     </div>
   </div>
 

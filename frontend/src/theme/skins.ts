@@ -361,6 +361,19 @@ export function buildNaiveOverrides(mode: SkinMode, p: SkinPalette): GlobalTheme
       textColor2: p.text2,
       textColor3: p.textSub
     },
+    // 输入框默认加淡边框(2026-12-19 需求): 比悬停态更淡, 一眼能看出是可输入区域;
+    // hover/focus 逐级加深, 颜色全部来自当前皮肤调色板, 切皮肤不会失真。
+    Input: {
+      border: `1px solid ${withAlpha(p.textSub, 0.35)}`,
+      borderHover: `1px solid ${withAlpha(p.textSub, 0.6)}`,
+      borderFocus: `1px solid ${p.primary}`,
+      boxShadowFocus: `0 0 0 2px ${withAlpha(p.primary, 0.18)}`
+    },
+    InputNumber: {
+      border: `1px solid ${withAlpha(p.textSub, 0.35)}`,
+      borderHover: `1px solid ${withAlpha(p.textSub, 0.6)}`,
+      borderFocus: `1px solid ${p.primary}`
+    },
     Tree: {
       nodeTextColor: p.text,
       nodeTextColorHover: p.text,

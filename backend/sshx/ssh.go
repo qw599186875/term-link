@@ -34,9 +34,10 @@ type ConnectRequest struct {
 	KeepAliveSecs   int    `json:"keepAliveSecs"`
 	KeepAliveMethod string `json:"keepAliveMethod,omitempty"` // transport(协议层) | nullByte(发送空字符), 空=默认协议层
 	// VerifyHostKey 是否校验服务器主机密钥(known_hosts TOFU); 由全局设置下发, 默认 false 表示跳过校验。
-	VerifyHostKey  bool   `json:"verifyHostKey,omitempty"`
-	ProxySessionID string `json:"proxySessionId,omitempty"` // M8 跳板复用
-	ClientVersion  string `json:"clientVersion,omitempty"`
+	VerifyHostKey  bool     `json:"verifyHostKey,omitempty"`
+	ProxySessionID string   `json:"proxySessionId,omitempty"` // M8 跳板复用(单代理)
+	ProxyChain     []string `json:"proxyChain,omitempty"`     // 多级代理会话 id(从外到内), 仅 SSH/SFTP
+	ClientVersion  string   `json:"clientVersion,omitempty"`
 
 	// 提权配置: 登录后按方式切换到高权限账号。sudo 覆盖终端/监控/SFTP, su 仅终端。
 	ElevateEnabled  bool   `json:"elevateEnabled,omitempty"`
@@ -94,10 +95,17 @@ type ConnHandle struct {
 }
 
 // ConnManager 管理全部 SSH 连接与键盘交互请求。
+// errProxySessionNotConnected 跳板会话未连接且无自动连接回调时的统一错误。
+var errProxySessionNotConnected = errors.New("跳板会话未连接: 请先打开承载跳板的 SSH 会话")
+
 type ConnManager struct {
 	mu      sync.RWMutex
 	conns   map[string]*ConnHandle
 	emitter events.Emitter
+
+	// proxyResolver 按会话 id 解析代理客户端(已连接复用或未连接时自动后台连接)。
+	// 由 app 层注入(它持有 store 可重建连接配置); nil 时多级代理退化为仅复用已连接会话。
+	proxyResolver func(sessionID string) (*ssh.Client, error)
 
 	// known_hosts 校验: 文件路径 + 写入串行化 + 待确认主机密钥(按连接 id)。
 	knownHostsPath string
@@ -423,17 +431,27 @@ func (m *ConnManager) dial(connID string, req ConnectRequest) (*ssh.Client, erro
 		ClientVersion:   clientVersion,
 	}
 	addr := net.JoinHostPort(req.Host, strconv.Itoa(req.Port))
-	if req.ProxySessionID != "" {
-		return m.dialViaProxy(req, addr, cfg)
+	// 代理链: ProxyChain 从最外层到最内层, 最后一级离目标最近; 未配置时回退单代理 ProxySessionID。
+	if proxyID := innermostProxy(req); proxyID != "" {
+		return m.dialViaProxy(req, proxyID, addr, cfg)
 	}
 	return ssh.Dial("tcp", addr, cfg)
 }
 
-// dialViaProxy 经已连接的跳板会话拨号目标主机(复用现成 SSH 连接, 不在本机直连)。
-func (m *ConnManager) dialViaProxy(req ConnectRequest, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
-	proxy := m.ClientBySession(req.ProxySessionID)
-	if proxy == nil {
-		return nil, errors.New("跳板会话未连接: 请先打开承载跳板的 SSH 会话")
+// innermostProxy 返回离目标最近的代理会话 id: 多级链取最后一级, 否则单代理。
+func innermostProxy(req ConnectRequest) string {
+	if len(req.ProxyChain) > 0 {
+		return req.ProxyChain[len(req.ProxyChain)-1]
+	}
+	return req.ProxySessionID
+}
+
+// dialViaProxy 经跳板会话拨号目标主机(复用已连接会话, 未连接时由 resolver 自动后台连接)。
+// 多级代理的每一级会话自身配置上游代理, resolver 递归即可, 这里只需最内层代理。
+func (m *ConnManager) dialViaProxy(req ConnectRequest, proxyID, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	proxy, err := m.resolveProxyClient(proxyID)
+	if err != nil {
+		return nil, err
 	}
 	raw, err := proxy.Dial("tcp", addr)
 	if err != nil {
@@ -707,6 +725,28 @@ func (m *ConnManager) ConnectSftpOnly(connID, sessionID string, req ConnectReque
 	m.mu.Unlock()
 	m.emitStatus(h, model.StatusConnected, "已连接(SFTP)")
 	return nil
+}
+
+// SetProxyResolver 注入代理会话解析器(由 app 层提供, 支持未连接时自动后台连接)。
+// 多级代理与「代理自动连接」依赖此回调; 不注入时仅复用已连接会话。
+func (m *ConnManager) SetProxyResolver(fn func(sessionID string) (*ssh.Client, error)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.proxyResolver = fn
+}
+
+// resolveProxyClient 解析代理会话客户端: 先复用已连接, 否则委托 resolver 自动连接。
+func (m *ConnManager) resolveProxyClient(sessionID string) (*ssh.Client, error) {
+	if c := m.ClientBySession(sessionID); c != nil {
+		return c, nil
+	}
+	m.mu.RLock()
+	resolver := m.proxyResolver
+	m.mu.RUnlock()
+	if resolver == nil {
+		return nil, errProxySessionNotConnected
+	}
+	return resolver(sessionID)
 }
 
 // ClientBySession 按会话(记录) id 返回其已建立的 SSH 客户端(隧道/复用用)。
