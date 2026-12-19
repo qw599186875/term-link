@@ -238,6 +238,21 @@ function sendRaw(d: string) {
   else void SshWrite(connId, data)
 }
 
+/** 取终端最近输出文本(供右侧 AI 助手作为上下文): 最多 120 行、6000 字符。 */
+function getTerminalContext(): string {
+  const text = bufferToText(term?.buffer.active)
+  if (!text) return ''
+  const lines = text.split('\n')
+  const recent = lines.length > 120 ? lines.slice(-120).join('\n') : text
+  const cleaned = recent.replace(/\u0000/g, '').trim()
+  return cleaned.length > 6000 ? cleaned.slice(-6000) : cleaned
+}
+
+/** 聚焦终端(右侧 AI 助手把命令填入终端后调用, 方便用户直接按回车执行)。 */
+function focusTerminal() {
+  term?.focus()
+}
+
 /* ---- 输入提示(命令补全 + 远端路径补全) ---- */
 /** 提权自动输入密码期间禁用补全, 避免打断密码序列。 */
 let elevateBusy = false
@@ -1212,8 +1227,14 @@ if (typeof ResizeObserver !== 'undefined') {
       </div>
     </div>
 
-      <!-- 右侧分栏(SFTP/快速/AI) — 仅 SSH 显示 -->
-      <SshSidePanel v-show="engine() === 'ssh' && !props.hideSidePanel" :session-id="groupId" :conn-id="connId"/>
+      <!-- 右侧分栏(SFTP/映射/快速/AI) — 仅 SSH 显示 -->
+      <SshSidePanel
+        v-show="engine() === 'ssh' && !props.hideSidePanel"
+        :session-id="groupId"
+        :conn-id="connId"
+        :get-terminal-context="getTerminalContext"
+        :focus-terminal="focusTerminal"
+      />
     </div>
 
     <!-- 底部简版监控条(仅 SSH 开启后显示) -->

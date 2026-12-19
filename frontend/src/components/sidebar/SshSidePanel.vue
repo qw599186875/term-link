@@ -4,6 +4,7 @@ import {Bot, FolderOpen, FolderSync, Zap} from 'lucide-vue-next'
 import SftpPanel from '@/components/sftp/SftpPanel.vue'
 import LocalMappingPanel from '@/components/sidebar/LocalMappingPanel.vue'
 import QuickPanel from '@/components/sidebar/QuickPanel.vue'
+import SshAIAssistPanel from '@/components/sidebar/SshAIAssistPanel.vue'
 import ResizableSplit from '@/components/common/ResizableSplit.vue'
 import {useUiStore} from '@/stores/ui'
 
@@ -20,7 +21,14 @@ const tabs: {key: TabKey; label: string; icon: typeof FolderOpen; title: string}
   {key: 'ai', label: 'AI', icon: Bot, title: 'AI 助手'}
 ]
 
-defineProps<{sessionId: string; connId?: string}>()
+defineProps<{
+  sessionId: string
+  connId?: string
+  /** 取当前终端最近输出(AI 助手上下文, 由 TerminalView 提供) */
+  getTerminalContext?: () => string
+  /** 命令填入终端后聚焦终端(由 TerminalView 提供) */
+  focusTerminal?: () => void
+}>()
 
 const visible = computed(() => ui.sftpPanelVisible)
 const contentWidth = computed(() => ui.sftpPanelWidth)
@@ -78,15 +86,14 @@ function selectTab(k: TabKey) {
       <div v-show="tab === 'quick'" class="h-full min-h-0 flex-1 overflow-hidden">
         <QuickPanel :session-id="sessionId" :conn-id="connId"/>
       </div>
-      <!-- AI 内容 -->
-      <div
-        v-show="tab === 'ai'"
-        class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center"
-      >
-        <Bot :size="36" class="text-text-dim"/>
-        <div class="text-xs text-text-dim">
-          AI 助手（占位）— 接入后可使用
-        </div>
+      <!-- AI 助手: 建议模式(只生成命令) / 标准模式(直接执行, 危险命令二次确认) -->
+      <div v-show="tab === 'ai'" class="h-full min-h-0 flex-1 overflow-hidden">
+        <SshAIAssistPanel
+          :session-id="sessionId"
+          :conn-id="connId"
+          :get-terminal-context="getTerminalContext"
+          :focus-terminal="focusTerminal"
+        />
       </div>
     </div>
 

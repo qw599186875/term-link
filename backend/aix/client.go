@@ -26,9 +26,65 @@ const (
 )
 
 // ChatMessage 对话消息(OpenAI chat/completions 格式)。
+// 普通对话只填 Role/Content; 工具调用场景下 assistant 消息会带 ToolCalls, tool 消息带 ToolCallID。
 type ChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+}
+
+// ToolCall 模型返回的工具调用(OpenAI function calling 格式)。
+type ToolCall struct {
+	ID       string       `json:"id"`
+	Type     string       `json:"type"`
+	Function ToolFunction `json:"function"`
+}
+
+// ToolFunction 工具调用中的函数名与 JSON 参数文本。
+type ToolFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// UnmarshalJSON 兼容 arguments 为 JSON 字符串(标准写法)或直接为 JSON 对象(部分兼容服务)两种形式。
+func (f *ToolFunction) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	f.Name = raw.Name
+	arg := bytes.TrimSpace(raw.Arguments)
+	if len(arg) == 0 || bytes.Equal(arg, []byte("null")) {
+		f.Arguments = ""
+		return nil
+	}
+	if arg[0] == '"' {
+		var s string
+		if err := json.Unmarshal(arg, &s); err != nil {
+			return err
+		}
+		f.Arguments = s
+		return nil
+	}
+	f.Arguments = string(arg)
+	return nil
+}
+
+// Tool 提供给模型的工具定义(OpenAI function calling 格式)。
+type Tool struct {
+	Type     string  `json:"type"` // 固定为 "function"
+	Function ToolDef `json:"function"`
+}
+
+// ToolDef 工具函数描述(参数 Schema 由各工具自行构造)。
+type ToolDef struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
 }
 
 // ChatRequest 对话请求参数。
@@ -37,13 +93,16 @@ type ChatRequest struct {
 	Messages    []ChatMessage
 	Temperature *float64
 	MaxTokens   int
+	// Tools 工具定义列表(为空表示普通对话)。
+	Tools []Tool
 }
 
-// ChatResponse 对话响应(仅保留 SQL 助手需要的字段)。
+// ChatResponse 对话响应。
 type ChatResponse struct {
-	Content string
-	Model   string
-	Usage   model.AIUsage
+	Content   string
+	ToolCalls []ToolCall // 模型请求执行的工具调用(标准模式使用)
+	Model     string
+	Usage     model.AIUsage
 }
 
 // Client 单个 Provider 的 HTTP 客户端。
@@ -226,8 +285,9 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (*ChatResponse, error
 		Temperature *float64      `json:"temperature,omitempty"`
 		MaxTokens   int           `json:"max_tokens,omitempty"`
 		Stream      bool          `json:"stream"`
+		Tools       []Tool        `json:"tools,omitempty"`
 	}
-	payload := wireRequest{Messages: in.Messages, Stream: false}
+	payload := wireRequest{Messages: in.Messages, Stream: false, Tools: in.Tools}
 	if c.kind() != model.AIKindAzure {
 		payload.Model = modelName
 	}
@@ -252,8 +312,9 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (*ChatResponse, error
 		Model   string `json:"model"`
 		Choices []struct {
 			Message struct {
-				Content          string `json:"content"`
-				ReasoningContent string `json:"reasoning_content"`
+				Content          string     `json:"content"`
+				ReasoningContent string     `json:"reasoning_content"`
+				ToolCalls        []ToolCall `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
@@ -269,7 +330,9 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (*ChatResponse, error
 		return nil, errors.New("模型未返回任何候选结果")
 	}
 	content := strings.TrimSpace(resp.Choices[0].Message.Content)
-	if content == "" {
+	toolCalls := resp.Choices[0].Message.ToolCalls
+	// 带工具调用的回复允许 content 为空(模型只返回 tool_calls)。
+	if content == "" && len(toolCalls) == 0 {
 		if strings.TrimSpace(resp.Choices[0].Message.ReasoningContent) != "" {
 			return nil, errors.New("模型仅返回推理内容而未返回结果(请更换非推理模型或稍后重试)")
 		}
@@ -279,8 +342,9 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (*ChatResponse, error
 		resp.Model = modelName
 	}
 	return &ChatResponse{
-		Content: content,
-		Model:   resp.Model,
+		Content:   content,
+		ToolCalls: toolCalls,
+		Model:     resp.Model,
 		Usage: model.AIUsage{
 			PromptTokens:     resp.Usage.PromptTokens,
 			CompletionTokens: resp.Usage.CompletionTokens,

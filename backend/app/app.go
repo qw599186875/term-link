@@ -6,6 +6,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/crypto/ssh"
@@ -63,6 +64,12 @@ type App struct {
 	dockerStreams *dockerStreamManager
 	// vnc 内置 VNC(RFB) 客户端连接管理。
 	vnc *vncManager
+
+	// aiSshMu/aiSshSessions SSH AI 助手会话状态(按前端窗格 key 维护多轮消息与待确认命令)。
+	aiSshMu       sync.Mutex
+	aiSshSessions map[string]*sshAIConversation
+	// aiSshExec 标准模式命令执行器(单测可注入; 为 nil 时走 ssh.ExecContext)。
+	aiSshExec func(ctx context.Context, connID, command string) (string, error)
 }
 
 // New 创建应用实例(组装全部服务)。
