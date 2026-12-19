@@ -1,7 +1,8 @@
 <script lang="ts" setup>
 import {computed, onMounted, ref} from 'vue'
 import {Moon, Sun, Wifi, WifiOff} from 'lucide-vue-next'
-import {GetDataDir} from '@/bridge'
+import {useMessage} from 'naive-ui'
+import {GetDataDir, OpenLocalPath} from '@/bridge'
 import {useUiStore} from '@/stores/ui'
 import {useSessionStore} from '@/stores/session'
 import {useTransferStore} from '@/stores/transfer'
@@ -10,6 +11,7 @@ const ui = useUiStore()
 const session = useSessionStore()
 const transfer = useTransferStore()
 const dataDir = ref('')
+const message = useMessage()
 
 /** 进行中的传输数(排队/传输/暂停), 仅用于状态栏展示。 */
 const activeTransfers = computed(
@@ -19,6 +21,17 @@ const activeTransfers = computed(
 /** 面板折叠时点状态栏可重新展开(否则无任务时面板会整个隐藏, 无法查看历史)。 */
 function openTransferPanel() {
   if (ui.transferCollapsed) ui.transferCollapsed = false
+}
+
+/** 用系统资源管理器打开当前数据目录。 */
+async function openDataDir() {
+  try {
+    if (!dataDir.value) dataDir.value = await GetDataDir()
+    if (!dataDir.value) return message.warning('未获取到数据目录')
+    await OpenLocalPath(dataDir.value)
+  } catch (e) {
+    message.error(`打开数据目录失败: ${String(e)}`)
+  }
 }
 
 onMounted(async () => {
@@ -54,7 +67,8 @@ onMounted(async () => {
     <div class="ml-auto flex items-center gap-2">
       <button
         class="no-drag flex items-center gap-1 rounded px-1.5 py-0.5 text-text-dim transition-colors hover:bg-white/5 hover:text-text-sub"
-        :title="dataDir"
+        :title="dataDir ? `打开数据目录: ${dataDir}` : '打开数据目录'"
+        @click="openDataDir"
       >
         数据目录
       </button>
