@@ -1,5 +1,5 @@
 // Wails v3 运行时兼容层: 让组件继续通过旧命名(Quit / ClipboardSetText 等)调用。
-import {Application, Clipboard, Window} from '@wailsio/runtime'
+import {Application, Browser, Clipboard, Window} from '@wailsio/runtime'
 
 /** 退出应用。 */
 export function Quit(): void {
@@ -18,6 +18,15 @@ export async function ClipboardSetText(text: string): Promise<boolean> {
     return true
   } catch {
     return false
+  }
+}
+
+/** 用系统默认浏览器打开外部链接; 浏览器预览环境无运行时能力时静默忽略。 */
+export async function OpenExternalURL(url: string): Promise<void> {
+  try {
+    await Browser.OpenURL(url)
+  } catch {
+    // 仅用于管理后台的静态预览, 桌面运行时不应走到这里。
   }
 }
 

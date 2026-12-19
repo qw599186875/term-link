@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TermLink — 一站式桌面运维终端</title>
+  <meta name="description" content="TermLink 是面向服务器运维的桌面终端：SSH、SFTP、Docker、防火墙、监控、代理浏览器，一个窗口全部搞定。">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#top" aria-label="TermLink 首页">
+        <span class="brand-mark">TL</span>
+        <span class="brand-name">TermLink</span>
+      </a>
+      <nav class="nav">
+        <a href="#features">核心能力</a>
+        <a href="#ops">运维增强</a>
+        <a href="#screens">界面预览</a>
+        <a href="#start">快速开始</a>
+        <a href="#download">下载</a>
+      </nav>
+      <button id="themeToggle" class="theme-toggle" type="button" aria-label="切换明暗主题">切换主题</button>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero wrap">
+      <div class="hero-copy">
+        <p class="eyebrow">Windows 桌面运维终端 · 本地优先</p>
+        <h1>把服务器运维<br>装进一个窗口</h1>
+        <p class="hero-desc">
+          SSH 连接、SFTP 文件管理、Docker 容器、防火墙、监控指标、公钥部署、代理浏览器——
+          TermLink 用一套界面把日常运维的高频操作串起来，少开几个窗口，少切几次上下文。
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#download">下载 Windows 版</a>
+          <a class="btn" href="https://gitee.com/juede/term-link" target="_blank" rel="noopener">Gitee 仓库</a>
+          <a class="btn" href="https://github.com/qw599186875/term-link" target="_blank" rel="noopener">GitHub 仓库</a>
+        </div>
+        <p class="hero-note">当前版本 0.1.0-dev · 布局参照 MobaXterm · Go + Wails + Vue 3 + xterm.js</p>
+      </div>
+      <div class="hero-panel" aria-label="功能概览">
+        <div class="panel-title">一个窗口里有什么</div>
+        <div class="panel-grid">
+          <div><strong>01</strong><span>会话树 / 多标签 / 分屏</span></div>
+          <div><strong>02</strong><span>SSH / SFTP / Telnet / 串口</span></div>
+          <div><strong>03</strong><span>Docker / 防火墙 / 监控</span></div>
+          <div><strong>04</strong><span>命令库 / 宏 / 笔记 / 收藏</span></div>
+        </div>
+        <div class="panel-foot">凭据加密保存在本机 · 不做云上传</div>
+      </div>
+    </section>
+
+    <section id="features" class="section wrap">
+      <div class="section-head">
+        <h2>核心能力</h2>
+        <p>从连接到操作，再到复用，覆盖一次运维任务的完整链路。</p>
+      </div>
+      <div class="cards">
+        <article class="card">
+          <h3>多协议连接</h3>
+          <p>SSH 支持密码、私钥、键盘交互认证；另有 SFTP、Telnet、串口、本地终端、RDP、FTP、VNC。SSH 支持断线重连与终端自适应。</p>
+        </article>
+        <article class="card">
+          <h3>会话与分屏</h3>
+          <p>多级文件夹、拖拽移入、收藏、搜索、导入导出；多标签与水平/垂直分屏，批量执行把同一条命令发到多台机器。</p>
+        </article>
+        <article class="card">
+          <h3>文件传输</h3>
+          <p>SFTP 面板支持路径输入、收藏夹、上传下载、权限修改、软链接识别与跳转；独立 SFTP 会话与传输队列可查看进度、取消和历史。</p>
+        </article>
+        <article class="card">
+          <h3>效率工具</h3>
+          <p>命令库、宏录制与回放、Markdown 笔记、按类型收藏；SSH 隧道支持本地转发与动态 SOCKS5，另带 Ping、Traceroute、Nslookup 等网络工具。</p>
+        </article>
+        <article class="card">
+          <h3>安全设计</h3>
+          <p>主密码采用 AES-GCM + PBKDF2；启用后敏感字段加密保存。支持密钥管理、客户端指纹伪装、全屏锁屏与退出确认。</p>
+        </article>
+        <article class="card">
+          <h3>数据与兼容</h3>
+          <p>数据放在本机 <code>~/.termlink</code>，可迁移目录；支持 JSON 导入导出，兼容旧版数据结构，换机器也能带走配置。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="ops" class="section wrap section-alt">
+      <div class="section-head">
+        <h2>运维增强</h2>
+        <p>这些是日常最费时间的操作：容器、防火墙、指标、密钥、内网服务。TermLink 把它们放进同一个终端。</p>
+      </div>
+      <div class="ops-grid">
+        <article class="ops-item">
+          <span class="ops-index">01</span>
+          <h3>Docker 管理</h3>
+          <p>在当前 SSH 会话上直接查看容器、镜像与日志，常用操作不用另开工具。</p>
+        </article>
+        <article class="ops-item">
+          <span class="ops-index">02</span>
+          <h3>防火墙管理</h3>
+          <p>查看 zone、端口与服务规则，减少反复手敲 firewall-cmd 的时间。</p>
+        </article>
+        <article class="ops-item">
+          <span class="ops-index">03</span>
+          <h3>监控指标</h3>
+          <p>CPU、内存、磁盘、网络、负载、进程与 systemd 服务集中查看，阈值可配置。</p>
+        </article>
+        <article class="ops-item">
+          <span class="ops-index">04</span>
+          <h3>公钥一键部署</h3>
+          <p>生成、导入、复制与部署公钥，新机器初始化少走一遍手工流程。</p>
+        </article>
+        <article class="ops-item">
+          <span class="ops-index">05</span>
+          <h3>代理浏览器</h3>
+          <p>让浏览器流量走当前 SSH 隧道或 exec 兼容模式，直接访问只在内网开放的服务页面。</p>
+        </article>
+        <article class="ops-item">
+          <span class="ops-index">06</span>
+          <h3>内置服务器</h3>
+          <p>HTTP 静态服务、iperf、Telnet 调试与多种协议服务端运行时，临时联调不用再找工具。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="screens" class="section wrap">
+      <div class="section-head">
+        <h2>界面预览</h2>
+        <p>紧凑布局，信息密度优先；主题可切换，终端区域使用独立配色方案。</p>
+      </div>
+      <div class="shots">
+        <div class="shot"><span>待补截图：主界面全景（会话树 + 多标签 + 分屏）</span></div>
+        <div class="shot"><span>待补截图：SSH 连接与登录脚本</span></div>
+        <div class="shot"><span>待补截图：SFTP 面板与传输队列</span></div>
+        <div class="shot"><span>待补截图：Docker 与防火墙管理</span></div>
+        <div class="shot"><span>待补截图：监控指标面板</span></div>
+        <div class="shot"><span>待补截图：代理浏览器访问内网服务</span></div>
+      </div>
+    </section>
+
+    <section id="start" class="section wrap section-alt">
+      <div class="section-head">
+        <h2>快速开始</h2>
+        <p>三步连上第一台服务器。</p>
+      </div>
+      <ol class="steps">
+        <li><strong>下载并安装</strong><span>选择 Windows x64 安装包，按提示完成安装；首次启动可先不设主密码。</span></li>
+        <li><strong>新建会话</strong><span>填写主机、端口和用户名，选择密码或私钥认证，保存后双击连接。</span></li>
+        <li><strong>开始运维</strong><span>开分屏同时看多台机器，右侧切到 SFTP、Docker 或监控面板处理日常操作。</span></li>
+      </ol>
+    </section>
+
+    <section id="download" class="section wrap download">
+      <div>
+        <h2>下载 TermLink</h2>
+        <p>Windows x64 安装包与更新说明都放在 Release 页。源码与问题反馈在两个仓库。</p>
+      </div>
+      <div class="download-actions">
+        <a class="btn btn-primary" href="https://gitee.com/juede/term-link/releases" target="_blank" rel="noopener">Gitee 下载</a>
+        <a class="btn" href="https://github.com/qw599186875/term-link/releases" target="_blank" rel="noopener">GitHub 下载</a>
+        <a class="btn" href="https://gitee.com/juede/term-link" target="_blank" rel="noopener">使用说明</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <span>TermLink · 作者 觉得烦死 · 微信公众号 觉得烦死</span>
+      <span>本地保存，不上传凭据 · 0.1.0-dev</span>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

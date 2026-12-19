@@ -2,6 +2,7 @@
 /** 关于 TermLink 弹窗(可拖动): 版本与功能概览。 */
 import {reactive} from 'vue'
 import {NButton, NModal} from 'naive-ui'
+import {OpenExternalURL} from '@/bridge'
 
 const props = defineProps<{show: boolean}>()
 const emit = defineEmits<{'update:show': [v: boolean]}>()
@@ -10,6 +11,17 @@ const drag = reactive({x: 0, y: 0, active: false, sx: 0, sy: 0})
 const version = '0.1.0-dev'
 
 const protocols = ['SSH', 'SFTP', 'Telnet', '串口', '本地终端', 'RDP', 'FTP', 'SFTP 独立会话']
+// 作者与对外入口: 仓库地址与公众号名称统一在此维护, 避免多处硬编码。
+const repositories = [
+  {label: 'Gitee', url: 'https://gitee.com/juede/term-link'},
+  {label: 'GitHub', url: 'https://github.com/qw599186875/term-link'},
+]
+const officialAccount = '觉得烦死'
+
+/** 在系统默认浏览器打开仓库链接。 */
+function openRepository(url: string) {
+  void OpenExternalURL(url)
+}
 
 function startDrag(e: MouseEvent) {
   drag.active = true
@@ -59,7 +71,18 @@ function endDrag() {
         <div class="flex flex-wrap gap-1">
           <span v-for="p in protocols" :key="p" class="rounded border border-line px-1.5 py-0.5 text-[10px] text-text-dim">{{ p }}</span>
         </div>
-        <div class="text-[10px] text-text-dim">Wails + Go + Vue 3 + xterm.js · 作者 lma</div>
+        <div class="space-y-1 border-t border-line pt-2 text-[10px] text-text-dim">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span>Wails + Go + Vue 3 + xterm.js · 作者 觉得烦死</span>
+            <button
+              v-for="repo in repositories"
+              :key="repo.label"
+              class="text-primary hover:underline"
+              @click="openRepository(repo.url)"
+            >{{ repo.label }}</button>
+          </div>
+          <div>微信公众号：{{ officialAccount }}</div>
+        </div>
       </div>
       <div class="flex h-11 shrink-0 items-center justify-end border-t border-line px-3">
         <n-button size="small" type="primary" @click="emit('update:show', false)">关闭</n-button>
