@@ -84,6 +84,11 @@ type Manager struct {
 	// builtinIDs 内嵌内置示例插件的 id 集合(用于标记不可卸载)。
 	builtinIDs map[string]bool
 	seq        int
+
+	// webMu 保护网页面板本地静态服务(127.0.0.1 随机端口, 按需启动)。
+	webMu     sync.Mutex
+	web       *pluginWebServer
+	webClosed bool
 }
 
 // New 创建插件管理器: 创建目录、装载状态、同步内置示例插件并扫描已安装插件。
@@ -579,6 +584,8 @@ func (m *Manager) Shutdown() {
 		case <-time.After(2 * time.Second):
 		}
 	}
+	// 关闭网页面板本地静态服务(应用退出后不再提供任何插件网页资源)。
+	m.shutdownWebServer()
 }
 
 // ensureProcess 获取或启动插件进程(调用前不持锁)。

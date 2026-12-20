@@ -573,6 +573,7 @@ function endDrag() {
               <div>· 插件只能调用清单声明并经你授权的宿主能力（storage 私有存储 / clipboard 剪贴板 / sessions 只读会话摘要）。</div>
               <div>· 插件无法读取会话密码、私钥等凭据；sessions 能力仅返回脱敏后的会话名称与地址。</div>
               <div>· 导入 zip 插件包时先校验并展示申请权限，确认后才安装；卸载时可选是否删除插件私有数据。</div>
+              <div>· 网页面板在受控 iframe 中加载（与主界面不同源），无法直接访问 Wails 接口，只能通过消息桥调用插件后端与已授权的宿主能力；主题皮肤由宿主注入。</div>
               <div>· 插件日志独立保存在数据目录 logs/plugins/&lt;插件id&gt;.log，可在插件管理中查看。</div>
             </div>
           </template>

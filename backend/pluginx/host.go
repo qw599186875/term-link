@@ -2,12 +2,15 @@ package pluginx
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"termlink/backend/model"
 )
@@ -30,7 +33,13 @@ type hostCallParams struct {
 	Params map[string]any `json:"params"`
 }
 
-// handleHostRequest 处理插件发来的请求(当前仅支持 host.call)。
+// hostAuditor 宿主能力调用的审计输出(应用日志 + 插件日志)。
+type hostAuditor func(format string, args ...any)
+
+// hostLogger 写入插件日志的普通信息输出(不写应用日志)。
+type hostLogger func(format string, args ...any)
+
+// handleHostRequest 处理插件进程发来的请求(当前仅支持 host.call)。
 func (p *pluginProcess) handleHostRequest(env rpcEnvelope) {
 	reply := func(result any, rerr *rpcError) {
 		resp := outboundResponse{JSONRPC: "2.0", ID: env.ID, Result: result, Error: rerr}
@@ -54,40 +63,126 @@ func (p *pluginProcess) handleHostRequest(env rpcEnvelope) {
 		reply(nil, &rpcError{Code: -32602, Message: "host.call 缺少 cap 或 method"})
 		return
 	}
-	// 权限校验: 能力必须在清单支持范围内且用户已授权; 未授权一律拒绝并审计。
-	if _, known := permissionMap[req.Cap]; !known {
-		p.audit("拒绝未知能力调用: cap=%s method=%s", req.Cap, req.Method)
-		reply(nil, &rpcError{Code: -32601, Message: fmt.Sprintf("未知宿主能力: %s", req.Cap)})
-		return
-	}
-	if !p.granted[req.Cap] {
-		p.audit("拒绝插件 %s 调用 host.call cap=%s method=%s：未授权", p.id, req.Cap, req.Method)
-		reply(nil, &rpcError{Code: -32003, Message: fmt.Sprintf("未获授权使用能力: %s（请在插件管理中授权启用）", req.Cap)})
-		return
-	}
-	var (
-		result any
-		rerr   *rpcError
-	)
-	switch req.Cap {
-	case model.PluginPermStorage:
-		p.logf("host.call storage.%s", req.Method)
-		result, rerr = p.hostStorage(req.Method, req.Params)
-	case model.PluginPermClipboard:
-		p.audit("允许插件 %s 调用 clipboard.%s", p.id, req.Method)
-		result, rerr = p.hostClipboard(req.Method, req.Params)
-	case model.PluginPermSessions:
-		p.audit("允许插件 %s 调用 sessions.%s", p.id, req.Method)
-		result, rerr = p.hostSessions(req.Method, req.Params)
-	default:
-		result, rerr = nil, &rpcError{Code: -32601, Message: "未知宿主能力"}
-	}
+	result, rerr := dispatchHostCall(p.m, p.rec, p.granted, p.audit, p.logf, req.Cap, req.Method, req.Params)
 	reply(result, rerr)
 }
 
+// dispatchHostCall 统一校验能力与授权并分发给宿主能力实现。
+// 插件后端进程(host.call)与网页面板(M.PluginHostCall)共用本函数, 保证权限口径一致。
+func dispatchHostCall(
+	m *Manager,
+	rec *pluginRecord,
+	granted map[string]bool,
+	audit hostAuditor,
+	logf hostLogger,
+	capName, method string,
+	params map[string]any,
+) (any, *rpcError) {
+	if rec == nil {
+		return nil, &rpcError{Code: -32000, Message: "插件上下文未初始化"}
+	}
+	id := rec.manifest.ID
+	if audit == nil {
+		audit = func(string, ...any) {}
+	}
+	// 权限校验: 能力必须在清单支持范围内且用户已授权; 未授权一律拒绝并审计。
+	if _, known := permissionMap[capName]; !known {
+		audit("拒绝未知能力调用: cap=%s method=%s", capName, method)
+		return nil, &rpcError{Code: -32601, Message: fmt.Sprintf("未知宿主能力: %s", capName)}
+	}
+	if !granted[capName] {
+		audit("拒绝插件 %s 调用 host.call cap=%s method=%s：未授权", id, capName, method)
+		return nil, &rpcError{Code: -32003, Message: fmt.Sprintf("未获授权使用能力: %s（请在插件管理中授权启用）", capName)}
+	}
+	switch capName {
+	case model.PluginPermStorage:
+		if logf != nil {
+			logf("host.call storage.%s", method)
+		}
+		return hostStorage(m, rec, method, params)
+	case model.PluginPermClipboard:
+		audit("允许插件 %s 调用 clipboard.%s", id, method)
+		return hostClipboard(m, method, params)
+	case model.PluginPermSessions:
+		audit("允许插件 %s 调用 sessions.%s", id, method)
+		return hostSessions(m, method, params)
+	default:
+		return nil, &rpcError{Code: -32601, Message: "未知宿主能力"}
+	}
+}
+
+// HostCall 供网页面板(iframe 内的插件前端)调用宿主能力。
+// 与插件后端进程的 host.call 共用同一套权限校验、能力实现与审计日志。
+func (m *Manager) HostCall(pluginID, capName, method string, params map[string]any) (any, error) {
+	if m.initErr != nil {
+		return nil, m.initErr
+	}
+	pluginID = strings.TrimSpace(pluginID)
+	capName = strings.TrimSpace(capName)
+	method = strings.TrimSpace(method)
+	if capName == "" || method == "" {
+		return nil, errors.New("缺少 cap 或 method")
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, errors.New("应用正在退出，插件不可用")
+	}
+	rec, ok := m.records[pluginID]
+	if !ok {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("插件不存在: %s", pluginID)
+	}
+	st := m.state.Plugins[pluginID]
+	approved, grantedList := effectiveApproved(st, rec.manifest.Permissions)
+	if !approved {
+		m.mu.Unlock()
+		return nil, errors.New("插件未授权，请先在插件管理中确认权限")
+	}
+	if !st.Enabled {
+		m.mu.Unlock()
+		return nil, errors.New("插件未启用，请先在插件管理中启用")
+	}
+	m.mu.Unlock()
+	granted := make(map[string]bool, len(grantedList))
+	for _, g := range grantedList {
+		granted[g] = true
+	}
+	result, rerr := dispatchHostCall(m, rec, granted, func(format string, args ...any) {
+		m.auditLog(pluginID, format, args...)
+	}, func(format string, args ...any) {
+		m.appendPluginLog(pluginID, format, args...)
+	}, capName, method, params)
+	if rerr != nil {
+		return nil, errors.New(rerr.Message)
+	}
+	return result, nil
+}
+
+// appendPluginLog 向插件独立日志追加一行(供进程未启动时的网页面板调用记录使用)。
+func (m *Manager) appendPluginLog(id, format string, args ...any) {
+	path := m.logPath(id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString(fmt.Sprintf("[%s] %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...)))
+	_ = f.Close()
+}
+
+// auditLog 记录权限审计日志(插件日志 [audit] 行 + 应用日志 Warning)。
+func (m *Manager) auditLog(id, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	slog.Warn("pluginx: 权限审计", "plugin", id, "msg", msg)
+	m.appendPluginLog(id, "[audit] %s", msg)
+}
+
 // hostStorage 处理插件私有存储读写(键映射为数据目录下 <key>.json, 限制键名与大小)。
-func (p *pluginProcess) hostStorage(method string, params map[string]any) (any, *rpcError) {
-	dir := p.rec.dataDir
+func hostStorage(m *Manager, rec *pluginRecord, method string, params map[string]any) (any, *rpcError) {
+	dir := rec.dataDir
 	if dir == "" {
 		return nil, &rpcError{Code: -32000, Message: "插件数据目录未初始化"}
 	}
@@ -168,7 +263,7 @@ func (p *pluginProcess) hostStorage(method string, params map[string]any) (any, 
 }
 
 // hostClipboard 处理剪贴板能力调用(由 App 注入具体实现)。
-func (p *pluginProcess) hostClipboard(method string, params map[string]any) (any, *rpcError) {
+func hostClipboard(m *Manager, method string, params map[string]any) (any, *rpcError) {
 	switch method {
 	case "write":
 		text, ok := params["text"].(string)
@@ -178,18 +273,18 @@ func (p *pluginProcess) hostClipboard(method string, params map[string]any) (any
 		if len(text) > 4<<20 {
 			return nil, &rpcError{Code: -32602, Message: "剪贴板文本过大（上限 4MB）"}
 		}
-		if p.m.opts.ClipboardSet == nil {
+		if m.opts.ClipboardSet == nil {
 			return nil, &rpcError{Code: -32000, Message: "剪贴板能力当前不可用"}
 		}
-		if err := p.m.opts.ClipboardSet(text); err != nil {
+		if err := m.opts.ClipboardSet(text); err != nil {
 			return nil, &rpcError{Code: -32000, Message: "写入剪贴板失败: " + err.Error()}
 		}
 		return map[string]any{"ok": true}, nil
 	case "read":
-		if p.m.opts.ClipboardGet == nil {
+		if m.opts.ClipboardGet == nil {
 			return nil, &rpcError{Code: -32000, Message: "剪贴板能力当前不可用"}
 		}
-		text, err := p.m.opts.ClipboardGet()
+		text, err := m.opts.ClipboardGet()
 		if err != nil {
 			return nil, &rpcError{Code: -32000, Message: "读取剪贴板失败: " + err.Error()}
 		}
@@ -200,13 +295,13 @@ func (p *pluginProcess) hostClipboard(method string, params map[string]any) (any
 }
 
 // hostSessions 处理会话只读列表能力(仅返回脱敏摘要字段)。
-func (p *pluginProcess) hostSessions(method string, _ map[string]any) (any, *rpcError) {
+func hostSessions(m *Manager, method string, _ map[string]any) (any, *rpcError) {
 	if method != "list" {
 		return nil, &rpcError{Code: -32601, Message: fmt.Sprintf("sessions 不支持方法: %s", method)}
 	}
 	out := make([]model.PluginSessionInfo, 0)
-	if p.m.opts.Sessions != nil {
-		list := p.m.opts.Sessions()
+	if m.opts.Sessions != nil {
+		list := m.opts.Sessions()
 		if len(list) > maxSessionsList {
 			list = list[:maxSessionsList]
 		}

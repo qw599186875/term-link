@@ -168,6 +168,7 @@ func parseManifest(raw []byte) (*manifest, error) {
 		p.Title = strings.TrimSpace(p.Title)
 		p.Description = strings.TrimSpace(p.Description)
 		p.UI.Type = strings.ToLower(strings.TrimSpace(p.UI.Type))
+		p.UI.Entry = strings.TrimSpace(p.UI.Entry)
 		m.Contributes.Panels[i] = p
 	}
 	return &m, nil
@@ -258,8 +259,39 @@ func validateManifest(m *manifest, exists func(rel string) (bool, error)) ([]str
 		if p.Title == "" || len([]rune(p.Title)) > 80 {
 			return nil, fmt.Errorf("面板 %s 标题不能为空且不超过 80 字", p.ID)
 		}
-		if p.UI.Type != "schema" {
-			return nil, fmt.Errorf("面板 %s 的界面类型不支持: %q（当前仅支持 schema 声明式面板）", p.ID, p.UI.Type)
+		if p.UI.Type != "schema" && p.UI.Type != "web" {
+			return nil, fmt.Errorf("面板 %s 的界面类型不支持: %q（支持 schema 声明式面板与 web 网页面板）", p.ID, p.UI.Type)
+		}
+		if p.UI.Type == "web" {
+			// web 面板: 入口页必须位于 ui/ 目录下且为 html 页面, 防止把后端脚本/清单暴露为网页资源。
+			if p.UI.Schema != nil {
+				return nil, fmt.Errorf("面板 %s 为 web 网页面板，不应同时声明 schema", p.ID)
+			}
+			if p.UI.Entry == "" {
+				return nil, fmt.Errorf("面板 %s 的 web 网页面板缺少 entry（示例: ui/index.html）", p.ID)
+			}
+			entry, err := safeRelPath(p.UI.Entry)
+			if err != nil {
+				return nil, fmt.Errorf("面板 %s 的 web entry 非法: %w", p.ID, err)
+			}
+			if !strings.HasPrefix(entry, "ui/") {
+				return nil, fmt.Errorf("面板 %s 的 web entry 必须位于 ui/ 目录下: %s", p.ID, p.UI.Entry)
+			}
+			lower := strings.ToLower(entry)
+			if !strings.HasSuffix(lower, ".html") && !strings.HasSuffix(lower, ".htm") {
+				return nil, fmt.Errorf("面板 %s 的 web entry 必须为 .html/.htm 页面: %s", p.ID, p.UI.Entry)
+			}
+			p.UI.Entry = entry
+			if exists != nil {
+				ok, err := exists(entry)
+				if err != nil {
+					return nil, fmt.Errorf("检查面板 %s 网页入口失败: %w", p.ID, err)
+				}
+				if !ok {
+					return nil, fmt.Errorf("面板 %s 的网页入口文件不存在: %s", p.ID, entry)
+				}
+			}
+			continue
 		}
 		obj, ok := p.UI.Schema.(map[string]any)
 		if !ok || len(obj) == 0 {

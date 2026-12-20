@@ -1544,6 +1544,13 @@ export function PluginConfirmImport(stagingID: string): $CancellablePromise<mode
 }
 
 /**
+ * PluginHostCall 供网页面板(iframe 内的插件前端)调用宿主能力, 与插件后端进程共用权限校验与审计。
+ */
+export function PluginHostCall(pluginID: string, capName: string, method: string, params: { [_ in string]?: any }): $CancellablePromise<any> {
+    return $Call.ByID(1684583860, pluginID, capName, method, params);
+}
+
+/**
  * PluginList 列出全部已安装插件及其授权/运行状态。
  */
 export function PluginList(): $CancellablePromise<model$0.PluginInfo[]> {
@@ -1635,6 +1642,13 @@ export function PluginSetEnabled(id: string, enabled: boolean): $CancellableProm
  */
 export function PluginUninstall(id: string, deleteData: boolean): $CancellablePromise<void> {
     return $Call.ByID(2696568476, id, deleteData);
+}
+
+/**
+ * PluginWebURL 返回网页面板的受控 iframe 地址(仅监听本机回环随机端口, 要求插件已授权启用)。
+ */
+export function PluginWebURL(pluginID: string, panelID: string): $CancellablePromise<string> {
+    return $Call.ByID(1346043237, pluginID, panelID);
 }
 
 /**

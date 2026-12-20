@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>网页面板示例</title>
+  <link rel="stylesheet" href="./style.css"/>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-title">网页面板示例</span>
+        <span class="brand-sub">iframe + postMessage 桥</span>
+      </div>
+      <div class="meta" id="ctx-meta">正在连接宿主…</div>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <h2>上下文与主题</h2>
+        <p class="hint">由宿主注入 <code>window.termlink</code>，切换应用皮肤后自动更新。</p>
+        <dl class="kv">
+          <dt>插件</dt><dd id="ctx-plugin">-</dd>
+          <dt>面板</dt><dd id="ctx-panel">-</dd>
+          <dt>当前主题</dt><dd id="ctx-theme">-</dd>
+        </dl>
+        <div class="swatches">
+          <span class="swatch" style="background: var(--tl-primary, #3D8BFF)" title="primary"></span>
+          <span class="swatch" style="background: var(--tl-accent, #2DD4BF)" title="accent"></span>
+          <span class="swatch" style="background: var(--tl-success, #34D399)" title="success"></span>
+          <span class="swatch" style="background: var(--tl-warn, #FBBF24)" title="warn"></span>
+          <span class="swatch" style="background: var(--tl-danger, #F87171)" title="danger"></span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>调用插件后端</h2>
+        <p class="hint">通过 <code>termlink.call(method, params)</code> 调用 Python 后端方法。</p>
+        <textarea id="echo-input" rows="2" maxlength="2000" placeholder="输入要发送给后端的文本…">你好，TermLink 网页面板</textarea>
+        <div class="row">
+          <button class="btn primary" id="btn-echo">调用 demo.echo</button>
+          <button class="btn" id="btn-info">获取运行环境 demo.info</button>
+        </div>
+        <pre class="output" id="echo-output">等待调用…</pre>
+      </section>
+
+      <section class="card">
+        <h2>宿主能力 · 私有存储</h2>
+        <p class="hint">通过 <code>termlink.hostCall('storage', …)</code> 读写插件独立数据目录（需 storage 权限）。</p>
+        <div class="row">
+          <input id="note-input" type="text" maxlength="120" placeholder="输入一条便签…"/>
+          <button class="btn primary" id="btn-note-save">保存便签</button>
+        </div>
+        <ul class="notes" id="notes"></ul>
+      </section>
+
+      <section class="card">
+        <h2>宿主能力 · 文件对话框与提示</h2>
+        <p class="hint">由宿主弹出系统对话框，页面本身不直接接触本机文件系统。</p>
+        <div class="row">
+          <button class="btn" id="btn-pick">选择文本文件</button>
+          <button class="btn" id="btn-save">保存示例文本</button>
+          <button class="btn" id="btn-notify">宿主提示</button>
+        </div>
+        <pre class="output" id="file-output">尚未选择文件</pre>
+      </section>
+
+      <section class="card">
+        <h2>权限校验演示</h2>
+        <p class="hint">本插件只申请了 storage 权限；调用未授权的 <code>sessions.list</code> 会被宿主拒绝并写入审计日志。</p>
+        <div class="row">
+          <button class="btn danger" id="btn-denied">尝试调用 sessions.list</button>
+        </div>
+        <pre class="output" id="denied-output">点击按钮验证宿主权限校验。</pre>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <span id="status">就绪</span>
+    </footer>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

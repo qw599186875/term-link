@@ -2,6 +2,8 @@ package app
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -246,5 +248,72 @@ for line in sys.stdin:
 	a.ShutdownDataServices()
 	if _, err := a.PluginCall("com.test.sess", "probe", nil); err == nil || !strings.Contains(err.Error(), "退出") {
 		t.Fatalf("ShutdownDataServices 后插件调用应被拒绝: %v", err)
+	}
+}
+
+func TestPluginWebPanelBindings(t *testing.T) {
+	requirePythonApp(t)
+	a, _ := newPluginApp(t)
+
+	const webID = "com.termlink.webdemo"
+	list, err := a.PluginList()
+	if err != nil {
+		t.Fatalf("PluginList: %v", err)
+	}
+	var web *model.PluginInfo
+	for i := range list {
+		if list[i].ID == webID {
+			web = &list[i]
+		}
+	}
+	if web == nil {
+		t.Fatalf("内置网页面板示例插件未出现在列表: %+v", list)
+	}
+	if !web.Builtin || !web.Approved || !web.Enabled || len(web.Panels) != 1 {
+		t.Fatalf("网页面板示例插件状态异常: %+v", web)
+	}
+	if web.Panels[0].UI.Type != "web" || web.Panels[0].UI.Entry != "ui/index.html" {
+		t.Fatalf("网页面板应声明 type=web / entry=ui/index.html: %+v", web.Panels[0].UI)
+	}
+
+	// 网页面板地址可访问且注入 SDK
+	u, err := a.PluginWebURL(webID, "main")
+	if err != nil {
+		t.Fatalf("PluginWebURL: %v", err)
+	}
+	if !strings.HasPrefix(u, "http://127.0.0.1:") || !strings.Contains(u, "/plugin-ui/") {
+		t.Fatalf("网页面板地址异常: %s", u)
+	}
+	resp, err := http.Get(u)
+	if err != nil {
+		t.Fatalf("访问网页面板入口失败: %v", err)
+	}
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(bodyBytes), "/sdk.js") {
+		t.Fatalf("入口页响应异常: status=%d hasSDK=%v", resp.StatusCode, strings.Contains(string(bodyBytes), "/sdk.js"))
+	}
+
+	// 网页面板通过 bridge 调用插件后端方法
+	res, err := a.PluginCall(webID, "demo.echo", map[string]any{"text": "abc"})
+	if err != nil || !res.OK || res.State["echo"] != "abc" {
+		t.Fatalf("PluginCall demo.echo 异常: %v %+v", err, res)
+	}
+
+	// 网页面板通过 bridge 调用宿主能力(已授权 storage)
+	got, err := a.PluginHostCall(webID, "storage", "list", nil)
+	if err != nil {
+		t.Fatalf("PluginHostCall storage.list: %v", err)
+	}
+	if m, ok := got.(map[string]any); !ok || m["keys"] == nil {
+		t.Fatalf("storage.list 返回异常: %+v", got)
+	}
+	// 未授权能力被拒绝(仅声明 storage)
+	if _, err := a.PluginHostCall(webID, "sessions", "list", nil); err == nil || !strings.Contains(err.Error(), "未获授权") {
+		t.Fatalf("未授权 sessions 应被拒绝: %v", err)
+	}
+	// schema 面板不能当网页面板打开
+	if _, err := a.PluginWebURL("com.termlink.crypto", "main"); err == nil || !strings.Contains(err.Error(), "不是网页面板") {
+		t.Fatalf("schema 面板获取 WebURL 应报错: %v", err)
 	}
 }

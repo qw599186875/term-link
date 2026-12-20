@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1065,4 +1067,370 @@ func TestShutdownStopsProcesses(t *testing.T) {
 		t.Fatalf("Shutdown 后调用应被拒绝: %v", err)
 	}
 	_ = pid
+}
+
+/** ---------- 网页面板(web 面板) ---------- */
+
+const webDemoPluginID = "com.termlink.webdemo"
+
+// webManifest 构造带 web 面板的清单。
+func webManifest(id, entry string) map[string]any {
+	mf := baseManifest(id, []string{"storage"}, 30)
+	p := mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)
+	p["ui"] = map[string]any{"type": "web", "entry": entry}
+	return mf
+}
+
+// httpGet 发起 GET 请求并返回状态码、响应头与正文。
+func httpGet(t *testing.T, rawURL string) (int, http.Header, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		t.Fatalf("构造请求失败 %s: %v", rawURL, err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("请求失败 %s: %v", rawURL, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("读取响应失败: %v", err)
+	}
+	return resp.StatusCode, resp.Header, string(body)
+}
+
+func TestWebPanelManifest(t *testing.T) {
+	okExists := func(rel string) (bool, error) { return true, nil }
+	// 合法 web 面板清单
+	raw, _ := json.Marshal(webManifest("com.test.web", "ui/index.html"))
+	parsed, err := parseManifest(raw)
+	if err != nil {
+		t.Fatalf("解析 web 清单失败: %v", err)
+	}
+	if _, err := validateManifest(parsed, okExists); err != nil {
+		t.Fatalf("合法 web 面板清单校验失败: %v", err)
+	}
+	if parsed.Contributes.Panels[0].UI.Type != "web" || parsed.Contributes.Panels[0].UI.Entry != "ui/index.html" {
+		t.Fatalf("web 面板字段规范化异常: %+v", parsed.Contributes.Panels[0].UI)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(mf map[string]any)
+		want   string
+	}{
+		{"缺少 entry", func(mf map[string]any) {
+			mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)["ui"] = map[string]any{"type": "web"}
+		}, "缺少 entry"},
+		{"entry 不在 ui 目录", func(mf map[string]any) {
+			p := mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)
+			p["ui"] = map[string]any{"type": "web", "entry": "backend/server.py"}
+		}, "必须位于 ui/ 目录下"},
+		{"entry 非 html", func(mf map[string]any) {
+			p := mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)
+			p["ui"] = map[string]any{"type": "web", "entry": "ui/app.js"}
+		}, ".html"},
+		{"entry 路径穿越", func(mf map[string]any) {
+			p := mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)
+			p["ui"] = map[string]any{"type": "web", "entry": "ui/../main.py"}
+		}, "entry 非法"},
+		{"entry 绝对路径", func(mf map[string]any) {
+			p := mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)
+			p["ui"] = map[string]any{"type": "web", "entry": "C:/ui/index.html"}
+		}, "entry 非法"},
+		{"web 面板同时声明 schema", func(mf map[string]any) {
+			p := mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)
+			p["ui"] = map[string]any{"type": "web", "entry": "ui/index.html", "schema": map[string]any{"layout": map[string]any{}}}
+		}, "不应同时声明 schema"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(webManifest("com.test.web", "ui/index.html"))
+			var mf map[string]any
+			_ = json.Unmarshal(raw, &mf)
+			tc.mutate(mf)
+			raw2, _ := json.Marshal(mf)
+			p, err := parseManifest(raw2)
+			if err != nil {
+				t.Fatalf("解析失败: %v", err)
+			}
+			_, err = validateManifest(p, okExists)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("预期错误包含 %q, 实际: %v", tc.want, err)
+			}
+		})
+	}
+
+	// 入口文件必须存在
+	parsed, _ = parseManifest(raw)
+	noEntry := func(rel string) (bool, error) { return rel != "ui/index.html", nil }
+	if _, err := validateManifest(parsed, noEntry); err == nil || !strings.Contains(err.Error(), "网页入口文件不存在") {
+		t.Fatalf("入口缺失应被拒绝: %v", err)
+	}
+}
+
+func TestWebPanelStaticServeAndPermission(t *testing.T) {
+	m, _ := newTestManager(t)
+
+	// 1) URL 获取与路径约束
+	panelURL, err := m.WebURL(webDemoPluginID, "main")
+	if err != nil {
+		t.Fatalf("WebURL: %v", err)
+	}
+	if !strings.HasPrefix(panelURL, "http://127.0.0.1:") || !strings.Contains(panelURL, "/plugin-ui/") ||
+		!strings.HasSuffix(panelURL, "/ui/index.html") {
+		t.Fatalf("网页面板地址格式异常: %s", panelURL)
+	}
+	if _, err := m.WebURL(cryptoPluginID, "main"); err == nil || !strings.Contains(err.Error(), "不是网页面板") {
+		t.Fatalf("schema 面板获取 WebURL 应报错: %v", err)
+	}
+	if _, err := m.WebURL(webDemoPluginID, "nope"); err == nil || !strings.Contains(err.Error(), "面板不存在") {
+		t.Fatalf("不存在面板应报错: %v", err)
+	}
+	if _, err := m.WebURL("com.unknown", "main"); err == nil || !strings.Contains(err.Error(), "插件不存在") {
+		t.Fatalf("不存在插件应报错: %v", err)
+	}
+
+	// 2) 入口 HTML: 注入 SDK + 安全头
+	status, hdr, body := httpGet(t, panelURL)
+	if status != http.StatusOK {
+		t.Fatalf("入口页状态码应为 200, 实际 %d: %s", status, body)
+	}
+	if !strings.Contains(hdr.Get("Content-Security-Policy"), "default-src 'self'") ||
+		!strings.Contains(hdr.Get("Content-Security-Policy"), "frame-src 'none'") {
+		t.Fatalf("CSP 响应头异常: %q", hdr.Get("Content-Security-Policy"))
+	}
+	if hdr.Get("X-Content-Type-Options") != "nosniff" || hdr.Get("Cache-Control") != "no-store" {
+		t.Fatalf("安全响应头异常: %+v", hdr)
+	}
+	if !strings.Contains(body, "window.termlink") && !strings.Contains(body, "/sdk.js") {
+		t.Fatalf("入口 HTML 未注入宿主 SDK: %s", body[:minInt(len(body), 200)])
+	}
+	if strings.Index(body, "/sdk.js") > strings.Index(body, "</head>") {
+		t.Fatalf("SDK 脚本应注入在 </head> 之前")
+	}
+	baseDir := strings.TrimSuffix(panelURL, "ui/index.html")
+	// SDK 位于 token 根路径下(/plugin-ui/<token>/sdk.js), 与 HTML 注入的 src 一致
+	tokenRoot := strings.TrimSuffix(panelURL, webDemoPluginID+"/ui/index.html")
+
+	// SDK 脚本可访问
+	status, hdr, sdk := httpGet(t, tokenRoot+"sdk.js")
+	if status != http.StatusOK || !strings.Contains(hdr.Get("Content-Type"), "javascript") {
+		t.Fatalf("SDK 请求失败: %d %q", status, hdr.Get("Content-Type"))
+	}
+	for _, key := range []string{"window.termlink", "termlink-plugin", "termlink-host", "hostCall", "pickTextFile", "saveTextFile"} {
+		if !strings.Contains(sdk, key) {
+			t.Fatalf("SDK 缺少 %q", key)
+		}
+	}
+
+	// 静态资源(CSS/JS)与内容类型
+	status, hdr, css := httpGet(t, baseDir+"ui/style.css")
+	if status != http.StatusOK || !strings.Contains(hdr.Get("Content-Type"), "text/css") || !strings.Contains(css, "--tl-bg") {
+		t.Fatalf("CSS 资源异常: %d %q", status, hdr.Get("Content-Type"))
+	}
+	status, hdr, js := httpGet(t, baseDir+"ui/app.js")
+	if status != http.StatusOK || !strings.Contains(hdr.Get("Content-Type"), "javascript") || !strings.Contains(js, "termlink") {
+		t.Fatalf("JS 资源异常: %d %q", status, hdr.Get("Content-Type"))
+	}
+
+	// 3) 越权/越界访问一律 404
+	// 错误 token
+	badToken := strings.Replace(panelURL, "/plugin-ui/", "/plugin-ui/0000000000000000/", 1)
+	if status, _, _ := httpGet(t, badToken); status != http.StatusNotFound {
+		t.Fatalf("错误 token 应返回 404, 实际 %d", status)
+	}
+	// 直接访问插件根目录下的后端脚本/清单(必须先通过 ui/ 前缀校验)
+	for _, rel := range []string{"ui/%2e%2e/backend/server.py", "ui/%2e%2e/plugin.json", "backend/server.py", "plugin.json", "ui/"} {
+		u := baseDir + rel
+		if status, _, body := httpGet(t, u); status != http.StatusNotFound && status != http.StatusForbidden {
+			t.Fatalf("越界访问 %s 应被拒绝, 实际 %d %s", rel, status, body)
+		}
+	}
+	// 不存在文件
+	if status, _, _ := httpGet(t, baseDir+"ui/nope.js"); status != http.StatusNotFound {
+		t.Fatalf("不存在文件应返回 404, 实际 %d", status)
+	}
+	// 非 GET/HEAD
+	req, _ := http.NewRequest(http.MethodPost, panelURL, strings.NewReader("x"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST 请求失败: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST 应返回 405, 实际 %d", resp.StatusCode)
+	}
+
+	// 4) 禁用插件后立即拒绝网页资源访问
+	if err := m.SetEnabled(webDemoPluginID, false); err != nil {
+		t.Fatalf("禁用插件失败: %v", err)
+	}
+	if status, _, _ := httpGet(t, panelURL); status != http.StatusForbidden {
+		t.Fatalf("禁用后网页资源应返回 403, 实际 %d", status)
+	}
+	if _, err := m.WebURL(webDemoPluginID, "main"); err == nil || !strings.Contains(err.Error(), "未启用") {
+		t.Fatalf("禁用后 WebURL 应报错: %v", err)
+	}
+	if err := m.SetEnabled(webDemoPluginID, true); err != nil {
+		t.Fatalf("启用插件失败: %v", err)
+	}
+	if status, _, _ := httpGet(t, panelURL); status != http.StatusOK {
+		t.Fatalf("重新启用后网页资源应恢复 200, 实际 %d", status)
+	}
+
+	// 5) Shutdown 关闭本地服务
+	m.Shutdown()
+	if _, _, err := httpGetNoFatal(panelURL); err == nil {
+		t.Fatalf("Shutdown 后网页服务应不可访问")
+	}
+	if _, err := m.WebURL(webDemoPluginID, "main"); err == nil || !strings.Contains(err.Error(), "退出") {
+		t.Fatalf("Shutdown 后 WebURL 应报错: %v", err)
+	}
+}
+
+// httpGetNoFatal 与 httpGet 类似但不因连接失败触发 Fatal(用于验证服务已关闭)。
+func httpGetNoFatal(rawURL string) (int, http.Header, error) {
+	resp, err := http.Get(rawURL)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, resp.Header, nil
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func TestWebDemoPluginBackendAndHostCall(t *testing.T) {
+	requirePython(t)
+	m, _ := newTestManager(t)
+
+	// 1) 插件后端方法(通过 termlink.call 转发的同一 PluginCall 入口)
+	res, err := m.Call(context.Background(), webDemoPluginID, "demo.echo", map[string]any{"text": "你好 TermLink"})
+	if err != nil {
+		t.Fatalf("demo.echo 调用失败: %v", err)
+	}
+	if !res.OK || res.State["echo"] != "你好 TermLink" || res.State["length"] != float64(len([]rune("你好 TermLink"))) {
+		t.Fatalf("demo.echo 返回异常: %+v", res)
+	}
+	if !strings.Contains(res.Message, "已回显") {
+		t.Fatalf("demo.echo message 异常: %q", res.Message)
+	}
+	info, err := m.Call(context.Background(), webDemoPluginID, "demo.info", nil)
+	if err != nil || !info.OK {
+		t.Fatalf("demo.info 调用失败: %v %+v", err, info)
+	}
+	if py, _ := info.State["python"].(string); py == "" {
+		t.Fatalf("demo.info 缺少 python 版本: %+v", info.State)
+	}
+	// 业务错误(未知方法)作为 ok=false 返回, 不结束进程
+	bad, err := m.Call(context.Background(), webDemoPluginID, "demo.nope", nil)
+	if err != nil {
+		t.Fatalf("未知方法传输错误: %v", err)
+	}
+	if bad.OK || !strings.Contains(bad.Error+bad.Message, "未知方法") {
+		t.Fatalf("未知方法应返回 ok=false 与提示: %+v", bad)
+	}
+
+	// 2) 宿主机能力: storage(已授权)
+	got, err := m.HostCall(webDemoPluginID, "storage", "get", map[string]any{"key": "notes"})
+	if err != nil {
+		t.Fatalf("HostCall storage.get: %v", err)
+	}
+	if v, _ := got.(map[string]any)["value"]; v != nil {
+		t.Fatalf("初始 notes 应为 nil: %+v", got)
+	}
+	notes := []any{map[string]any{"text": "第一条", "time": "2026-12-20 12:00:00"}}
+	if _, err := m.HostCall(webDemoPluginID, "storage", "set", map[string]any{"key": "notes", "value": notes}); err != nil {
+		t.Fatalf("HostCall storage.set: %v", err)
+	}
+	got, err = m.HostCall(webDemoPluginID, "storage", "get", map[string]any{"key": "notes"})
+	if err != nil {
+		t.Fatalf("HostCall storage.get(读回): %v", err)
+	}
+	val, _ := got.(map[string]any)["value"].([]any)
+	if len(val) != 1 {
+		t.Fatalf("storage 读回异常: %+v", got)
+	}
+	// 私有数据落盘在 plugin-data/<id>/notes.json
+	if _, err := os.Stat(filepath.Join(m.opts.DataDir, "plugin-data", webDemoPluginID, "notes.json")); err != nil {
+		t.Fatalf("notes.json 未落盘: %v", err)
+	}
+	// 非法键名
+	if _, err := m.HostCall(webDemoPluginID, "storage", "get", map[string]any{"key": "../evil"}); err == nil || !strings.Contains(err.Error(), "key 非法") {
+		t.Fatalf("非法 storage key 应被拒绝: %v", err)
+	}
+
+	// 3) 未授权能力一律拒绝并写审计日志
+	if _, err := m.HostCall(webDemoPluginID, "sessions", "list", nil); err == nil || !strings.Contains(err.Error(), "未获授权") {
+		t.Fatalf("未授权 sessions 应被拒绝: %v", err)
+	}
+	if _, err := m.HostCall(webDemoPluginID, "clipboard", "write", map[string]any{"text": "x"}); err == nil || !strings.Contains(err.Error(), "未获授权") {
+		t.Fatalf("未授权 clipboard 应被拒绝: %v", err)
+	}
+	if _, err := m.HostCall(webDemoPluginID, "shell", "exec", nil); err == nil || !strings.Contains(err.Error(), "未知宿主能力") {
+		t.Fatalf("未知能力应被拒绝: %v", err)
+	}
+	if _, err := m.HostCall(webDemoPluginID, "", "list", nil); err == nil || !strings.Contains(err.Error(), "缺少 cap") {
+		t.Fatalf("缺少参数应被拒绝: %v", err)
+	}
+	logs, err := m.Logs(webDemoPluginID, 200)
+	if err != nil {
+		t.Fatalf("读取插件日志失败: %v", err)
+	}
+	if !strings.Contains(logs, "[audit]") || !strings.Contains(logs, "sessions") {
+		t.Fatalf("未授权调用应写入审计日志: %s", logs)
+	}
+
+	// 4) 禁用后宿主能力调用被拒绝
+	if err := m.SetEnabled(webDemoPluginID, false); err != nil {
+		t.Fatalf("禁用失败: %v", err)
+	}
+	if _, err := m.HostCall(webDemoPluginID, "storage", "get", map[string]any{"key": "notes"}); err == nil || !strings.Contains(err.Error(), "插件未启用") {
+		t.Fatalf("禁用后 HostCall 应被拒绝: %v", err)
+	}
+}
+
+func TestWebPanelRejectsSymlinkEscape(t *testing.T) {
+	// 手工准备一个带 ui 目录的 web 插件, 在 ui/ 内放一个指向插件目录外文件的符号链接。
+	dataDir := t.TempDir()
+	mf := webManifest("com.test.symweb", "ui/index.html")
+	writeManualPlugin(t, dataDir, mf, "print('x')\n", pluginState{Enabled: true, Approved: true, Granted: []string{"storage"}})
+	uiDir := filepath.Join(dataDir, "plugins", "com.test.symweb", "ui")
+	if err := os.MkdirAll(uiDir, 0o755); err != nil {
+		t.Fatalf("创建 ui 目录失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(uiDir, "index.html"), []byte("<html><head></head><body>ok</body></html>"), 0o644); err != nil {
+		t.Fatalf("写入 index.html 失败: %v", err)
+	}
+	secret := filepath.Join(dataDir, "secret.txt")
+	if err := os.WriteFile(secret, []byte("TOP-SECRET"), 0o644); err != nil {
+		t.Fatalf("写入外部文件失败: %v", err)
+	}
+	if err := os.Symlink(secret, filepath.Join(uiDir, "leak.txt")); err != nil {
+		t.Skipf("当前环境无法创建符号链接, 跳过: %v", err)
+	}
+	m := New(Options{DataDir: dataDir})
+	t.Cleanup(m.Shutdown)
+	if m.initErr != nil {
+		t.Fatalf("New: %v", m.initErr)
+	}
+	panelURL, err := m.WebURL("com.test.symweb", "main")
+	if err != nil {
+		t.Fatalf("WebURL: %v", err)
+	}
+	if status, _, _ := httpGet(t, panelURL); status != http.StatusOK {
+		t.Fatalf("正常入口应可访问, 实际 %d", status)
+	}
+	baseDir := strings.TrimSuffix(panelURL, "ui/index.html")
+	if status, _, body := httpGet(t, baseDir+"ui/leak.txt"); status != http.StatusNotFound || strings.Contains(body, "TOP-SECRET") {
+		t.Fatalf("符号链接越界文件必须被拒绝, 实际 %d %q", status, body)
+	}
 }

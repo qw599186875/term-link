@@ -4520,18 +4520,24 @@ export class PluginPanelInfo {
 }
 
 /**
- * PluginPanelUI 面板界面形态。v1 仅支持 schema 声明式面板(不支持 iframe/web 面板)。
+ * PluginPanelUI 面板界面形态: schema=宿主渲染的声明式面板, web=插件自带 ui 目录网页(受控 iframe 加载)。
  */
 export class PluginPanelUI {
     /**
-     * Type 界面类型, 目前固定 schema。
+     * Type 界面类型: schema(声明式, 由前端 SchemaPanel 渲染) | web(插件网页, 由受控 iframe 加载)。
      */
     "type": string;
 
     /**
-     * Schema 声明式界面描述(对象), 由前端 SchemaPanel 渲染; 后端原样透传并做基础校验。
+     * Schema 声明式界面描述(对象), 仅 Type=schema 时有效; 后端原样透传并做基础校验。
      */
     "schema"?: any;
+
+    /**
+     * Entry web 面板入口页(相对插件目录, 必须位于 ui/ 目录下且为 .html/.htm), 如 ui/index.html。
+     * 仅 Type=web 时有效, 页面通过宿主注入的 window.termlink 与插件后端/宿主通信。
+     */
+    "entry"?: string;
 
     /** Creates a new PluginPanelUI instance. */
     constructor($$source: Partial<PluginPanelUI> = {}) {

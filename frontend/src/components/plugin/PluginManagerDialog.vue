@@ -502,6 +502,11 @@ const previewPerms = computed(() => {
                 >
                   <Puzzle :size="12"/>
                   <span>{{ panel.title }}</span>
+                  <span
+                    v-if="panel.ui?.type === 'web'"
+                    class="rounded bg-primary/10 px-1 text-[9px] leading-4 text-primary"
+                    title="内嵌网页面板(iframe)"
+                  >网页</span>
                 </button>
                 <span
                   v-if="!selected.panels?.length"

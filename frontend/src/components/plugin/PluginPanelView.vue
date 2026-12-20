@@ -1,7 +1,8 @@
 <script lang="ts" setup>
 /**
- * 插件面板容器: 按 pluginId/panelId 从后端读取面板上下文(标题/schema),
- * 再交由通用 SchemaPanel 渲染。既可用于主窗口标签页, 也可用于独立插件窗口。
+ * 插件面板容器: 按 pluginId/panelId 从后端读取面板上下文(标题/界面类型),
+ * schema 面板交由通用 SchemaPanel 渲染，web 面板交由受控 iframe 宿主 PluginWebPanel 渲染。
+ * 既可用于主窗口标签页, 也可用于独立插件窗口。
  */
 import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
 import {NButton, useMessage} from 'naive-ui'
@@ -9,6 +10,7 @@ import {AppWindow, Puzzle, RefreshCw, TriangleAlert, X} from 'lucide-vue-next'
 import {onPluginStatus, PluginPanelGet, PluginWindowClose, PluginWindowOpen} from '@/bridge'
 import {model} from '@/bridge/models'
 import SchemaPanel from './SchemaPanel.vue'
+import PluginWebPanel from './PluginWebPanel.vue'
 
 const props = defineProps<{
   pluginId: string
@@ -24,6 +26,9 @@ const error = ref('')
 /** 重新挂载 SchemaPanel 的 key(刷新时重置面板状态)。 */
 const mountKey = ref(0)
 
+/** 面板界面类型: schema 声明式面板 | web 插件自带网页(受控 iframe)。 */
+const uiType = computed(() => (info.value?.panel?.ui as any)?.type || '')
+
 const schema = computed<any>(() => {
   const ui = info.value?.panel?.ui as any
   return ui?.schema || null
@@ -31,12 +36,17 @@ const schema = computed<any>(() => {
 
 const title = computed(() => info.value?.panel?.title || info.value?.pluginName || '插件面板')
 
-async function load(showError = true) {
+/**
+ * 读取面板上下文。
+ * remount=true 时递增 key 重置面板状态(用户点「刷新」时); 状态事件触发的重载不重置面板，
+ * 避免插件进程首次按需启动(running 事件)时把用户正在编辑的面板状态清空。
+ */
+async function load(showError = true, remount = false) {
   loading.value = true
   try {
     info.value = await PluginPanelGet(props.pluginId, props.panelId)
     error.value = ''
-    mountKey.value += 1
+    if (remount) mountKey.value += 1
   } catch (e) {
     error.value = String(e)
     info.value = null
@@ -72,7 +82,10 @@ onMounted(() => {
   // 本插件状态变化(被停用/崩溃/重启)时重新读取面板上下文, 未启用时显示提示与重试。
   try {
     offStatus = onPluginStatus((p) => {
-      if (p.id === props.pluginId) void load(false)
+      // 仅在插件可能变得不可用/恢复可用时重新读取(禁用/卸载/待授权);
+      // running(首次按需启动)与 error(进程崩溃可自动重启)不重载面板, 保留面板状态。
+      if (p.id !== props.pluginId) return
+      if (p.status === 'stopped' || p.status === 'pending' || p.status === 'removed') void load(false)
     })
   } catch {
     /* 静态预览环境无事件系统 */
@@ -97,7 +110,7 @@ onBeforeUnmount(() => {
         {{ info.panel.description }}
       </span>
       <div v-else class="flex-1"/>
-      <NButton size="tiny" secondary :disabled="loading" title="重新加载面板" @click="load()">
+      <NButton size="tiny" secondary :disabled="loading" title="重新加载面板" @click="load(true, true)">
         <template #icon><RefreshCw :size="12"/></template>
         刷新
       </NButton>
@@ -127,18 +140,29 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 正常渲染 schema 面板 -->
+    <!-- 正常渲染 schema 声明式面板 -->
     <SchemaPanel
-      v-else-if="info && schema"
+      v-else-if="info && uiType === 'schema' && schema"
       :key="mountKey"
       class="min-h-0 flex-1"
       :plugin-id="pluginId"
       :raw-schema="schema"
     />
 
-    <!-- 面板非 schema 类型(v1 不支持) -->
+    <!-- 正常渲染 web 网页面板(受控 iframe) -->
+    <PluginWebPanel
+      v-else-if="info && uiType === 'web'"
+      :key="mountKey"
+      class="min-h-0 flex-1"
+      :plugin-id="pluginId"
+      :panel-id="panelId"
+      :plugin-name="info.pluginName"
+      :plugin-version="info.pluginVersion"
+    />
+
+    <!-- 面板类型不支持 -->
     <div v-else-if="info" class="flex flex-1 items-center justify-center text-[12px] text-text-dim">
-      暂不支持的面板类型: {{ (info.panel.ui as any)?.type || '未知' }}
+      暂不支持的面板类型: {{ uiType || '未知' }}
     </div>
   </div>
 </template>

@@ -1,0 +1,30 @@
+{
+  "id": "com.termlink.webdemo",
+  "name": "网页面板示例",
+  "version": "1.0.0",
+  "description": "演示 iframe 网页面板：通过宿主注入的 window.termlink 调用插件后端方法与宿主能力，并跟随应用主题皮肤。",
+  "author": "TermLink",
+  "protocolVersion": 1,
+  "backend": {
+    "type": "script",
+    "runtime": "python",
+    "entry": "backend/server.py",
+    "timeoutSecs": 15
+  },
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "网页面板示例",
+        "description": "iframe 网页 + postMessage 桥：后端调用、宿主存储、文件对话框、权限拒绝与主题跟随",
+        "ui": {
+          "type": "web",
+          "entry": "ui/index.html"
+        }
+      }
+    ]
+  },
+  "permissions": [
+    "storage"
+  ]
+}

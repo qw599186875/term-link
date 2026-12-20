@@ -1,0 +1,321 @@
+/* 网页面板示例样式: 所有颜色使用宿主注入的 --tl-* 主题变量(带深色兜底), 切换皮肤自动跟随。 */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--tl-bg, #0B0F14);
+  color: var(--tl-text, #E5EAF3);
+  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--tl-panel, #121822);
+  border-bottom: 1px solid var(--tl-line, #232D3F);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--tl-primary, #3D8BFF);
+  flex-shrink: 0;
+}
+
+.brand-title {
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.brand-sub {
+  color: var(--tl-text-dim, #5B6472);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.meta {
+  color: var(--tl-text-sub, #8B95A7);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 10px;
+  padding: 12px;
+  align-content: start;
+}
+
+.card {
+  background: var(--tl-panel, #121822);
+  border: 1px solid var(--tl-line, #232D3F);
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.card h2 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tl-text, #E5EAF3);
+}
+
+.hint {
+  margin: 0 0 8px;
+  color: var(--tl-text-dim, #5B6472);
+  font-size: 11px;
+}
+
+code {
+  background: var(--tl-raised, #1A2230);
+  padding: 0 3px;
+  border-radius: 3px;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11px;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 4px 8px;
+  margin: 0 0 8px;
+  font-size: 11px;
+}
+
+.kv dt {
+  color: var(--tl-text-dim, #5B6472);
+}
+
+.kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--tl-text-2, #C9D1DF);
+}
+
+.swatches {
+  display: flex;
+  gap: 6px;
+}
+
+.swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid var(--tl-line, #232D3F);
+}
+
+textarea,
+input[type='text'] {
+  width: 100%;
+  background: var(--tl-bg, #0B0F14);
+  color: var(--tl-text, #E5EAF3);
+  border: 1px solid var(--tl-line, #232D3F);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+  outline: none;
+}
+
+textarea {
+  resize: vertical;
+}
+
+textarea:focus,
+input[type='text']:focus {
+  border-color: var(--tl-primary, #3D8BFF);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.row input[type='text'] {
+  flex: 1;
+  min-width: 120px;
+  width: auto;
+}
+
+.btn {
+  background: var(--tl-raised, #1A2230);
+  color: var(--tl-text, #E5EAF3);
+  border: 1px solid var(--tl-line, #232D3F);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover {
+  border-color: var(--tl-primary, #3D8BFF);
+  color: var(--tl-primary, #3D8BFF);
+}
+
+.btn.primary {
+  background: var(--tl-primary, #3D8BFF);
+  border-color: var(--tl-primary, #3D8BFF);
+  color: var(--tl-icon-fg, #0B0F14);
+  font-weight: 600;
+}
+
+.btn.primary:hover {
+  color: var(--tl-icon-fg, #0B0F14);
+  filter: brightness(1.08);
+}
+
+.btn.danger {
+  border-color: var(--tl-danger, #F87171);
+  color: var(--tl-danger, #F87171);
+}
+
+.btn.danger:hover {
+  background: var(--tl-danger, #F87171);
+  color: var(--tl-icon-fg, #0B0F14);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.output {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  background: var(--tl-bg, #0B0F14);
+  border: 1px solid var(--tl-line, #232D3F);
+  border-radius: 6px;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11px;
+  color: var(--tl-text-sub, #8B95A7);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.notes {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow: auto;
+}
+
+.notes li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--tl-raised, #1A2230);
+  border: 1px solid var(--tl-line, #232D3F);
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.notes .note-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notes .note-time {
+  flex-shrink: 0;
+  color: var(--tl-text-dim, #5B6472);
+  font-size: 10px;
+}
+
+.notes .note-del {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  color: var(--tl-text-dim, #5B6472);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.notes .note-del:hover {
+  color: var(--tl-danger, #F87171);
+}
+
+.notes .empty {
+  justify-content: center;
+  color: var(--tl-text-dim, #5B6472);
+  border-style: dashed;
+  background: transparent;
+}
+
+.statusbar {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border-top: 1px solid var(--tl-line, #232D3F);
+  background: var(--tl-panel, #121822);
+  color: var(--tl-text-dim, #5B6472);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statusbar .ok {
+  color: var(--tl-success, #34D399);
+}
+
+.statusbar .err {
+  color: var(--tl-danger, #F87171);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--tl-text-dim, #5B6472);
+  border-radius: 4px;
+}

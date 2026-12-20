@@ -195,6 +195,24 @@ func (a *App) PluginCall(pluginID, method string, params map[string]any) (model.
 	return m.Call(context.Background(), pluginID, method, params)
 }
 
+// PluginWebURL 返回网页面板的受控 iframe 地址(仅监听本机回环随机端口, 要求插件已授权启用)。
+func (a *App) PluginWebURL(pluginID, panelID string) (string, error) {
+	m, err := a.requirePlugins()
+	if err != nil {
+		return "", err
+	}
+	return m.WebURL(pluginID, panelID)
+}
+
+// PluginHostCall 供网页面板(iframe 内的插件前端)调用宿主能力, 与插件后端进程共用权限校验与审计。
+func (a *App) PluginHostCall(pluginID, capName, method string, params map[string]any) (any, error) {
+	m, err := a.requirePlugins()
+	if err != nil {
+		return nil, err
+	}
+	return m.HostCall(pluginID, capName, method, params)
+}
+
 /** ---------- 面板文件读写辅助(导入配置 / 导出配置) ---------- */
 
 // PluginPickFile 弹出打开文件对话框, 按扩展名过滤(如 ["json","txt"]), 取消返回空串。
