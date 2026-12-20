@@ -99,6 +99,22 @@ function backendText(p: model.PluginInfo): string {
   return `${b.type} · ${b.entry}`
 }
 
+/** AI 工具风险等级中文名。 */
+function toolRiskText(risk: string): string {
+  if (risk === 'read') return '只读'
+  if (risk === 'write') return '写操作'
+  if (risk === 'destructive') return '危险操作'
+  return risk || '未标注'
+}
+
+/** AI 工具风险标签样式(全局主题 token, 跟随皮肤)。 */
+function toolRiskClass(risk: string): string {
+  if (risk === 'read') return 'border-primary/40 bg-primary/10 text-primary'
+  if (risk === 'write') return 'border-warn/40 bg-warn/10 text-warn'
+  if (risk === 'destructive') return 'border-danger/40 bg-danger/10 text-danger'
+  return 'border-line bg-canvas text-text-dim'
+}
+
 function permissionSummary(p: model.PluginInfo): string {
   const perms = (p.permissionDetails && p.permissionDetails.length
     ? p.permissionDetails.map((d) => ({id: d.id, name: d.name, description: d.description}))
@@ -111,9 +127,13 @@ function permissionSummary(p: model.PluginInfo): string {
 function approve(p: model.PluginInfo) {
   if (opBusy.value) return
   const selectable = (p.permissions || []).join('、') || '无'
+  const agentTools = p.agentTools || []
+  const toolNote = agentTools.length
+    ? `\n\n该插件还向 AI 助手注册了 ${agentTools.length} 个工具：${agentTools.map((t) => t.title || t.name).join('、')}。启用后 AI 可在你授权的能力范围内调用这些工具，写操作/危险操作按 SSH 助手的模式规则执行（危险操作需二次确认）。`
+    : ''
   dialog.warning({
     title: '授权并启用插件',
-    content: `插件「${p.name}」申请以下能力：\n${permissionSummary(p)}\n\n授权后插件可调用这些能力，仅在信任插件来源时继续。`,
+    content: `插件「${p.name}」申请以下能力：\n${permissionSummary(p)}${toolNote}\n\n授权后插件可调用这些能力，仅在信任插件来源时继续。`,
     positiveText: '授权并启用',
     negativeText: '取消',
     onPositiveClick: () => {
@@ -377,7 +397,7 @@ const previewPerms = computed(() => {
             导入插件包…
           </NButton>
           <div class="mt-1 text-[10px] leading-4 text-text-dim">
-            支持可执行文件或 Python 脚本后端；导入前先校验并预览权限，确认后才安装。
+            支持可执行文件、Python 脚本或 JS 内嵌脚本后端；导入前先校验并预览权限，确认后才安装。
           </div>
         </div>
       </div>
@@ -515,6 +535,29 @@ const previewPerms = computed(() => {
                   v-if="!selected.panels?.length"
                   class="text-[11px] text-text-dim"
                 >该插件未提供面板</span>
+              </div>
+            </div>
+
+            <!-- AI 工具（agentTools） -->
+            <div v-if="selected.agentTools?.length">
+              <div class="mb-1 text-[11px] font-semibold text-text-sub">AI 工具（agentTools）</div>
+              <div class="space-y-1 rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[11px]">
+                <div class="text-[10px] leading-4 text-text-dim">
+                  已授权并启用时，以下工具会提供给 SSH AI 助手调用（模型侧工具名为 plugin_&lt;插件id规整&gt;_&lt;工具名&gt;）；禁用或卸载插件后立即从工具列表移除。
+                </div>
+                <div
+                  v-for="t in selected.agentTools"
+                  :key="t.name"
+                  class="rounded border border-line/60 bg-panel/40 px-1.5 py-1"
+                >
+                  <div class="flex flex-wrap items-center gap-1">
+                    <span class="text-[11px] font-medium text-text-main">{{ t.title || t.name }}</span>
+                    <span class="rounded border px-1 text-[9px] leading-4" :class="toolRiskClass(t.risk)">{{ toolRiskText(t.risk) }}</span>
+                    <span class="select-text font-mono text-[9px] text-text-dim">{{ t.name }}</span>
+                    <span class="ml-auto select-text font-mono text-[9px] text-text-dim">→ {{ t.method }}</span>
+                  </div>
+                  <div v-if="t.description" class="mt-0.5 text-[10px] leading-4 text-text-dim">{{ t.description }}</div>
+                </div>
               </div>
             </div>
           </div>

@@ -1,5 +1,7 @@
 package model
 
+import "encoding/json"
+
 // 插件运行/授权状态常量。
 const (
 	PluginStatusStopped = "stopped" // 已启用但进程尚未启动(按需启动)或已正常停止
@@ -13,6 +15,13 @@ const (
 	PluginPermStorage   = "storage"   // 插件私有数据读写(位于插件独立数据目录)
 	PluginPermClipboard = "clipboard" // 读写系统剪贴板
 	PluginPermSessions  = "sessions"  // 只读列出已保存会话摘要(不含凭据)
+)
+
+// 插件 AI 工具(agentTools)风险等级, 与 SSH 助手命令风险语义保持一致。
+const (
+	PluginToolRiskRead        = "read"        // 只读工具: 各模式均可自动执行
+	PluginToolRiskWrite       = "write"       // 写操作: 建议模式不自动执行, 标准模式直接执行
+	PluginToolRiskDestructive = "destructive" // 危险操作: 标准模式需用户二次确认后执行
 )
 
 // PluginPermissionInfo 权限的中文名称与说明, 用于安装/启用前的确认界面。
@@ -55,6 +64,18 @@ type PluginPanel struct {
 	UI          PluginPanelUI `json:"ui"`
 }
 
+// PluginAgentTool 插件声明向 AI 助手注册的工具(contributes.agentTools)。
+// 宿主将其注册为模型可调用的 function tool(名称 plugin_<插件id规整>_<name>),
+// 模型调用后由宿主经 pluginx.Manager.Call 转发到插件后端 method。
+type PluginAgentTool struct {
+	Name        string          `json:"name"`
+	Title       string          `json:"title,omitempty"`
+	Description string          `json:"description"`
+	Method      string          `json:"method"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+	Risk        string          `json:"risk"`
+}
+
 // PluginInfo 插件清单 + 宿主授权/运行状态(管理界面与面板打开使用)。
 type PluginInfo struct {
 	ID                 string                 `json:"id"`
@@ -74,6 +95,7 @@ type PluginInfo struct {
 	LastError          string                 `json:"lastError,omitempty"`
 	PID                int                    `json:"pid,omitempty"`
 	Panels             []PluginPanel          `json:"panels"`
+	AgentTools         []PluginAgentTool      `json:"agentTools,omitempty"`
 	Builtin            bool                   `json:"builtin,omitempty"`
 	Dir                string                 `json:"dir,omitempty"`     // 插件安装目录(只读参考)
 	DataDir            string                 `json:"dataDir,omitempty"` // 插件私有数据目录(由宿主管理)

@@ -158,6 +158,62 @@
           }
         }
       }
+    ],
+    "agentTools": [
+      {
+        "name": "text_stats",
+        "title": "文本统计",
+        "description": "统计一段文本的字符数（含/不含空白）、汉字数、英文/数字单词数、行数与 UTF-8 字节数，返回统计结果文本。",
+        "method": "text.stats",
+        "risk": "read",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "要统计的文本"
+            }
+          },
+          "required": [
+            "text"
+          ]
+        }
+      },
+      {
+        "name": "notes_save",
+        "title": "保存便签",
+        "description": "把一段文本按名称保存为插件内的便签（同名覆盖），返回保存结果与便签列表。",
+        "method": "notes.save",
+        "risk": "write",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "便签名称（1-40 字，同名覆盖）"
+            },
+            "text": {
+              "type": "string",
+              "description": "便签内容文本"
+            }
+          },
+          "required": [
+            "name",
+            "text"
+          ]
+        }
+      },
+      {
+        "name": "notes_clear_all",
+        "title": "清空全部便签",
+        "description": "删除插件内保存的全部便签，操作不可撤销；仅用于演示危险操作二次确认流程。",
+        "method": "notes.clear",
+        "risk": "destructive",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      }
     ]
   }
 }

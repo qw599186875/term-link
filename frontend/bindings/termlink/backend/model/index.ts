@@ -85,6 +85,7 @@ export {
     NosqlConnectRequest,
     NosqlTestResult,
     NoteRecord,
+    PluginAgentTool,
     PluginBackend,
     PluginCallResult,
     PluginFile,

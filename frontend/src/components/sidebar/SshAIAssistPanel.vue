@@ -15,7 +15,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {NInput, NSelect, useMessage} from 'naive-ui'
 import {
   ArrowUp, BookOpen, Bot, ChevronDown, Copy, Eraser, ListTodo, LoaderCircle, Pencil, PencilLine,
-  Plus, ShieldAlert, Square, Terminal, Trash2
+  Plus, Puzzle, ShieldAlert, Square, Terminal, Trash2
 } from 'lucide-vue-next'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import ConfirmDialog from '@/components/data/common/ConfirmDialog.vue'
@@ -481,11 +481,12 @@ function useQuickPrompt(q: string) {
 /* ===================== 危险命令确认弹窗(标准模式) ===================== */
 
 const confirmOpen = ref(false)
-const confirmState = ref({command: '', reason: ''})
+/** kind: ''(空值/exec, 危险 shell 命令) | 'plugin'(插件声明的危险 AI 工具)。 */
+const confirmState = ref({command: '', reason: '', kind: ''})
 let confirmResolve: ((v: 'approve' | 'reject' | 'stop') => void) | null = null
 
-function askDangerConfirm(command: string, reason: string): Promise<'approve' | 'reject' | 'stop'> {
-  confirmState.value = {command, reason}
+function askDangerConfirm(command: string, reason: string, kind = ''): Promise<'approve' | 'reject' | 'stop'> {
+  confirmState.value = {command, reason, kind}
   confirmOpen.value = true
   return new Promise((resolve) => {
     confirmResolve = resolve
@@ -559,6 +560,9 @@ function mapSteps(list: model.AISshStep[] | null | undefined): UiStep[] {
   return (list || []).map((s) => ({
     kind: s.kind || '',
     skillId: s.skillId || '',
+    pluginId: s.pluginId || '',
+    pluginName: s.pluginName || '',
+    toolName: s.toolName || '',
     command: s.command || '',
     risk: s.risk || '',
     readOnly: !!s.readOnly,
@@ -665,7 +669,7 @@ async function send() {
     // 标准模式: 危险命令二次确认; 确认/拒绝后继续推进, 直到完成或用户停止。
     while (res.pending) {
       const pending = res.pending
-      const answer = await askDangerConfirm(pending.command || '', pending.reason || '')
+      const answer = await askDangerConfirm(pending.command || '', pending.reason || '', pending.kind || '')
       if (token !== runSeq) return
       if (answer === 'stop') {
         // 停止整个流程: 清理后端挂起命令与上下文(保留前端已展示的记录)。
@@ -1000,7 +1004,7 @@ onBeforeUnmount(() => {
               v-for="(s, i) in m.steps"
               :key="i"
               class="rounded border px-1.5 py-1"
-              :class="s.kind === 'skill' ? 'border-primary/25 bg-primary/5' : 'border-line/60 bg-canvas/40'"
+              :class="s.kind === 'skill' || s.kind === 'plugin' ? 'border-primary/25 bg-primary/5' : 'border-line/60 bg-canvas/40'"
             >
               <div class="flex min-w-0 items-center gap-1">
                 <span class="shrink-0 rounded border px-1 text-[9px] leading-4" :class="stepBadgeClass(s.status)">{{ stepLabel(s.status) }}</span>
@@ -1014,6 +1018,34 @@ onBeforeUnmount(() => {
                   </span>
                   <span class="min-w-0 flex-1 truncate text-[11px] font-medium text-text-main" :title="`已加载技能：${s.command}（${s.skillId || ''}）`">{{ s.command }}</span>
                   <span v-if="s.skillId" class="shrink-0 truncate text-[9px] text-text-dim">{{ s.skillId }}</span>
+                </template>
+                <!-- 插件 AI 工具步骤(本机插件进程执行, 不访问服务器) -->
+                <template v-else-if="s.kind === 'plugin'">
+                  <span
+                    class="flex shrink-0 items-center gap-0.5 rounded border border-primary/40 bg-primary/10 px-1 text-[9px] leading-4 text-primary"
+                    title="本机插件提供的 AI 工具（在插件进程中执行，不访问 SSH 服务器）"
+                  >
+                    <Puzzle :size="9"/>插件
+                  </span>
+                  <span
+                    class="min-w-0 flex-1 truncate text-[11px] font-medium text-text-main"
+                    :title="`${s.pluginName || s.pluginId || '插件'} · ${s.command}${s.toolName ? '（' + s.toolName + '）' : ''}`"
+                  >{{ s.command }}</span>
+                  <span
+                    v-if="s.pluginName"
+                    class="max-w-[88px] shrink-0 truncate text-[9px] text-text-dim"
+                    :title="`来源插件：${s.pluginName}${s.pluginId ? '（' + s.pluginId + '）' : ''}`"
+                  >{{ s.pluginName }}</span>
+                  <span v-if="s.durationMs" class="shrink-0 text-[9px] text-text-dim">{{ s.durationMs }}ms</span>
+                  <button
+                    v-if="s.output"
+                    type="button"
+                    class="shrink-0 rounded px-1 text-[9px] text-text-dim hover:bg-raised hover:text-text-main"
+                    :title="isStepOpen(m.id, i) ? '收起结果' : '展开结果'"
+                    @click="toggleStep(m.id, i)"
+                  >
+                    {{ isStepOpen(m.id, i) ? '收起' : '结果' }}
+                  </button>
                 </template>
                 <template v-else>
                   <span
@@ -1304,13 +1336,15 @@ onBeforeUnmount(() => {
     <!-- 标准模式: 危险命令二次确认弹窗(可拖动) -->
     <ModalFrame
       :show="confirmOpen"
-      title="确认执行危险命令"
+      :title="confirmState.kind === 'plugin' ? '确认执行插件工具' : '确认执行危险命令'"
       :width="440"
       @update:show="onConfirmShowChange"
     >
       <div class="flex flex-col gap-2">
         <div class="text-[12px] leading-5 text-text-sub">
-          标准模式下 AI 请求在服务器上执行以下危险命令，请确认是否允许执行。
+          {{ confirmState.kind === 'plugin'
+            ? '标准模式下 AI 请求调用插件声明的危险工具（在本机插件进程中执行，不会访问 SSH 服务器），请确认是否允许执行。'
+            : '标准模式下 AI 请求在服务器上执行以下危险命令，请确认是否允许执行。' }}
         </div>
         <pre class="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded border border-danger/40 bg-danger/10 p-2 font-mono text-[11px] leading-4 text-danger select-text">{{ confirmState.command }}</pre>
         <div v-if="confirmState.reason" class="flex items-start gap-1 text-[11px] leading-4 text-warn">
@@ -1318,7 +1352,9 @@ onBeforeUnmount(() => {
           <span>风险提示：{{ confirmState.reason }}</span>
         </div>
         <div class="text-[10px] leading-4 text-text-dim">
-          允许：立即执行该命令并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。
+          {{ confirmState.kind === 'plugin'
+            ? '允许：立即调用该插件工具并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。'
+            : '允许：立即执行该命令并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。' }}
         </div>
       </div>
       <template #footer>

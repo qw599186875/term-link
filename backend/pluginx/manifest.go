@@ -10,6 +10,7 @@
 package pluginx
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,13 +32,19 @@ const (
 	MaxTimeoutSecs = 300
 	// ManifestFile 插件清单文件名。
 	ManifestFile = "plugin.json"
+	// maxAgentTools 单个插件最多声明的 AI 工具数量。
+	maxAgentTools = 20
+	// maxAgentToolSchemaBytes 单个 AI 工具 inputSchema 的最大字节数。
+	maxAgentToolSchemaBytes = 16 << 10
 )
 
 var (
-	pluginIDRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
-	panelIDRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	versionRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
-	permissionMap = map[string]model.PluginPermissionInfo{
+	pluginIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	panelIDRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	// agentToolNameRe AI 工具短名: 小写字母开头, 2-40 位小写字母/数字/下划线/短横线。
+	agentToolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,39}$`)
+	versionRe       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
+	permissionMap   = map[string]model.PluginPermissionInfo{
 		model.PluginPermStorage: {
 			ID:          model.PluginPermStorage,
 			Name:        "私有存储",
@@ -70,7 +77,8 @@ type manifest struct {
 	Backend         model.PluginBackend `json:"backend"`
 	Permissions     []string            `json:"permissions"`
 	Contributes     struct {
-		Panels []model.PluginPanel `json:"panels"`
+		Panels     []model.PluginPanel     `json:"panels"`
+		AgentTools []model.PluginAgentTool `json:"agentTools,omitempty"`
 	} `json:"contributes"`
 }
 
@@ -170,6 +178,21 @@ func parseManifest(raw []byte) (*manifest, error) {
 		p.UI.Type = strings.ToLower(strings.TrimSpace(p.UI.Type))
 		p.UI.Entry = strings.TrimSpace(p.UI.Entry)
 		m.Contributes.Panels[i] = p
+	}
+	for i, t := range m.Contributes.AgentTools {
+		t.Name = strings.TrimSpace(t.Name)
+		t.Title = strings.TrimSpace(t.Title)
+		t.Description = strings.TrimSpace(t.Description)
+		t.Method = strings.TrimSpace(t.Method)
+		t.Risk = strings.ToLower(strings.TrimSpace(t.Risk))
+		// 压缩 inputSchema 里的空白(紧凑 JSON 作为工具定义直接下发给模型, 也便于比较/展示)。
+		if len(t.InputSchema) > 0 {
+			var buf bytes.Buffer
+			if err := json.Compact(&buf, t.InputSchema); err == nil {
+				t.InputSchema = json.RawMessage(buf.Bytes())
+			}
+		}
+		m.Contributes.AgentTools[i] = t
 	}
 	return &m, nil
 }
@@ -302,6 +325,58 @@ func validateManifest(m *manifest, exists func(rel string) (bool, error)) ([]str
 			return nil, fmt.Errorf("面板 %s 的 schema 缺少 layout 对象", p.ID)
 		}
 	}
+	if len(m.Contributes.AgentTools) > maxAgentTools {
+		return nil, fmt.Errorf("AI 工具数量过多(上限 %d)", maxAgentTools)
+	}
+	toolNames := make(map[string]bool, len(m.Contributes.AgentTools))
+	for i := range m.Contributes.AgentTools {
+		t := &m.Contributes.AgentTools[i]
+		if !agentToolNameRe.MatchString(t.Name) {
+			return nil, fmt.Errorf("AI 工具名称非法: %q（需为 2-40 位小写字母/数字/下划线/短横线，且以字母开头）", t.Name)
+		}
+		if toolNames[t.Name] {
+			return nil, fmt.Errorf("AI 工具名称重复: %s", t.Name)
+		}
+		toolNames[t.Name] = true
+		if host := AgentToolHostName(m.ID, t.Name); len(host) > 64 {
+			return nil, fmt.Errorf("AI 工具 %s 的宿主注册名超过 64 字符，请缩短工具名称或插件 id", t.Name)
+		}
+		if t.Title == "" {
+			t.Title = t.Name
+		}
+		if len([]rune(t.Title)) > 80 {
+			return nil, fmt.Errorf("AI 工具 %s 的标题不超过 80 字", t.Name)
+		}
+		if t.Description == "" || len([]rune(t.Description)) > 500 {
+			return nil, fmt.Errorf("AI 工具 %s 的描述不能为空且不超过 500 字", t.Name)
+		}
+		if !pluginMethodRe.MatchString(t.Method) {
+			return nil, fmt.Errorf("AI 工具 %s 的 method 非法: %q", t.Name, t.Method)
+		}
+		switch t.Risk {
+		case model.PluginToolRiskRead, model.PluginToolRiskWrite, model.PluginToolRiskDestructive:
+		default:
+			return nil, fmt.Errorf("AI 工具 %s 的 risk 必须为 read、write 或 destructive", t.Name)
+		}
+		if len(t.InputSchema) == 0 {
+			return nil, fmt.Errorf("AI 工具 %s 缺少 inputSchema（示例: {\"type\":\"object\",\"properties\":{}}）", t.Name)
+		}
+		if len(t.InputSchema) > maxAgentToolSchemaBytes {
+			return nil, fmt.Errorf("AI 工具 %s 的 inputSchema 过大(上限 %dKB)", t.Name, maxAgentToolSchemaBytes/1024)
+		}
+		var schema map[string]any
+		if err := json.Unmarshal(t.InputSchema, &schema); err != nil || schema == nil {
+			return nil, fmt.Errorf("AI 工具 %s 的 inputSchema 必须为 JSON 对象", t.Name)
+		}
+		if typ, _ := schema["type"].(string); typ != "object" {
+			return nil, fmt.Errorf("AI 工具 %s 的 inputSchema.type 必须为 object", t.Name)
+		}
+		if props, ok := schema["properties"]; ok {
+			if _, ok := props.(map[string]any); !ok {
+				return nil, fmt.Errorf("AI 工具 %s 的 inputSchema.properties 必须为对象", t.Name)
+			}
+		}
+	}
 	return perms, nil
 }
 
@@ -309,6 +384,8 @@ func validateManifest(m *manifest, exists func(rel string) (bool, error)) ([]str
 func manifestToInfo(m *manifest) model.PluginInfo {
 	panels := make([]model.PluginPanel, len(m.Contributes.Panels))
 	copy(panels, m.Contributes.Panels)
+	agentTools := make([]model.PluginAgentTool, len(m.Contributes.AgentTools))
+	copy(agentTools, m.Contributes.AgentTools)
 	perms := append([]string(nil), m.Permissions...)
 	if perms == nil {
 		perms = []string{}
@@ -325,6 +402,7 @@ func manifestToInfo(m *manifest) model.PluginInfo {
 		Permissions:       perms,
 		PermissionDetails: permissionDetails(perms),
 		Panels:            panels,
+		AgentTools:        agentTools,
 	}
 }
 

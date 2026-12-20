@@ -13,12 +13,17 @@ export interface SshAiCommand {
   note?: string
 }
 
-/** 自动执行的命令步骤(建议模式只读查询 / 标准模式全部执行 / 技能加载步骤)。 */
+/** 自动执行的命令步骤(建议模式只读查询 / 标准模式全部执行 / 技能加载步骤 / 插件 AI 工具调用)。 */
 export interface SshAiStep {
-  /** exec(shell 命令, 默认) | skill(加载技能步骤, command 为技能名称) */
+  /** exec(shell 命令, 默认) | skill(加载技能步骤, command 为技能名称) | plugin(插件 AI 工具, command 为工具标题) */
   kind?: string
   /** 技能步骤对应的技能 ID */
   skillId?: string
+  /** 插件工具步骤所属插件 ID / 名称 */
+  pluginId?: string
+  pluginName?: string
+  /** 插件工具短名(不含宿主前缀) */
+  toolName?: string
   command: string
   risk?: string
   /** 建议模式下自动执行的只读查询 */
@@ -139,6 +144,9 @@ function normalizeMsg(raw: unknown, fallbackId: number): SshAiMsg | null {
       .map((s) => ({
         kind: typeof s.kind === 'string' ? s.kind : '',
         skillId: typeof s.skillId === 'string' ? s.skillId : '',
+        pluginId: typeof s.pluginId === 'string' ? s.pluginId : '',
+        pluginName: typeof s.pluginName === 'string' ? s.pluginName : '',
+        toolName: typeof s.toolName === 'string' ? s.toolName : '',
         command: typeof s.command === 'string' ? s.command : '',
         risk: typeof s.risk === 'string' ? s.risk : '',
         readOnly: !!s.readOnly,
@@ -199,6 +207,9 @@ function taskForPersist(t: SshAiTask): SshAiTask {
       out.steps = m.steps.slice(-PERSIST_STEP_LIMIT).map((s) => ({
         kind: s.kind || '',
         skillId: s.skillId || '',
+        pluginId: s.pluginId || '',
+        pluginName: s.pluginName || '',
+        toolName: s.toolName || '',
         command: clipText(s.command, PERSIST_COMMAND_LIMIT),
         risk: s.risk || '',
         readOnly: !!s.readOnly,

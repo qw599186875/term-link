@@ -64,8 +64,9 @@ function utf8Length(str) {
   return bytes;
 }
 
-/** 取 params.state 中的文本字段（非字符串按空串处理）。 */
+/** 取待处理文本：兼容面板状态 params.state.text 与 AI 工具直接传 params.text（非字符串按空串处理）。 */
 function stateText(params) {
+  if (params && typeof params.text === "string") return params.text;
   var st = params && params.state;
   var v = st && st.text;
   return typeof v === "string" ? v : "";
@@ -204,7 +205,14 @@ tl.register("notes.list", function (params) {
 });
 
 tl.register("notes.save", function (params) {
-  var name = (params && typeof params.prompt === "string" ? params.prompt : "").replace(/^\s+|\s+$/g, "");
+  // 面板经 prompt 输入便签名；AI 工具直接传 params.name。
+  var rawName = "";
+  if (params && typeof params.name === "string") {
+    rawName = params.name;
+  } else if (params && typeof params.prompt === "string") {
+    rawName = params.prompt;
+  }
+  var name = rawName.replace(/^\s+|\s+$/g, "");
   if (!name) {
     return { ok: false, message: "请输入便签名称" };
   }
@@ -250,6 +258,19 @@ tl.register("notes.load", function (params) {
     ok: true,
     message: "已读取便签: " + rec.name,
     state: { text: rec.content || "", result: rec.content || "", selectedNote: rec.id },
+  };
+});
+
+tl.register("notes.clear", function (_params) {
+  var notes = loadNotes();
+  if (!notes.length) {
+    return { ok: true, message: "暂无便签可清空", state: { notes: [], selectedNote: "" } };
+  }
+  tl.storage.set(NOTES_KEY, []);
+  return {
+    ok: true,
+    message: "已清空全部 " + notes.length + " 条便签",
+    state: { notes: [], selectedNote: "" },
   };
 });
 

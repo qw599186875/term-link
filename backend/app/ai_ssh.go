@@ -84,10 +84,12 @@ type sshAIPending struct {
 	providerID string
 	// model 发起确认流程时实际使用的模型(用户可能临时切换过模型)。
 	model string
-	// toolCalls 同一轮中尚未处理的工具调用: [0] 为待确认命令, 其余按顺序继续处理。
+	// toolCalls 同一轮中尚未处理的工具调用: [0] 为待确认操作, 其余按顺序继续处理。
 	toolCalls []aix.ToolCall
 	command   string
 	reason    string
+	// kind 待确认操作类型: 空值/exec 为 shell 命令, plugin 为插件的危险 AI 工具。
+	kind string
 }
 
 // startRun 为一次对话/确认请求创建可取消的运行上下文, 返回清理函数。
@@ -194,14 +196,19 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	skills := a.aiSSHSkills()
 	withTools := mode == model.AISshModeStandard || strings.TrimSpace(req.ConnID) != ""
 	metaName, metaHost, metaUser := a.sshSessionMeta(req.SessionID)
+	sysPrompt := aix.BuildSSHSystemPrompt(aix.SSHAssistInput{
+		Mode:        mode,
+		SessionName: metaName,
+		Host:        metaHost,
+		Username:    metaUser,
+	}) + aix.SkillCatalogPromptFor(skills, withTools)
+	if withTools {
+		// 已启用插件声明的 AI 工具目录(仅带工具路径下发, 无连接纯文本建议路径不提示)。
+		sysPrompt += a.pluginToolsPrompt()
+	}
 	sysMsg := aix.ChatMessage{
-		Role: "system",
-		Content: aix.BuildSSHSystemPrompt(aix.SSHAssistInput{
-			Mode:        mode,
-			SessionName: metaName,
-			Host:        metaHost,
-			Username:    metaUser,
-		}) + aix.SkillCatalogPromptFor(skills, withTools),
+		Role:    "system",
+		Content: sysPrompt,
 	}
 	if len(conv.messages) == 0 {
 		conv.messages = []aix.ChatMessage{sysMsg}
@@ -278,31 +285,36 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 
 	steps := make([]model.AISshStep, 0, 4)
 	tc := pending.toolCalls[0]
-	command, timeout, parseErr := parseSSHExecArgs(tc)
 	conv.pending = nil
-	switch {
-	case parseErr != nil:
-		// 参数解析失败(理论上前置流程已拦截, 兜底): 写回模型让其修正。
-		conv.messages = append(conv.messages, aix.ChatMessage{
-			Role: "tool", ToolCallID: tc.ID,
-			Content: "工具参数解析失败: " + parseErr.Error() + "。请提供合法的 command 参数后重试。",
-		})
-		steps = append(steps, model.AISshStep{Status: model.AISshStepBlocked, Error: parseErr.Error()})
-	case req.Approve:
-		step, content := a.executeSSHStep(runCtx, pending.connID, command, timeout)
-		// 该步骤来自用户确认后的危险命令, 标注真实风险等级。
-		step.Risk = model.AISshRiskDestructive
-		steps = append(steps, step)
-		conv.messages = append(conv.messages, aix.ChatMessage{Role: "tool", ToolCallID: tc.ID, Content: content})
-	default:
-		conv.messages = append(conv.messages, aix.ChatMessage{
-			Role: "tool", ToolCallID: tc.ID,
-			Content: "用户拒绝执行该命令，未执行。请不要重复尝试同一操作，改为说明情况或给出安全替代方案。",
-		})
-		steps = append(steps, model.AISshStep{
-			Command: command, Risk: model.AISshRiskDestructive,
-			Status: model.AISshStepRejected, Error: "用户拒绝执行",
-		})
+	if pending.kind == model.AISshStepKindPlugin {
+		// 危险插件工具: 允许则调用插件后端方法, 拒绝则记录步骤并写回模型。
+		a.confirmPluginToolCall(runCtx, conv, tc, req.Approve, &steps)
+	} else {
+		command, timeout, parseErr := parseSSHExecArgs(tc)
+		switch {
+		case parseErr != nil:
+			// 参数解析失败(理论上前置流程已拦截, 兜底): 写回模型让其修正。
+			conv.messages = append(conv.messages, aix.ChatMessage{
+				Role: "tool", ToolCallID: tc.ID,
+				Content: "工具参数解析失败: " + parseErr.Error() + "。请提供合法的 command 参数后重试。",
+			})
+			steps = append(steps, model.AISshStep{Status: model.AISshStepBlocked, Error: parseErr.Error()})
+		case req.Approve:
+			step, content := a.executeSSHStep(runCtx, pending.connID, command, timeout)
+			// 该步骤来自用户确认后的危险命令, 标注真实风险等级。
+			step.Risk = model.AISshRiskDestructive
+			steps = append(steps, step)
+			conv.messages = append(conv.messages, aix.ChatMessage{Role: "tool", ToolCallID: tc.ID, Content: content})
+		default:
+			conv.messages = append(conv.messages, aix.ChatMessage{
+				Role: "tool", ToolCallID: tc.ID,
+				Content: "用户拒绝执行该命令，未执行。请不要重复尝试同一操作，改为说明情况或给出安全替代方案。",
+			})
+			steps = append(steps, model.AISshStep{
+				Command: command, Risk: model.AISshRiskDestructive,
+				Status: model.AISshStepRejected, Error: "用户拒绝执行",
+			})
+		}
 	}
 
 	// 继续处理同一轮剩余的 tool_calls(若又遇到危险命令会再次暂停)。
@@ -501,12 +513,12 @@ func (a *App) runSSHAgent(
 			}
 		}
 
-		// 2) 调用模型(带 ssh_exec 工具定义)。
+		// 2) 调用模型(内置 ssh_exec/skill_load + 当前已启用插件的 AI 工具)。
 		chatCtx, cancel := context.WithTimeout(ctx, providerTimeout(p))
 		resp, err := client.Chat(chatCtx, aix.ChatRequest{
 			Model:    p.Model,
 			Messages: conv.messages,
-			Tools:    aix.SSHTools(),
+			Tools:    a.sshTools(),
 		})
 		cancel()
 		if err != nil {
@@ -612,6 +624,22 @@ func (a *App) processSSHSuggestCalls(
 			a.processSSHSkillCall(conv, skills, tc, steps)
 			continue
 		}
+		// 插件 AI 工具: 建议模式只自动执行 read 工具, write/destructive 不执行并写回原因。
+		if b, ok := a.findPluginAgentTool(tc.Function.Name); ok {
+			a.processSSHPluginToolSuggest(ctx, conv, b, tc, steps)
+			continue
+		}
+		if tc.Function.Name != aix.SSHExecToolName {
+			// 未知工具(例如插件已禁用/卸载或模型拼错名称): 写回提示, 不中断流程。
+			conv.messages = append(conv.messages, aix.ChatMessage{
+				Role: "tool", ToolCallID: tc.ID,
+				Content: "工具 " + tc.Function.Name + " 当前不可用（未注册，或对应插件已禁用/卸载），未执行。请只使用当前提供的工具。",
+			})
+			*steps = append(*steps, model.AISshStep{
+				Risk: model.AISshRiskNormal, Status: model.AISshStepBlocked, Error: "未知或不可用的工具: " + tc.Function.Name,
+			})
+			continue
+		}
 		command, timeout, err := parseSSHExecArgs(tc)
 		if err != nil {
 			conv.messages = append(conv.messages, aix.ChatMessage{
@@ -671,6 +699,39 @@ func (a *App) processSSHExecCalls(
 		// skill_load: 加载技能步骤(本地读取, 不访问服务器), 不改变 pending 队列里的位置语义。
 		if tc.Function.Name == aix.SkillToolName {
 			a.processSSHSkillCall(conv, skills, tc, steps)
+			continue
+		}
+		// 插件 AI 工具: read/write 直接执行; destructive 暂停等待用户二次确认。
+		if b, ok := a.findPluginAgentTool(tc.Function.Name); ok {
+			if b.Tool.Risk == model.PluginToolRiskDestructive {
+				summary := pluginToolSummary(b, tc.Function.Arguments)
+				reason := fmt.Sprintf("插件工具「%s」由插件声明为危险操作（destructive），执行前需用户确认", pluginToolTitle(b.Tool))
+				conv.pending = &sshAIPending{
+					connID:     connID,
+					providerID: p.ID,
+					model:      p.Model,
+					toolCalls:  append([]aix.ToolCall(nil), calls[i:]...),
+					command:    summary,
+					reason:     reason,
+					kind:       model.AISshStepKindPlugin,
+				}
+				return &model.AISshPending{Kind: model.AISshStepKindPlugin, Command: summary, Reason: reason}
+			}
+			step, content := a.execPluginAgentTool(ctx, b, tc.Function.Arguments)
+			*steps = append(*steps, step)
+			conv.messages = append(conv.messages, aix.ChatMessage{
+				Role: "tool", ToolCallID: tc.ID, Content: content,
+			})
+			continue
+		}
+		if tc.Function.Name != aix.SSHExecToolName {
+			conv.messages = append(conv.messages, aix.ChatMessage{
+				Role: "tool", ToolCallID: tc.ID,
+				Content: "工具 " + tc.Function.Name + " 当前不可用（未注册，或对应插件已禁用/卸载），未执行。请只使用当前提供的工具。",
+			})
+			*steps = append(*steps, model.AISshStep{
+				Risk: model.AISshRiskNormal, Status: model.AISshStepBlocked, Error: "未知或不可用的工具: " + tc.Function.Name,
+			})
 			continue
 		}
 		command, timeout, err := parseSSHExecArgs(tc)
