@@ -16,18 +16,22 @@ import (
 
 // ---- SSH 服务器 AI 助手 ----
 // 两种模式:
-//   - 建议模式(默认): 只生成命令脚本, 不执行; 由用户复制或手动填入终端。
-//   - 标准模式: AI 通过 ssh_exec 工具直接在当前 SSH 连接上执行命令并读取输出。
+//   - 建议模式(默认): AI 通过 ssh_exec 自动执行只读查询命令并读取输出;
+//     写操作(含危险操作)不执行, 转为脚本卡片由用户决定是否执行; deny 规则命令直接拒绝。
+//   - 标准模式: AI 通过 ssh_exec 直接在目标 SSH 连接上执行命令(含写操作)并读取输出。
 // 安全约束:
 //   - 命中 deny 规则(删根目录/格式化/关机等)的命令直接拒绝, 结果写回模型让其换方案;
-//   - 命中 destructive 规则(rm、chmod 777、重启关键服务等)的命令暂停并返回 Pending,
+//   - 标准模式命中 destructive 规则(rm、chmod 777、重启关键服务等)的命令暂停并返回 Pending,
 //     待用户二次确认后由 AISshConfirm 继续; 用户拒绝则写回模型继续对话;
-//   - 普通命令直接执行, 输出截断后回传模型, 防止上下文膨胀;
-//   - 命令在独立 exec channel 中执行(不改动交互式终端会话状态)。
+//   - 命令在独立 exec channel 中执行(不改动交互式终端会话状态), 输出截断后回传模型;
+//   - 最大工具调用轮次从全局设置读取(默认 30, 上限 200), 防止死循环;
+//   - 会话按前端 SessionKey 隔离(支持多任务), 切换模式/模型保留已有上下文。
 
 const (
-	// aiSSHMaxSteps 标准模式单次对话最多调用的模型轮数(含工具回传后的继续推理)。
-	aiSSHMaxSteps = 8
+	// aiSSHDefaultMaxSteps 单次对话默认最大模型/工具轮次(全局设置 aiSshMaxSteps 可覆盖)。
+	aiSSHDefaultMaxSteps = 30
+	// aiSSHMaxStepsLimit 轮次配置上限, 避免异常配置导致长时间循环。
+	aiSSHMaxStepsLimit = 200
 	// aiSSHDefaultCmdTimeout 单条命令默认超时。
 	aiSSHDefaultCmdTimeout = 60 * time.Second
 	// aiSSHMinCmdTimeout / aiSSHMaxCmdTimeout 单条命令超时上下限。
@@ -36,8 +40,27 @@ const (
 	// aiSSHMaxOutputRunes 单条命令输出回传给模型的最大字符数(保留头尾, 中间截断)。
 	aiSSHMaxOutputRunes = 8000
 	// aiSSHMaxMessages 单会话保留的消息条数上限(含 system, 超出裁剪最早的对话)。
-	aiSSHMaxMessages = 30
+	aiSSHMaxMessages = 60
 )
+
+// aiSSHMaxStepsFor 规范化最大轮次: <=0 使用默认值, 超过上限则封顶。
+func aiSSHMaxStepsFor(v int) int {
+	if v <= 0 {
+		return aiSSHDefaultMaxSteps
+	}
+	if v > aiSSHMaxStepsLimit {
+		return aiSSHMaxStepsLimit
+	}
+	return v
+}
+
+// aiSSHMaxSteps 读取全局设置中的 SSH 助手最大执行轮次。
+func (a *App) aiSSHMaxSteps() int {
+	if a.store == nil {
+		return aiSSHDefaultMaxSteps
+	}
+	return aiSSHMaxStepsFor(a.store.Settings().AISshMaxSteps)
+}
 
 // sshAIConversation 单个窗格的 SSH AI 对话上下文。
 type sshAIConversation struct {
@@ -59,6 +82,8 @@ type sshAIConversation struct {
 type sshAIPending struct {
 	connID     string
 	providerID string
+	// model 发起确认流程时实际使用的模型(用户可能临时切换过模型)。
+	model string
 	// toolCalls 同一轮中尚未处理的工具调用: [0] 为待确认命令, 其余按顺序继续处理。
 	toolCalls []aix.ToolCall
 	command   string
@@ -112,8 +137,9 @@ func (a *App) getSSHConv(key string, create bool) *sshAIConversation {
 }
 
 // AISshChat SSH 助手对话入口(建议模式 / 标准模式)。
-// 建议模式返回模型回复与提取出的命令(含风险标注), 不执行任何命令;
-// 标准模式直接执行普通命令, 危险命令返回 Pending 等待 AISshConfirm。
+// 建议模式带可用连接时自动执行只读查询命令并返回执行步骤, 写操作转为脚本卡片;
+// 无连接时退化为纯文本建议(只输出脚本, 不执行)。
+// 标准模式直接执行普通命令(含写操作), 危险命令返回 Pending 等待 AISshConfirm。
 func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	key := strings.TrimSpace(req.SessionKey)
 	if key == "" {
@@ -134,6 +160,10 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	p, err := a.pickAIProvider(req.ProviderID)
 	if err != nil {
 		return model.AISshResult{}, err
+	}
+	// 允许本次请求临时指定模型(前端底部模型选择); 未指定时使用 Provider 默认模型。
+	if m := strings.TrimSpace(req.Model); m != "" {
+		p.Model = m
 	}
 	if strings.TrimSpace(p.Model) == "" {
 		return model.AISshResult{}, errors.New("该 AI Provider 未配置默认模型，请先在 设置 → AI 助手 中填写")
@@ -156,12 +186,12 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 		return model.AISshResult{}, errors.New("存在等待确认的危险命令，请先确认或拒绝后再继续")
 	}
 
-	// 模式切换或主动新对话: 重置上下文。
-	if conv.mode != mode || len(conv.messages) == 0 || req.NewSession {
-		conv.mode = mode
+	// 仅主动新对话才重置上下文; 切换模式/模型保留多轮历史, 系统提示词在下方按当前模式刷新。
+	if req.NewSession {
 		conv.messages = nil
 		conv.pending = nil
 	}
+	conv.mode = mode
 
 	// 系统提示词每轮刷新(会话信息取最新值); 不包含任何凭据。
 	metaName, metaHost, metaUser := a.sshSessionMeta(req.SessionID)
@@ -178,6 +208,8 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 		conv.messages = []aix.ChatMessage{sysMsg}
 	} else if conv.messages[0].Role == "system" {
 		conv.messages[0] = sysMsg
+	} else {
+		conv.messages = append([]aix.ChatMessage{sysMsg}, conv.messages...)
 	}
 
 	// 终端最近输出仅在用户勾选"附带终端输出"时随消息附带。
@@ -194,16 +226,15 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	runCtx, finish := conv.startRun()
 	defer finish()
 
-	if mode == model.AISshModeSuggest {
-		return a.runSSHSuggest(runCtx, conv, client, p)
-	}
-
-	// 标准模式: 必须有已连接的 SSH 连接。
 	connID := strings.TrimSpace(req.ConnID)
-	if connID == "" {
+	if mode == model.AISshModeStandard && connID == "" {
 		return model.AISshResult{}, errors.New("标准模式需要已连接的 SSH 会话")
 	}
-	return a.runSSHStandard(runCtx, conv, client, p, connID, nil, nil, nil)
+	// 建议模式没有可用 SSH 连接时退化为纯文本建议(只生成脚本, 不执行、不携带工具)。
+	if mode == model.AISshModeSuggest && connID == "" {
+		return a.runSSHSuggest(runCtx, conv, client, p)
+	}
+	return a.runSSHAgent(runCtx, conv, client, p, connID, mode, a.aiSSHMaxSteps(), nil, nil, nil, nil)
 }
 
 // AISshConfirm 危险命令二次确认。Approve=true 执行该命令, false 拒绝执行;
@@ -228,6 +259,9 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 	p, err := a.pickAIProvider(pending.providerID)
 	if err != nil {
 		return model.AISshResult{}, err
+	}
+	if m := strings.TrimSpace(pending.model); m != "" {
+		p.Model = m
 	}
 	apiKey, err := a.decryptAIKey(p)
 	if err != nil {
@@ -272,7 +306,7 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 
 	// 继续处理同一轮剩余的 tool_calls(若又遇到危险命令会再次暂停)。
 	rest := pending.toolCalls[1:]
-	return a.runSSHStandard(runCtx, conv, client, p, pending.connID, steps, nil, rest)
+	return a.runSSHAgent(runCtx, conv, client, p, pending.connID, model.AISshModeStandard, a.aiSSHMaxSteps(), steps, nil, nil, rest)
 }
 
 // AISshCancel 停止当前正在进行的 SSH AI 请求(模型调用与远端命令会随上下文中断)。
@@ -310,11 +344,62 @@ func (a *App) AISshReset(sessionKey string) error {
 	return nil
 }
 
-// runSSHSuggest 建议模式: 单次模型调用, 提取 shell 命令并标注风险, 不执行任何命令。
+// appendSuggestCommand 整理一条待用户确认执行的命令并追加(按命令文本去重):
+// deny/destructive 保留策略判定; 普通但非只读的命令标记为写操作(write); 只读命令标为 normal。
+func appendSuggestCommand(commands *[]model.AISshCommand, command string) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return
+	}
+	for _, c := range *commands {
+		if c.Command == command {
+			return
+		}
+	}
+	level, reason := aix.ClassifySSHCommand(command)
+	if level == model.AISshRiskNormal && !aix.IsSSHReadOnlyCommand(command) {
+		level, reason = model.AISshRiskWrite, ""
+	}
+	*commands = append(*commands, model.AISshCommand{Command: command, Risk: level, Note: reason})
+}
+
+// plainSSHChatMessages 构造纯文本建议请求的历史消息: 去掉 tool_calls/tool 消息。
+// 无 SSH 连接时不携带工具定义, 部分兼容接口会拒绝没有 tools 定义的 tool 消息。
+func plainSSHChatMessages(msgs []aix.ChatMessage) []aix.ChatMessage {
+	hasTool := false
+	for _, m := range msgs {
+		if m.Role == "tool" || len(m.ToolCalls) > 0 {
+			hasTool = true
+			break
+		}
+	}
+	if !hasTool {
+		return msgs
+	}
+	out := make([]aix.ChatMessage, 0, len(msgs))
+	for _, m := range msgs {
+		switch m.Role {
+		case "tool":
+			continue
+		case "assistant":
+			if len(m.ToolCalls) > 0 {
+				if strings.TrimSpace(m.Content) == "" {
+					continue
+				}
+				out = append(out, aix.ChatMessage{Role: "assistant", Content: m.Content})
+				continue
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// runSSHSuggest 建议模式(无可用 SSH 连接时): 单次模型调用, 提取 shell 命令并标注风险, 不执行任何命令。
 func (a *App) runSSHSuggest(ctx context.Context, conv *sshAIConversation, client *aix.Client, p model.AIProvider) (model.AISshResult, error) {
 	chatCtx, cancel := context.WithTimeout(ctx, providerTimeout(p))
 	defer cancel()
-	resp, err := client.Chat(chatCtx, aix.ChatRequest{Model: p.Model, Messages: conv.messages})
+	resp, err := client.Chat(chatCtx, aix.ChatRequest{Model: p.Model, Messages: plainSSHChatMessages(conv.messages)})
 	if err != nil {
 		if ctx.Err() != nil {
 			return cancelledSSHResult(conv.key, model.AISshModeSuggest, p, nil, nil), nil
@@ -325,11 +410,9 @@ func (a *App) runSSHSuggest(ctx context.Context, conv *sshAIConversation, client
 	conv.messages = append(conv.messages, aix.ChatMessage{Role: "assistant", Content: resp.Content})
 	conv.messages = trimSSHMessages(conv.messages, aiSSHMaxMessages)
 
-	rawCmds := aix.ExtractShellCommands(resp.Content)
-	cmds := make([]model.AISshCommand, 0, len(rawCmds))
-	for _, c := range rawCmds {
-		level, reason := aix.ClassifySSHCommand(c)
-		cmds = append(cmds, model.AISshCommand{Command: c, Risk: level, Note: reason})
+	cmds := make([]model.AISshCommand, 0, 2)
+	for _, c := range aix.ExtractShellCommands(resp.Content) {
+		appendSuggestCommand(&cmds, c)
 	}
 	usage := resp.Usage
 	return model.AISshResult{
@@ -343,22 +426,28 @@ func (a *App) runSSHSuggest(ctx context.Context, conv *sshAIConversation, client
 	}, nil
 }
 
-// runSSHStandard 标准模式主循环:
+// runSSHAgent 工具调用主循环(建议模式带连接 / 标准模式通用):
 // 先处理同一轮剩余的 tool_calls, 再调用模型; 模型返回 tool_calls 时追加 assistant 消息并处理;
-// 直到模型返回最终文本、遇到危险命令需确认、用户取消或达到最大步数。
-// steps/rest 非空表示从 AISshConfirm 恢复继续。
-func (a *App) runSSHStandard(
+// 直到模型返回最终文本、遇到需要用户确认的危险命令(仅标准模式)、用户取消或达到最大轮次。
+// steps/commands 非空表示从 AISshConfirm 恢复继续。
+func (a *App) runSSHAgent(
 	ctx context.Context,
 	conv *sshAIConversation,
 	client *aix.Client,
 	p model.AIProvider,
-	connID string,
+	connID, mode string,
+	maxSteps int,
 	steps []model.AISshStep,
+	commands []model.AISshCommand,
 	usage *model.AIUsage,
 	rest []aix.ToolCall,
 ) (model.AISshResult, error) {
+	maxSteps = aiSSHMaxStepsFor(maxSteps)
 	if steps == nil {
 		steps = make([]model.AISshStep, 0, 4)
+	}
+	if mode == model.AISshModeSuggest && commands == nil {
+		commands = make([]model.AISshCommand, 0, 2)
 	}
 	if usage == nil {
 		usage = &model.AIUsage{}
@@ -369,32 +458,43 @@ func (a *App) runSSHStandard(
 			cp := *usage
 			u = &cp
 		}
-		return model.AISshResult{
+		r := model.AISshResult{
 			SessionKey:   conv.key,
-			Mode:         model.AISshModeStandard,
+			Mode:         mode,
 			Steps:        steps,
 			ProviderName: p.Name,
 			Model:        p.Model,
 			Usage:        u,
 		}
+		if mode == model.AISshModeSuggest && len(commands) > 0 {
+			r.Commands = commands
+		}
+		return r
 	}
 
 	toolCalls := rest
-	for round := 0; round < aiSSHMaxSteps; round++ {
+	for round := 0; round < maxSteps; round++ {
 		if ctx.Err() != nil {
-			return cancelledSSHResult(conv.key, model.AISshModeStandard, p, steps, usage), nil
+			closeDanglingSSHToolCalls(conv, "对话已停止，该工具调用未执行。")
+			return cancelledSSHResult(conv.key, mode, p, steps, usage), nil
 		}
 		// 1) 处理尚未执行的工具调用(同轮 assistant 消息中剩余的项)。
 		if len(toolCalls) > 0 {
-			pause := a.processSSHExecCalls(ctx, conv, connID, p, toolCalls, &steps)
-			if pause != nil {
-				r := build()
-				r.Pending = pause
-				return r, nil
+			if mode == model.AISshModeSuggest {
+				// 建议模式: 只读自动执行, 写操作/危险命令转为脚本卡片, deny 拒绝。
+				a.processSSHSuggestCalls(ctx, conv, connID, toolCalls, &steps, &commands)
+			} else {
+				// 标准模式: 普通命令直接执行, destructive 暂停等待确认, deny 拒绝。
+				if pause := a.processSSHExecCalls(ctx, conv, connID, p, toolCalls, &steps); pause != nil {
+					r := build()
+					r.Pending = pause
+					return r, nil
+				}
 			}
 			toolCalls = nil
 			if ctx.Err() != nil {
-				return cancelledSSHResult(conv.key, model.AISshModeStandard, p, steps, usage), nil
+				closeDanglingSSHToolCalls(conv, "对话已停止，该工具调用未执行。")
+				return cancelledSSHResult(conv.key, mode, p, steps, usage), nil
 			}
 		}
 
@@ -408,7 +508,11 @@ func (a *App) runSSHStandard(
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
-				return cancelledSSHResult(conv.key, model.AISshModeStandard, p, steps, usage), nil
+				closeDanglingSSHToolCalls(conv, "对话已停止，该工具调用未执行。")
+				return cancelledSSHResult(conv.key, mode, p, steps, usage), nil
+			}
+			if mode == model.AISshModeSuggest {
+				return model.AISshResult{}, fmt.Errorf("AI 请求失败（建议模式要求模型支持工具调用/Function Calling，可更换模型）: %w", err)
 			}
 			return model.AISshResult{}, fmt.Errorf("AI 请求失败（标准模式要求模型支持工具调用/Function Calling，可更换模型或改用建议模式）: %w", err)
 		}
@@ -418,10 +522,17 @@ func (a *App) runSSHStandard(
 
 		if len(resp.ToolCalls) == 0 {
 			// 最终回复: 记入历史并返回。
-			conv.messages = append(conv.messages, aix.ChatMessage{Role: "assistant", Content: resp.Content})
+			content := resp.Content
+			if mode == model.AISshModeSuggest {
+				// 兼容模型不走工具调用、直接在回复中给出脚本: 提取 shell 代码块补充为命令卡片(按文本去重)。
+				for _, c := range aix.ExtractShellCommands(content) {
+					appendSuggestCommand(&commands, c)
+				}
+			}
+			conv.messages = append(conv.messages, aix.ChatMessage{Role: "assistant", Content: content})
 			conv.messages = trimSSHMessages(conv.messages, aiSSHMaxMessages)
 			r := build()
-			r.Content = resp.Content
+			r.Content = content
 			return r, nil
 		}
 		// 模型请求执行工具: 记录带 tool_calls 的 assistant 消息, 下一步逐个处理。
@@ -433,13 +544,104 @@ func (a *App) runSSHStandard(
 		toolCalls = resp.ToolCalls
 	}
 
-	// 达到最大步数: 停止并给出说明, 避免死循环。
-	note := fmt.Sprintf("已达到最大执行步数（%d 步），已停止继续操作。可以补充说明后继续对话。", aiSSHMaxSteps)
+	// 达到最大轮次: 补齐悬空 tool_calls 配对并给出说明, 避免死循环。
+	closeDanglingSSHToolCalls(conv, "已达到最大执行轮次，该工具调用未执行。")
+	note := fmt.Sprintf("已达到最大执行轮次（%d 轮），已停止继续操作。可以在 设置 → AI 助手 中调整最大轮次，或补充说明后继续对话。", maxSteps)
 	conv.messages = append(conv.messages, aix.ChatMessage{Role: "assistant", Content: note})
 	conv.messages = trimSSHMessages(conv.messages, aiSSHMaxMessages)
 	r := build()
 	r.Content = note
 	return r, nil
+}
+
+// closeDanglingSSHToolCalls 为最近一条 assistant(tool_calls) 中尚未配对的调用补齐 tool 消息,
+// 避免中止(尤其批量工具调用中途停止)或达到轮次上限后历史悬空导致下一轮请求被模型接口拒绝。
+func closeDanglingSSHToolCalls(conv *sshAIConversation, reason string) {
+	idx := -1
+	for i := len(conv.messages) - 1; i >= 0; i-- {
+		t := conv.messages[i]
+		if t.Role == "assistant" && len(t.ToolCalls) > 0 {
+			idx = i
+			break
+		}
+		if t.Role == "user" {
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	answered := make(map[string]struct{}, len(conv.messages)-idx)
+	for _, t := range conv.messages[idx+1:] {
+		if t.Role == "tool" {
+			answered[t.ToolCallID] = struct{}{}
+		}
+	}
+	for _, tc := range conv.messages[idx].ToolCalls {
+		if _, ok := answered[tc.ID]; ok {
+			continue
+		}
+		conv.messages = append(conv.messages, aix.ChatMessage{
+			Role: "tool", ToolCallID: tc.ID, Content: reason,
+		})
+	}
+}
+
+// processSSHSuggestCalls 建议模式处理同一轮工具调用:
+//   - 只读查询命令: 自动执行并回传输出, 让模型继续分析;
+//   - 写操作/危险命令: 不执行, 转为命令卡片(Commands)由用户决定是否执行, 并写回模型告知未执行;
+//   - deny 规则命令: 直接拒绝并写回模型, 记录 denied 步骤。
+func (a *App) processSSHSuggestCalls(
+	ctx context.Context,
+	conv *sshAIConversation,
+	connID string,
+	calls []aix.ToolCall,
+	steps *[]model.AISshStep,
+	commands *[]model.AISshCommand,
+) {
+	for _, tc := range calls {
+		if ctx.Err() != nil {
+			return
+		}
+		command, timeout, err := parseSSHExecArgs(tc)
+		if err != nil {
+			conv.messages = append(conv.messages, aix.ChatMessage{
+				Role: "tool", ToolCallID: tc.ID,
+				Content: "工具参数解析失败: " + err.Error() + "。请按工具 schema 提供 command 参数后重试。",
+			})
+			*steps = append(*steps, model.AISshStep{
+				Risk: model.AISshRiskNormal, Status: model.AISshStepBlocked, Error: err.Error(),
+			})
+			continue
+		}
+		level, reason := aix.ClassifySSHCommand(command)
+		if level == model.AISshRiskDeny {
+			conv.messages = append(conv.messages, aix.ChatMessage{
+				Role: "tool", ToolCallID: tc.ID,
+				Content: "命令被安全策略强制拒绝，未执行。原因: " + reason + "。请不要重复尝试，改用安全的方式完成目标，或向用户说明无法执行。",
+			})
+			*steps = append(*steps, model.AISshStep{
+				Command: command, Risk: level, Status: model.AISshStepDenied, Error: reason,
+			})
+			continue
+		}
+		if level == model.AISshRiskNormal && aix.IsSSHReadOnlyCommand(command) {
+			// 只读查询: 自动执行, 输出回传模型继续推理。
+			step, content := a.executeSSHStep(ctx, connID, command, timeout)
+			step.ReadOnly = true
+			*steps = append(*steps, step)
+			conv.messages = append(conv.messages, aix.ChatMessage{
+				Role: "tool", ToolCallID: tc.ID, Content: content,
+			})
+			continue
+		}
+		// 写操作(含 destructive): 不自动执行, 生成命令卡片交由用户判断是否执行。
+		appendSuggestCommand(commands, command)
+		conv.messages = append(conv.messages, aix.ChatMessage{
+			Role: "tool", ToolCallID: tc.ID,
+			Content: "该命令属于写操作或危险操作，建议模式下不会自动执行，已生成脚本卡片交由用户决定是否执行。请不要声称已执行，也不要重复调用同一命令；基于已获取的只读信息继续分析，或把该操作作为最终建议说明给用户。",
+		})
+	}
 }
 
 // processSSHExecCalls 顺序处理同一轮工具调用: 普通命令直接执行; deny 直接拒绝;
@@ -484,6 +686,7 @@ func (a *App) processSSHExecCalls(
 			conv.pending = &sshAIPending{
 				connID:     connID,
 				providerID: p.ID,
+				model:      p.Model,
 				toolCalls:  append([]aix.ToolCall(nil), calls[i:]...),
 				command:    command,
 				reason:     reason,

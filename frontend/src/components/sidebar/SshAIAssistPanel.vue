@@ -1,54 +1,44 @@
 <script lang="ts" setup>
 /**
  * SSH 会话 AI 助手面板(右侧栏 AI tab)。
- * 两种模式:
- *  - 建议模式(默认): 只生成命令脚本, 不执行; 支持复制或填入当前终端(不回车)。
- *  - 标准模式: AI 通过 ssh_exec 直接在当前 SSH 连接执行命令并汇报结果;
- *    危险命令(rm/chmod 777/重启关键服务等)弹窗二次确认, 强制拒绝类命令直接拒绝。
- * 终端最近输出由 TerminalView 经 getTerminalContext 提供, 作为不可信上下文附带发送。
+ *
+ * 布局参考 CodeBuddy: 上方任务栏(多任务管理) + 中间消息流 + 底部输入卡片(下方切换模式与模型)。
+ * 两种模式(切换模式/模型均保留当前任务的多轮对话，不清空):
+ *  - 建议模式(默认): AI 自动执行只读查询命令(步骤标注「只读」)并读取输出;
+ *    写操作/危险操作不自动执行, 生成脚本卡片由用户决定复制、填入终端或确认执行; deny 规则强制拒绝。
+ *  - 标准模式: AI 直接执行命令(含写操作); 危险命令弹窗二次确认, deny 规则直接拒绝。
+ * 多任务: 每个任务各自保存消息、模式、模型与上下文开关, 支持新建/切换/重命名/删除/清空;
+ *    任务数据按会话持久化到 localStorage, 后端上下文以「窗格Key#任务ID」隔离。
+ * 终端最近输出由 TerminalView 经 getTerminalContext 提供, 仅在勾选「附带终端输出」时附带(不可信上下文)。
  */
-import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
-import {NInput, NSelect, NSwitch, useMessage} from 'naive-ui'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {NInput, NSelect, useMessage} from 'naive-ui'
 import {
-  Bot, Copy, Eraser, LoaderCircle, Send, ShieldAlert, Square, Terminal
+  ArrowUp, Bot, ChevronDown, Copy, Eraser, ListTodo, LoaderCircle, Pencil, PencilLine,
+  Plus, ShieldAlert, Square, Terminal, Trash2
 } from 'lucide-vue-next'
 import ModalFrame from '@/components/common/ModalFrame.vue'
+import ConfirmDialog from '@/components/data/common/ConfirmDialog.vue'
 import {
   AIProviderList, AISshCancel, AISshChat, AISshConfirm, AISshReset, ClipboardSetText
 } from '@/bridge'
 import {model} from '@/bridge/models'
 import {useTabStore} from '@/stores/tab'
-import {execRawOnPane, paneLive} from '@/utils/exec'
+import {execOnPane, execRawOnPane, paneLive} from '@/utils/exec'
+import {
+  SSH_AI_MAX_TASKS, defaultTaskTitle, loadSshAiActiveTask, loadSshAiTasks, newSshAiTask,
+  saveSshAiActiveTask, saveSshAiTasks
+} from '@/utils/sshAiTasks'
+import type {
+  SshAiCommand as UiCommand, SshAiMode as Mode, SshAiMsg as UiMsg, SshAiStep as UiStep, SshAiTask
+} from '@/utils/sshAiTasks'
 
-type Mode = 'suggest' | 'standard'
-
-/** 界面展示的执行步骤(由后端 AISshStep 映射)。 */
-interface UiStep {
-  command: string
-  risk?: string
-  status: string
-  output?: string
-  error?: string
-  durationMs?: number
-}
-
-/** 界面展示的命令建议(由后端 AISshCommand 映射)。 */
-interface UiCommand {
-  command: string
-  risk: string
-  note?: string
-}
-
-/** 一条对话消息(用户或 AI)。 */
-interface UiMsg {
-  id: number
-  role: 'user' | 'assistant'
-  content: string
-  commands?: UiCommand[]
-  steps?: UiStep[]
-  cancelled?: boolean
-  providerName?: string
-  model?: string
+/** 模型下拉选项(值为 "providerId::model", 同时保存 Provider 与模型)。 */
+type ModelOption = {
+  label: string
+  value: string
+  providerId: string
+  model: string
 }
 
 const props = defineProps<{
@@ -56,33 +46,299 @@ const props = defineProps<{
   connId?: string
   /** 取当前终端最近输出(由 TerminalView 提供) */
   getTerminalContext?: () => string
-  /** 命令填入终端后聚焦终端(由 TerminalView 提供) */
+  /** 命令/脚本发送到终端后聚焦终端(由 TerminalView 提供) */
   focusTerminal?: () => void
 }>()
 
 const message = useMessage()
 const tabStore = useTabStore()
 
-/** 后端会话上下文 key: 以窗格连接 ID 为准, 同会话多开时互不串话。 */
+/** 后端会话上下文 key 前缀: 以窗格连接 ID 为准, 同会话多开时互不串话。 */
 const sessionKey = computed(() => props.connId || props.sessionId)
+/** 任务持久化作用域: 按会话配置 ID 隔离。 */
+const taskScope = computed(() => props.sessionId || sessionKey.value || 'default')
 
-/** 当前窗格(用于判断连接状态与写入命令)。 */
+/** 当前窗格(用于判断连接状态与向终端写入)。 */
 function ownPane() {
   return tabStore.tabs.flatMap((t) => t.panes).find((p) => p.id === props.connId) || null
 }
 const connected = computed(() => paneLive(ownPane()))
 
-/* ---- 模式 / Provider ---- */
-const mode = ref<Mode>('suggest')
-const providers = ref<model.AIProvider[]>([])
-const providerId = ref('')
-const includeContext = ref(true)
-const providerOptions = computed(() =>
-  providers.value.map((p) => ({
-    label: `${p.name}${p.model ? ' · ' + p.model : ''}${p.isDefault ? '（默认）' : ''}`,
-    value: p.id
-  }))
+/* ===================== 任务管理(多对话线程) ===================== */
+
+const tasks = ref<SshAiTask[]>([])
+const activeTaskId = ref('')
+/** 当前任务(找不到时回退到第一个, 保证总有可用任务)。 */
+const activeTask = computed<SshAiTask | undefined>(
+  () => tasks.value.find((t) => t.id === activeTaskId.value) || tasks.value[0]
 )
+const messages = computed<UiMsg[]>(() => activeTask.value?.messages || [])
+const taskMenuOpen = ref(false)
+const renaming = ref(false)
+const renameText = ref('')
+const renameInputRef = ref<InstanceType<typeof NInput> | null>(null)
+
+/** 消息 ID 递增序号(同一面板内跨任务唯一, 用于展开状态 key)。 */
+let msgSeq = 1
+/** 载入期间暂停 watch 写回, 避免把空列表写入存储。 */
+let hydrated = false
+/** 切换任务/重新载入后滚动到底部。 */
+function scrollToBottom() {
+  void nextTick(() => {
+    const el = scrollRef.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
+}
+
+/** 后端上下文 key: 窗格 key + 任务 ID, 各任务独立多轮历史。 */
+function backendKeyFor(taskId: string): string {
+  return `${sessionKey.value}#${taskId}`
+}
+
+/** 当前默认 Provider ID(优先默认项, 否则第一个)。 */
+function defaultProviderId(): string {
+  return (providers.value.find((p) => p.isDefault) || providers.value[0])?.id || ''
+}
+
+/**
+ * 校正任务的 Provider/模型: Provider 不存在时回落默认 Provider; 模型为空或不在该 Provider 的
+ * 模型列表中时回落其默认模型(Provider 未配置模型列表时保留用户自选模型)。
+ */
+function ensureTaskModel(t: SshAiTask) {
+  if (!providers.value.length) return
+  let p = providers.value.find((x) => x.id === t.providerId)
+  if (!p) {
+    p = providers.value.find((x) => x.isDefault) || providers.value[0]
+    t.providerId = p.id
+    t.model = ''
+  }
+  const models = new Set<string>()
+  for (const m of p.models || []) if (m) models.add(m)
+  if (p.model) models.add(p.model)
+  if (!t.model) {
+    t.model = p.model || [...models][0] || ''
+  } else if (models.size && !models.has(t.model)) {
+    t.model = p.model || [...models][0] || ''
+  }
+}
+
+function normalizeAllTaskModels() {
+  for (const t of tasks.value) ensureTaskModel(t)
+}
+
+/** 立即把当前任务列表与激活任务写入 localStorage。 */
+function persistNow() {
+  saveSshAiTasks(taskScope.value, tasks.value)
+  saveSshAiActiveTask(taskScope.value, activeTaskId.value)
+}
+
+/** 从本地存储载入当前会话的任务列表。 */
+function loadTasksForScope() {
+  hydrated = false
+  let list = loadSshAiTasks(taskScope.value)
+  if (!list.length) list = [newSshAiTask()]
+  tasks.value = list
+  normalizeAllTaskModels()
+  const saved = loadSshAiActiveTask(taskScope.value)
+  activeTaskId.value = list.some((t) => t.id === saved) ? saved : list[0].id
+  msgSeq = Math.max(0, ...list.flatMap((t) => t.messages.map((m) => m.id))) + 1
+  taskMenuOpen.value = false
+  renaming.value = false
+  err.value = ''
+  expandedSteps.value = {}
+  filledCommand.value = ''
+  runSeq++
+  busy.value = false
+  resolveConfirm('stop')
+  hydrated = true
+  persistNow()
+  scrollToBottom()
+}
+
+/** 任务更新时间展示(MM-DD HH:mm)。 */
+function timeText(ts: number): string {
+  const d = new Date(ts)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** 切换到指定任务(保留各任务自己的消息与后端上下文; 运行中禁止切换)。 */
+function switchTask(id: string) {
+  taskMenuOpen.value = false
+  if (busy.value) {
+    message.warning('请等待当前请求完成或先停止后再切换任务')
+    return
+  }
+  if (id === activeTaskId.value) return
+  const next = tasks.value.find((t) => t.id === id)
+  if (!next) return
+  activeTaskId.value = id
+  ensureTaskModel(next)
+  expandedSteps.value = {}
+  err.value = ''
+  filledCommand.value = ''
+  saveSshAiActiveTask(taskScope.value, id)
+  scrollToBottom()
+}
+
+/** 新建任务(默认建议模式, 沿用当前 Provider 与上下文开关)。 */
+function createTask() {
+  if (busy.value) {
+    message.warning('请等待当前请求完成或先停止后再新建任务')
+    return
+  }
+  const cur = activeTask.value
+  const task = newSshAiTask({
+    mode: 'suggest',
+    providerId: cur?.providerId || defaultProviderId(),
+    model: '',
+    includeContext: cur?.includeContext !== false
+  })
+  ensureTaskModel(task)
+  tasks.value.unshift(task)
+  if (tasks.value.length > SSH_AI_MAX_TASKS) tasks.value = tasks.value.slice(0, SSH_AI_MAX_TASKS)
+  activeTaskId.value = task.id
+  taskMenuOpen.value = false
+  renaming.value = false
+  expandedSteps.value = {}
+  err.value = ''
+  filledCommand.value = ''
+  saveSshAiActiveTask(taskScope.value, task.id)
+  message.success('已新建任务')
+  scrollToBottom()
+}
+
+/** 开始内联重命名当前任务。 */
+function startRename() {
+  if (busy.value || renaming.value) return
+  const t = activeTask.value
+  if (!t) return
+  renameText.value = t.title
+  renaming.value = true
+  taskMenuOpen.value = false
+  void nextTick(() => renameInputRef.value?.focus())
+}
+
+/** 提交重命名(空名忽略)。 */
+function commitRename() {
+  if (!renaming.value) return
+  const t = activeTask.value
+  const name = renameText.value.trim()
+  if (t && name) {
+    t.title = name
+    t.updatedAt = Date.now()
+  }
+  renaming.value = false
+}
+
+function cancelRename() {
+  renaming.value = false
+}
+
+/* ---- 删除任务 / 清空对话(均需二次确认) ---- */
+const deleteOpen = ref(false)
+const deleteTarget = ref<SshAiTask | null>(null)
+const clearOpen = ref(false)
+
+function askDeleteTask(t: SshAiTask) {
+  if (busy.value) {
+    message.warning('请等待当前请求完成或先停止后再删除任务')
+    return
+  }
+  taskMenuOpen.value = false
+  deleteTarget.value = t
+  deleteOpen.value = true
+}
+
+function cancelDeleteTask() {
+  deleteOpen.value = false
+  deleteTarget.value = null
+}
+
+/** 删除任务: 释放后端上下文, 删除后自动切到相邻任务; 全部删空时补一个空白任务。 */
+async function doDeleteTask() {
+  const t = deleteTarget.value
+  deleteOpen.value = false
+  deleteTarget.value = null
+  if (!t) return
+  void AISshReset(backendKeyFor(t.id)).catch(() => undefined)
+  const idx = tasks.value.findIndex((x) => x.id === t.id)
+  if (idx < 0) return
+  tasks.value.splice(idx, 1)
+  if (!tasks.value.length) {
+    const blank = newSshAiTask({ providerId: defaultProviderId() })
+    ensureTaskModel(blank)
+    tasks.value.push(blank)
+  }
+  if (t.id === activeTaskId.value) {
+    const next = tasks.value[Math.min(idx, tasks.value.length - 1)] || tasks.value[0]
+    activeTaskId.value = next.id
+    ensureTaskModel(next)
+    expandedSteps.value = {}
+    filledCommand.value = ''
+    err.value = ''
+    scrollToBottom()
+  }
+  saveSshAiActiveTask(taskScope.value, activeTaskId.value)
+  message.success('任务已删除')
+}
+
+function askClear() {
+  if (busy.value || !activeTask.value?.messages.length) return
+  clearOpen.value = true
+}
+
+/** 清空当前任务的消息与后端上下文(保留任务本身, 标题复位)。 */
+async function doClear() {
+  clearOpen.value = false
+  const t = activeTask.value
+  if (!t) return
+  runSeq++
+  await AISshReset(backendKeyFor(t.id)).catch(() => undefined)
+  t.messages = []
+  t.title = '新任务'
+  t.updatedAt = Date.now()
+  expandedSteps.value = {}
+  filledCommand.value = ''
+  err.value = ''
+  message.success('已清空当前对话')
+  scrollToBottom()
+}
+
+/* ===================== Provider / 模型 ===================== */
+
+const providers = ref<model.AIProvider[]>([])
+const modelOptions = computed<ModelOption[]>(() => {
+  const out: ModelOption[] = []
+  for (const p of providers.value) {
+    const set = new Set<string>()
+    for (const m of p.models || []) if (m) set.add(m)
+    if (p.model) set.add(p.model)
+    if (!set.size) {
+      out.push({ label: `${p.name}（未设置模型）`, value: `${p.id}::`, providerId: p.id, model: '' })
+    }
+    for (const m of set) {
+      // 配置多个 Provider 时在选项里带上名称, 避免同名模型混淆。
+      const label = providers.value.length > 1 ? `${m} · ${p.name}` : m
+      out.push({ label, value: `${p.id}::${m}`, providerId: p.id, model: m })
+    }
+  }
+  // 当前任务保存的模型不在 Provider 列表中(如历史自选模型)时补一项, 避免下拉显示为空。
+  const t = activeTask.value
+  if (t?.providerId && t.model) {
+    const val = `${t.providerId}::${t.model}`
+    if (!out.some((o) => o.value === val)) {
+      const pn = providers.value.find((p) => p.id === t.providerId)?.name || t.providerId
+      out.unshift({ label: `${t.model}（${pn}）`, value: val, providerId: t.providerId, model: t.model })
+    }
+  }
+  return out
+})
+const selectedModelValue = computed(() => {
+  const t = activeTask.value
+  if (!t || !t.providerId) return ''
+  return `${t.providerId}::${t.model || ''}`
+})
 
 async function loadProviders() {
   try {
@@ -90,21 +346,72 @@ async function loadProviders() {
   } catch {
     providers.value = []
   }
-  if (providerId.value && providers.value.some((p) => p.id === providerId.value)) return
-  const def = providers.value.find((p) => p.isDefault) || providers.value[0]
-  providerId.value = def?.id || ''
+  normalizeAllTaskModels()
 }
 
-/* ---- 对话状态 ---- */
-const messages = ref<UiMsg[]>([])
+/** 切换模型: 只更新当前任务的模型并保留对话(运行中不可切换)。 */
+function onModelChange(v: string) {
+  const t = activeTask.value
+  if (!t || !v) return
+  const opt = modelOptions.value.find((o) => o.value === v)
+  if (!opt) return
+  if (t.providerId === opt.providerId && t.model === opt.model) return
+  t.providerId = opt.providerId
+  t.model = opt.model
+  t.updatedAt = Date.now()
+}
+
+/* ===================== 模式 / 上下文开关 ===================== */
+
+/** 切换模式: 不清空当前对话、不重置后端历史, 仅更新任务模式(下一轮使用新系统提示词)。 */
+function switchMode(next: Mode) {
+  if (busy.value) return
+  const t = activeTask.value
+  if (!t || t.mode === next) return
+  t.mode = next
+  t.updatedAt = Date.now()
+  message.info(next === 'standard'
+    ? '已切换到标准模式（直接执行命令，危险命令需确认），对话已保留'
+    : '已切换到建议模式（只读查询自动执行，写操作生成脚本），对话已保留')
+}
+
+function toggleIncludeContext() {
+  const t = activeTask.value
+  if (!t || busy.value) return
+  t.includeContext = !t.includeContext
+  t.updatedAt = Date.now()
+}
+
+const modeHint = computed(() => activeTask.value?.mode === 'standard'
+  ? '标准模式：直接执行命令，危险命令需二次确认'
+  : '建议模式：只读查询自动执行，写操作生成脚本由你确认')
+
+const inputPlaceholder = computed(() => {
+  const standard = activeTask.value?.mode === 'standard'
+  return standard
+    ? '标准模式：描述要执行的运维任务（Ctrl+Enter 发送）'
+    : '建议模式：描述你要排查的问题（Ctrl+Enter 发送）'
+})
+
+const emptyTitle = computed(() => {
+  if (activeTask.value?.mode === 'standard') return '描述要完成的运维任务，AI 会直接执行并汇报结果'
+  if (connected.value) return '描述你要排查的问题：只读查询自动执行，写操作生成脚本由你确认'
+  return '当前会话未连接：AI 只生成命令脚本，连接后可自动执行只读查询'
+})
+
+const quickPrompts = computed(() => activeTask.value?.mode === 'standard'
+  ? ['检查 nginx 服务状态', '查看系统负载与磁盘使用', '查看最近的系统错误日志']
+  : ['查看磁盘占用前 5 的目录', '检查系统负载与内存使用', '查看最近的系统错误日志'])
+
+/* ===================== 对话状态 ===================== */
+
 const prompt = ref('')
 const busy = ref(false)
 const err = ref('')
 const scrollRef = ref<HTMLElement | null>(null)
-/** 请求世代号: 清空/切换模式/卸载时自增, 使进行中的回调结果失效。 */
+/** 请求世代号: 清空/切换作用域/卸载时自增, 使进行中的回调结果失效。 */
 let runSeq = 0
-let msgSeq = 0
-/** 已填入终端的命令(用于显示"已填入, 按回车执行"提示)。 */
+/** 已填入终端的单行命令(用于显示"已填入, 按回车执行"提示)。 */
 const filledCommand = ref('')
 /** 步骤输出展开状态: key = `${msgId}:${stepIndex}`。 */
 const expandedSteps = ref<Record<string, boolean>>({})
@@ -113,59 +420,14 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-function scrollToBottom() {
-  void nextTick(() => {
-    const el = scrollRef.value
-    if (el) el.scrollTop = el.scrollHeight
-  })
+/** 把输入框示例填入(不自动发送, 方便用户修改)。 */
+function useQuickPrompt(q: string) {
+  if (busy.value) return
+  prompt.value = q
 }
 
-onMounted(() => {
-  void loadProviders()
-})
+/* ===================== 危险命令确认弹窗(标准模式) ===================== */
 
-onBeforeUnmount(() => {
-  // 释放后端会话与挂起请求, 避免残留上下文占用内存。
-  runSeq++
-  void AISshCancel(sessionKey.value).catch(() => undefined)
-  void AISshReset(sessionKey.value).catch(() => undefined)
-})
-
-/** 切换模式: 清空前后端上下文, 避免不同模式的提示词/工具混用。 */
-function switchMode(next: Mode) {
-  if (mode.value === next || busy.value) return
-  mode.value = next
-  void (async () => {
-    runSeq++
-    try {
-      await AISshReset(sessionKey.value)
-    } catch {
-      /* 忽略重置失败 */
-    }
-    messages.value = []
-    err.value = ''
-    expandedSteps.value = {}
-    message.info(next === 'standard' ? '已切换到标准模式（AI 可直接执行命令）' : '已切换到建议模式（只生成命令，不执行）')
-  })()
-}
-
-/** 清空当前对话(同时停止进行中的请求与挂起的确认弹窗)。 */
-async function clearChat() {
-  runSeq++
-  busy.value = false
-  resolveConfirm('stop')
-  try {
-    await AISshReset(sessionKey.value)
-  } catch {
-    /* 忽略重置失败 */
-  }
-  messages.value = []
-  err.value = ''
-  expandedSteps.value = {}
-  filledCommand.value = ''
-}
-
-/* ---- 危险命令确认弹窗 ---- */
 const confirmOpen = ref(false)
 const confirmState = ref({command: '', reason: ''})
 let confirmResolve: ((v: 'approve' | 'reject' | 'stop') => void) | null = null
@@ -189,11 +451,63 @@ function onConfirmShowChange(v: boolean) {
   if (!v) resolveConfirm('stop')
 }
 
-/* ---- 结果映射 ---- */
+/* ===================== 多行脚本执行确认 ===================== */
+
+const scriptConfirm = ref<UiCommand | null>(null)
+
+function askRunScript(c: UiCommand) {
+  if (c.risk === 'deny') return
+  if (!connected.value) {
+    message.warning('会话尚未连接，无法执行脚本')
+    return
+  }
+  scriptConfirm.value = c
+}
+
+function cancelRunScript() {
+  scriptConfirm.value = null
+}
+
+/** 确认后把多行脚本整体发送到当前终端并回车执行。 */
+async function confirmRunScript() {
+  const c = scriptConfirm.value
+  scriptConfirm.value = null
+  if (!c) return
+  const pane = ownPane()
+  if (!pane || !paneLive(pane)) {
+    message.warning('会话尚未连接，无法执行脚本')
+    return
+  }
+  try {
+    await execOnPane(pane, c.command)
+    props.focusTerminal?.()
+    message.success('脚本已发送到终端执行，请查看终端输出')
+  } catch (e) {
+    message.error('执行脚本失败: ' + errText(e))
+  }
+}
+
+async function copyScriptAndClose() {
+  const c = scriptConfirm.value
+  scriptConfirm.value = null
+  if (c) await copyText(c.command, '脚本')
+}
+
+/* ===================== 结果映射 ===================== */
+
+function mergeCommands(prev: UiCommand[] | undefined, next: UiCommand[]): UiCommand[] {
+  const out = [...(prev || [])]
+  for (const c of next) {
+    if (c.command && !out.some((x) => x.command === c.command)) out.push(c)
+  }
+  return out
+}
+
 function mapSteps(list: model.AISshStep[] | null | undefined): UiStep[] {
   return (list || []).map((s) => ({
     command: s.command || '',
     risk: s.risk || '',
+    readOnly: !!s.readOnly,
     status: s.status || '',
     output: s.output || '',
     error: s.error || '',
@@ -201,16 +515,18 @@ function mapSteps(list: model.AISshStep[] | null | undefined): UiStep[] {
   }))
 }
 
-/** 首次应用一轮结果(文本/命令/步骤)。中途中止时只显示"对话已停止", 不重复展示占位文本。 */
+function mapCommands(list: model.AISshCommand[] | null | undefined): UiCommand[] {
+  return (list || []).map((c) => ({
+    command: c.command || '',
+    risk: c.risk || 'normal',
+    note: c.note || ''
+  }))
+}
+
+/** 首次应用一轮结果(文本/命令卡片/执行步骤)。中途中止时只显示"对话已停止", 不重复展示占位文本。 */
 function applyResult(msg: UiMsg, res: model.AISshResult) {
   if (res.content && !res.cancelled) msg.content = res.content
-  if (res.commands?.length) {
-    msg.commands = res.commands.map((c) => ({
-      command: c.command || '',
-      risk: c.risk || 'normal',
-      note: c.note || ''
-    }))
-  }
+  if (res.commands?.length) msg.commands = mergeCommands(msg.commands, mapCommands(res.commands))
   if (res.steps?.length) msg.steps = [...(msg.steps || []), ...mapSteps(res.steps)]
   if (res.providerName) msg.providerName = res.providerName
   if (res.model) msg.model = res.model
@@ -218,9 +534,10 @@ function applyResult(msg: UiMsg, res: model.AISshResult) {
   scrollToBottom()
 }
 
-/** 追加确认后的后续结果(可能再有步骤/文本/取消)。 */
+/** 追加确认/后续结果(可能再有步骤/命令/文本/取消)。 */
 function appendResult(msg: UiMsg, res: model.AISshResult) {
   if (res.steps?.length) msg.steps = [...(msg.steps || []), ...mapSteps(res.steps)]
+  if (res.commands?.length) msg.commands = mergeCommands(msg.commands, mapCommands(res.commands))
   if (res.content && !res.cancelled) msg.content = res.content
   if (res.providerName) msg.providerName = res.providerName
   if (res.model) msg.model = res.model
@@ -228,23 +545,39 @@ function appendResult(msg: UiMsg, res: model.AISshResult) {
   scrollToBottom()
 }
 
-/* ---- 发送 ---- */
+/* ===================== 发送 ===================== */
+
 async function send() {
   if (busy.value) return
   const text = prompt.value.trim()
   if (!text) return
-  if (!providerId.value) {
+  const t = activeTask.value
+  if (!t) return
+  if (!providers.value.length) {
     message.warning('尚未配置 AI Provider，请先到 设置 → AI 助手 中添加')
     return
   }
-  if (mode.value === 'standard' && !connected.value) {
-    message.warning('当前 SSH 会话尚未连接，无法使用标准模式')
+  ensureTaskModel(t)
+  if (!t.providerId || !providers.value.some((p) => p.id === t.providerId)) {
+    message.warning('请选择可用的 AI Provider')
     return
   }
+  if (!t.model) {
+    message.warning('当前 Provider 未配置模型，请先在 设置 → AI 助手 中填写默认模型')
+    return
+  }
+  if (t.mode === 'standard' && !connected.value) {
+    message.warning('当前 SSH 会话尚未连接，标准模式不可用；可切换到建议模式生成脚本')
+    return
+  }
+
   const token = ++runSeq
+  const key = backendKeyFor(t.id)
   const userMsg: UiMsg = {id: ++msgSeq, role: 'user', content: text}
-  const aiMsg: UiMsg = {id: ++msgSeq, role: 'assistant', content: '', steps: [], commands: []}
-  messages.value.push(userMsg, aiMsg)
+  const aiMsg: UiMsg = {id: ++msgSeq, role: 'assistant', content: '', steps: []}
+  t.messages.push(userMsg, aiMsg)
+  t.updatedAt = Date.now()
+  if (!t.title || t.title === '新任务') t.title = defaultTaskTitle(text)
   prompt.value = ''
   err.value = ''
   filledCommand.value = ''
@@ -252,33 +585,36 @@ async function send() {
   scrollToBottom()
 
   try {
+    const includeCtx = t.includeContext
     const req = new model.AISshRequest({
-      sessionKey: sessionKey.value,
-      connId: props.connId || '',
+      // 每个任务独立的上下文 key; 未连接时建议模式不携带 connId(后端退化为纯文本建议)
+      sessionKey: key,
+      connId: connected.value ? (props.connId || '') : '',
       sessionId: props.sessionId || '',
-      providerId: providerId.value,
-      mode: mode.value,
+      providerId: t.providerId,
+      model: t.model,
+      mode: t.mode,
       prompt: text,
-      context: includeContext.value ? (props.getTerminalContext?.() || '') : '',
-      includeContext: includeContext.value
+      context: includeCtx ? (props.getTerminalContext?.() || '') : '',
+      includeContext: includeCtx
     })
     let res = await AISshChat(req)
     if (token !== runSeq) return
     applyResult(aiMsg, res)
 
-    // 危险命令二次确认: 确认/拒绝后继续推进, 直到完成或用户停止。
+    // 标准模式: 危险命令二次确认; 确认/拒绝后继续推进, 直到完成或用户停止。
     while (res.pending) {
       const pending = res.pending
       const answer = await askDangerConfirm(pending.command || '', pending.reason || '')
       if (token !== runSeq) return
       if (answer === 'stop') {
         // 停止整个流程: 清理后端挂起命令与上下文(保留前端已展示的记录)。
-        await AISshReset(sessionKey.value).catch(() => undefined)
+        await AISshReset(key).catch(() => undefined)
         aiMsg.cancelled = true
         break
       }
       const confirmReq = new model.AISshConfirmRequest({
-        sessionKey: sessionKey.value,
+        sessionKey: key,
         approve: answer === 'approve'
       })
       res = await AISshConfirm(confirmReq)
@@ -293,6 +629,7 @@ async function send() {
   } finally {
     if (token === runSeq) {
       busy.value = false
+      t.updatedAt = Date.now()
       scrollToBottom()
     }
   }
@@ -301,14 +638,17 @@ async function send() {
 /** 停止当前请求(模型调用与正在执行的命令会随之中断)。 */
 async function stopRun() {
   if (!busy.value) return
+  const t = activeTask.value
+  if (!t) return
   try {
-    await AISshCancel(sessionKey.value)
+    await AISshCancel(backendKeyFor(t.id))
   } catch (e) {
     message.error('停止失败: ' + errText(e))
   }
 }
 
-/* ---- 命令卡片操作 ---- */
+/* ===================== 命令卡片操作 ===================== */
+
 async function copyText(text: string, label = '命令') {
   if (!text) return
   try {
@@ -319,8 +659,12 @@ async function copyText(text: string, label = '命令') {
   }
 }
 
-/** 填入当前终端命令行(不回车), 之后聚焦终端, 由用户确认后按回车执行。 */
+/** 单行命令填入当前终端命令行(不回车), 之后聚焦终端, 由用户确认后按回车执行。 */
 async function fillTerminal(cmd: string) {
+  if (cmd.includes('\n')) {
+    message.warning('多行脚本请复制或点击「执行脚本」确认后执行')
+    return
+  }
   const pane = ownPane()
   if (!pane || !paneLive(pane)) {
     message.warning('会话尚未连接，无法填入终端')
@@ -336,7 +680,8 @@ async function fillTerminal(cmd: string) {
   }
 }
 
-/* ---- 展示辅助 ---- */
+/* ===================== 展示辅助 ===================== */
+
 function stepLabel(status: string): string {
   switch (status) {
     case 'done': return '已执行'
@@ -374,73 +719,154 @@ function isStepOpen(msgId: number, idx: number): boolean {
 /** 判断是否为最后一条 AI 消息(用于显示 loading 提示)。 */
 function isLiveAssistant(m: UiMsg): boolean {
   if (!busy.value || m.role !== 'assistant') return false
-  return m.id === messages.value[messages.value.length - 1]?.id
+  const list = messages.value
+  return m.id === list[list.length - 1]?.id
 }
+
+/* ===================== 生命周期 ===================== */
+
+watch(
+  tasks,
+  () => {
+    if (hydrated) saveSshAiTasks(taskScope.value, tasks.value)
+  },
+  {deep: true}
+)
+
+watch(activeTaskId, (id) => {
+  if (hydrated) saveSshAiActiveTask(taskScope.value, id)
+})
+
+watch(taskScope, () => {
+  loadTasksForScope()
+})
+
+onMounted(() => {
+  loadTasksForScope()
+  void loadProviders()
+})
+
+onBeforeUnmount(() => {
+  runSeq++
+  resolveConfirm('stop')
+  scriptConfirm.value = null
+  persistNow()
+  // 释放各任务的后端会话与挂起请求, 避免残留上下文占用内存。
+  for (const t of tasks.value) {
+    const k = backendKeyFor(t.id)
+    void AISshCancel(k).catch(() => undefined)
+    void AISshReset(k).catch(() => undefined)
+  }
+})
 </script>
 
 <template>
   <div class="flex h-full min-h-0 min-w-0 flex-col bg-panel">
-    <!-- 顶部: 模式切换 + Provider + 清空 -->
-    <div class="flex shrink-0 flex-col gap-1.5 border-b border-line/60 px-2 py-2">
+    <!-- 顶部: 任务(对话线程)管理 -->
+    <div class="relative z-30 flex shrink-0 flex-col border-b border-line/60 bg-panel px-2 py-1.5">
       <div class="flex items-center gap-1">
-        <div class="flex min-w-0 flex-1 items-center gap-0.5 rounded border border-line/60 bg-canvas/40 p-0.5">
-          <button
-            type="button"
-            class="flex-1 rounded px-1.5 py-1 text-[11px] transition disabled:opacity-50"
-            :class="mode === 'suggest' ? 'bg-primary/20 text-primary' : 'text-text-sub hover:bg-raised hover:text-text-main'"
-            title="只生成命令脚本，不执行；可复制或填入终端"
-            :disabled="busy"
-            @click="switchMode('suggest')"
-          >
-            建议模式
-          </button>
-          <button
-            type="button"
-            class="flex-1 rounded px-1.5 py-1 text-[11px] transition disabled:opacity-50"
-            :class="mode === 'standard' ? 'bg-warn/20 text-warn' : 'text-text-sub hover:bg-raised hover:text-text-main'"
-            title="AI 可直接在当前服务器执行命令；危险命令需二次确认"
-            :disabled="busy"
-            @click="switchMode('standard')"
-          >
-            标准模式
-          </button>
-        </div>
+        <NInput
+          v-if="renaming"
+          ref="renameInputRef"
+          v-model:value="renameText"
+          size="tiny"
+          maxlength="40"
+          placeholder="任务名称"
+          class="min-w-0 flex-1"
+          @keydown.enter="commitRename"
+          @keydown.esc="cancelRename"
+          @blur="commitRename"
+        />
+        <button
+          v-else
+          type="button"
+          class="flex min-w-0 flex-1 items-center gap-1 rounded border border-line/60 bg-canvas/40 px-1.5 py-1 text-left text-[11px] text-text-sub transition hover:border-primary/40 hover:text-text-main disabled:cursor-not-allowed disabled:opacity-50"
+          :disabled="busy"
+          :title="`对话任务（${tasks.length}）— 点击切换/管理`"
+          @click="taskMenuOpen = !taskMenuOpen"
+        >
+          <ListTodo :size="12" class="shrink-0"/>
+          <span class="min-w-0 flex-1 truncate font-medium">{{ activeTask?.title || '新任务' }}</span>
+          <ChevronDown :size="11" class="shrink-0 text-text-dim"/>
+        </button>
         <button
           type="button"
           class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-raised hover:text-text-main disabled:opacity-40"
-          title="清空对话"
-          :disabled="!messages.length && !busy"
-          @click="clearChat"
+          title="新建任务（默认建议模式）"
+          :disabled="busy"
+          @click="createTask"
         >
-          <Eraser :size="13"/>
+          <Plus :size="13"/>
+        </button>
+        <button
+          type="button"
+          class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-raised hover:text-text-main disabled:opacity-40"
+          title="重命名当前任务"
+          :disabled="busy || renaming"
+          @click="startRename"
+        >
+          <Pencil :size="12"/>
+        </button>
+        <button
+          type="button"
+          class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-raised hover:text-text-main disabled:opacity-40"
+          title="清空当前对话（保留任务）"
+          :disabled="busy || !messages.length"
+          @click="askClear"
+        >
+          <Eraser :size="12"/>
         </button>
       </div>
-      <div class="flex items-center gap-1.5">
-        <NSelect
-          v-model:value="providerId"
-          size="tiny"
-          :options="providerOptions"
-          placeholder="选择 AI Provider"
-          :disabled="busy || !providers.length"
-          class="min-w-0 flex-1"
-        />
-      </div>
-      <div class="text-[10px] leading-4 text-text-dim">
-        <template v-if="mode === 'suggest'">建议模式：只生成命令与说明，不自动执行；可复制或填入终端。</template>
-        <template v-else>标准模式：AI 在当前 SSH 连接直接执行命令；危险命令弹窗确认，强制拒绝类直接拒绝。</template>
-      </div>
-      <div
-        v-if="!providers.length"
-        class="rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[10px] leading-4 text-warn"
-      >
-        尚未配置 AI Provider，请先到「设置 → AI 助手」中添加。
-      </div>
-      <div
-        v-if="mode === 'standard' && !connected"
-        class="rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[10px] leading-4 text-warn"
-      >
-        当前 SSH 会话尚未连接，标准模式不可用。
-      </div>
+
+      <!-- 任务列表(点击遮罩关闭) -->
+      <template v-if="taskMenuOpen">
+        <div class="fixed inset-0 z-30" @click="taskMenuOpen = false"></div>
+        <div class="absolute left-2 right-2 top-full z-40 mt-1 max-h-72 overflow-y-auto rounded-md border border-line bg-panel p-1 shadow-xl">
+          <div class="flex items-center justify-between px-1.5 py-1 text-[10px] text-text-dim">
+            <span>对话任务（{{ tasks.length }} / {{ SSH_AI_MAX_TASKS }}）</span>
+            <button
+              type="button"
+              class="rounded px-1 text-primary transition hover:bg-primary/10"
+              :disabled="busy"
+              @click="createTask"
+            >
+              + 新建
+            </button>
+          </div>
+          <div
+            v-for="t in tasks"
+            :key="t.id"
+            class="flex items-center gap-1 rounded px-1 py-1"
+            :class="t.id === activeTaskId ? 'bg-primary/15' : 'hover:bg-raised/70'"
+          >
+            <button
+              type="button"
+              class="min-w-0 flex-1 text-left"
+              :disabled="busy"
+              :title="`切换到：${t.title}`"
+              @click="switchTask(t.id)"
+            >
+              <div class="flex items-center gap-1">
+                <span
+                  class="min-w-0 flex-1 truncate text-[11px]"
+                  :class="t.id === activeTaskId ? 'text-primary' : 'text-text-main'"
+                >{{ t.title }}</span>
+                <span v-if="t.mode === 'standard'" class="shrink-0 rounded border border-warn/40 px-0.5 text-[9px] leading-3 text-warn">标准</span>
+              </div>
+              <div class="mt-0.5 truncate text-[9px] text-text-dim">{{ t.messages.length }} 条消息 · {{ timeText(t.updatedAt) }}</div>
+            </button>
+            <button
+              type="button"
+              class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-danger/15 hover:text-danger disabled:opacity-40"
+              title="删除任务"
+              :disabled="busy"
+              @click.stop="askDeleteTask(t)"
+            >
+              <Trash2 :size="11"/>
+            </button>
+          </div>
+        </div>
+      </template>
     </div>
 
     <!-- 消息区 -->
@@ -450,8 +876,19 @@ function isLiveAssistant(m: UiMsg): boolean {
         class="flex h-full flex-col items-center justify-center gap-2 px-3 text-center text-[11px] leading-5 text-text-dim"
       >
         <Bot :size="30" class="text-text-dim"/>
-        <div>{{ mode === 'suggest' ? '描述你要做什么，AI 会给出命令和简短说明' : '描述要完成的运维任务，AI 会直接执行并汇报结果' }}</div>
-        <div class="text-[10px]">例如：“查看磁盘占用最大的前 5 个目录”、“检查 nginx 服务状态”</div>
+        <div>{{ emptyTitle }}</div>
+        <div class="flex flex-wrap justify-center gap-1">
+          <button
+            v-for="q in quickPrompts"
+            :key="q"
+            type="button"
+            class="rounded border border-line/70 bg-canvas/50 px-1.5 py-0.5 text-[10px] text-text-sub transition hover:border-primary/40 hover:text-primary"
+            title="填入输入框"
+            @click="useQuickPrompt(q)"
+          >
+            {{ q }}
+          </button>
+        </div>
       </div>
 
       <template v-for="m in messages" :key="m.id">
@@ -467,11 +904,11 @@ function isLiveAssistant(m: UiMsg): boolean {
             <span class="truncate">{{ m.providerName || 'AI' }}<template v-if="m.model"> / {{ m.model }}</template></span>
             <span v-if="isLiveAssistant(m)" class="ml-auto flex shrink-0 items-center gap-1 text-text-dim">
               <LoaderCircle :size="10" class="animate-spin text-primary"/>
-              {{ mode === 'suggest' ? '生成中…' : '执行中…' }}
+              {{ activeTask?.mode === 'suggest' ? '分析中…' : '执行中…' }}
             </span>
           </div>
 
-          <!-- 标准模式: 执行步骤 -->
+          <!-- 自动执行的步骤(建议模式只读查询 / 标准模式执行) -->
           <div v-if="m.steps?.length" class="mb-1.5 space-y-1">
             <div
               v-for="(s, i) in m.steps"
@@ -480,6 +917,11 @@ function isLiveAssistant(m: UiMsg): boolean {
             >
               <div class="flex min-w-0 items-center gap-1">
                 <span class="shrink-0 rounded border px-1 text-[9px] leading-4" :class="stepBadgeClass(s.status)">{{ stepLabel(s.status) }}</span>
+                <span
+                  v-if="s.readOnly"
+                  class="shrink-0 rounded border border-primary/40 bg-primary/10 px-1 text-[9px] leading-4 text-primary"
+                  title="建议模式自动执行的只读查询命令"
+                >只读</span>
                 <code class="min-w-0 flex-1 truncate font-mono text-[11px] text-text-main" :title="s.command">{{ s.command }}</code>
                 <span v-if="s.durationMs" class="shrink-0 text-[9px] text-text-dim">{{ s.durationMs }}ms</span>
                 <button
@@ -506,29 +948,33 @@ function isLiveAssistant(m: UiMsg): boolean {
             class="text-[12px] leading-5 whitespace-pre-wrap break-words text-text-sub select-text"
           >{{ m.content }}</div>
 
-          <!-- 建议模式: 命令卡片 -->
+          <!-- 待确认执行的命令/脚本卡片(写操作、危险操作、强制拒绝) -->
           <div v-if="m.commands?.length" class="mt-1.5 space-y-1.5">
             <div
               v-for="(c, i) in m.commands"
               :key="i"
               class="rounded border bg-canvas px-1.5 py-1.5"
-              :class="c.risk === 'deny' ? 'border-danger/50' : c.risk === 'destructive' ? 'border-warn/50' : 'border-line/70'"
+              :class="c.risk === 'deny' ? 'border-danger/50' : c.risk === 'destructive' ? 'border-warn/50' : c.risk === 'write' ? 'border-primary/35' : 'border-line/70'"
             >
               <div class="mb-1 flex items-center gap-1 text-[10px] leading-4">
                 <template v-if="c.risk === 'deny'">
                   <ShieldAlert :size="11" class="shrink-0 text-danger"/>
-                  <span class="text-danger">强制拒绝{{ c.note ? ' · ' + c.note : '' }}</span>
+                  <span class="text-danger">强制拒绝 · 不允许执行{{ c.note ? '（' + c.note + '）' : '' }}</span>
                 </template>
                 <template v-else-if="c.risk === 'destructive'">
                   <ShieldAlert :size="11" class="shrink-0 text-warn"/>
-                  <span class="text-warn">危险命令{{ c.note ? ' · ' + c.note : '' }}</span>
+                  <span class="text-warn">危险操作 · 未自动执行，建议确认后执行{{ c.note ? '（' + c.note + '）' : '' }}</span>
+                </template>
+                <template v-else-if="c.risk === 'write'">
+                  <PencilLine :size="11" class="shrink-0 text-primary"/>
+                  <span class="text-text-sub">写操作 · 未自动执行，由你确认是否执行</span>
                 </template>
                 <template v-else>
                   <Terminal :size="11" class="shrink-0 text-text-dim"/>
                   <span class="text-text-dim">命令 {{ i + 1 }}</span>
                 </template>
               </div>
-              <pre class="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-text-main select-text">{{ c.command }}</pre>
+              <pre class="max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-text-main select-text">{{ c.command }}</pre>
               <div class="mt-1 flex flex-wrap items-center gap-1">
                 <button
                   type="button"
@@ -537,16 +983,29 @@ function isLiveAssistant(m: UiMsg): boolean {
                 >
                   <Copy :size="10"/>复制
                 </button>
+                <!-- 单行命令: 填入终端命令行(不回车), 由用户按回车执行 -->
                 <button
+                  v-if="c.risk !== 'deny' && !c.command.includes('\n')"
                   type="button"
                   class="flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[10px] text-text-sub transition hover:border-primary/50 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
-                  :disabled="c.risk === 'deny' || !connected"
-                  :title="c.risk === 'deny' ? '命中强制拒绝规则的命令不允许填入终端' : '只写入终端命令行，不回车'"
+                  :disabled="!connected"
+                  :title="'只写入终端命令行，不回车；确认后按回车执行'"
                   @click="fillTerminal(c.command)"
                 >
                   <Terminal :size="10"/>填入终端
                 </button>
-                <span v-if="filledCommand === c.command" class="text-[10px] text-success">已填入，按回车执行</span>
+                <!-- 多行脚本: 二次确认后整体发送到终端并回车执行 -->
+                <button
+                  v-if="c.risk !== 'deny' && c.command.includes('\n')"
+                  type="button"
+                  class="flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[10px] text-text-sub transition hover:border-primary/50 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                  :disabled="!connected"
+                  title="预览并向当前终端发送多行脚本执行（需二次确认）"
+                  @click="askRunScript(c)"
+                >
+                  <Terminal :size="10"/>执行脚本
+                </button>
+                <span v-if="filledCommand && filledCommand === c.command" class="text-[10px] text-success">已填入，按回车执行</span>
               </div>
             </div>
           </div>
@@ -564,52 +1023,119 @@ function isLiveAssistant(m: UiMsg): boolean {
       <!-- 运行中提示 -->
       <div v-if="busy" class="flex items-center gap-1.5 px-0.5 text-[11px] text-text-dim">
         <LoaderCircle :size="12" class="shrink-0 animate-spin text-primary"/>
-        <span>{{ mode === 'suggest' ? 'AI 正在生成建议…' : 'AI 正在分析并执行命令，请稍候（危险命令会暂停请求确认）…' }}</span>
+        <span>{{ activeTask?.mode === 'suggest' ? 'AI 正在分析（只读查询自动执行，写操作会生成脚本）…' : 'AI 正在分析并执行命令，请稍候（危险命令会暂停请求确认）…' }}</span>
       </div>
     </div>
 
-    <!-- 输入区 -->
+    <!-- 底部输入卡片(参考 CodeBuddy: 输入框 + 下方模式/模型工具栏) -->
     <div class="shrink-0 border-t border-line/60 bg-panel p-2">
-      <NInput
-        v-model:value="prompt"
-        type="textarea"
-        size="small"
-        :autosize="{minRows: 2, maxRows: 5}"
-        :disabled="busy"
-        :placeholder="mode === 'suggest' ? '描述需求，AI 生成命令建议（Ctrl+Enter 发送）' : '描述要执行的运维任务（Ctrl+Enter 发送）'"
-        @keydown.ctrl.enter="send"
-      />
-      <div class="mt-1.5 flex items-center gap-1.5">
-        <label
-          class="flex cursor-pointer items-center gap-1 text-[10px] text-text-dim"
-          title="发送时附带当前终端最近 120 行输出作为上下文（按不可信数据处理）"
-        >
-          <NSwitch v-model:value="includeContext" size="small" :disabled="busy"/>
-          附带终端输出
-        </label>
-        <div class="ml-auto flex items-center gap-1">
+      <div
+        v-if="!providers.length"
+        class="mb-1.5 rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[10px] leading-4 text-warn"
+      >
+        尚未配置 AI Provider，请先到「设置 → AI 助手」中添加。
+      </div>
+      <div
+        v-if="activeTask?.mode === 'standard' && !connected && providers.length"
+        class="mb-1.5 rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[10px] leading-4 text-warn"
+      >
+        当前 SSH 会话尚未连接，标准模式不可用；可切换到建议模式生成脚本。
+      </div>
+
+      <div class="rounded-lg border border-line bg-canvas/50 transition focus-within:border-primary/50">
+        <NInput
+          v-model:value="prompt"
+          type="textarea"
+          size="small"
+          :autosize="{minRows: 2, maxRows: 6}"
+          :disabled="busy"
+          :bordered="false"
+          :placeholder="inputPlaceholder"
+          @keydown.ctrl.enter="send"
+          @keydown.meta.enter="send"
+        />
+        <div class="flex items-center gap-1 px-1.5 pb-1.5">
+          <!-- 模式切换(仅切换当前任务模式, 不清空对话) -->
+          <div
+            class="flex shrink-0 overflow-hidden rounded border border-line/80 bg-canvas p-0.5 text-[10px] leading-none"
+            title="切换模式不会清空对话"
+          >
+            <button
+              type="button"
+              class="rounded-sm px-1.5 py-1 transition disabled:opacity-40"
+              :class="activeTask?.mode === 'suggest' ? 'bg-primary/20 text-primary' : 'text-text-dim hover:text-text-main'"
+              :disabled="busy"
+              title="建议模式：只读查询自动执行，写操作生成脚本"
+              @click="switchMode('suggest')"
+            >
+              建议
+            </button>
+            <button
+              type="button"
+              class="rounded-sm px-1.5 py-1 transition disabled:opacity-40"
+              :class="activeTask?.mode === 'standard' ? 'bg-warn/20 text-warn' : 'text-text-dim hover:text-text-main'"
+              :disabled="busy"
+              title="标准模式：直接执行命令，危险命令需二次确认"
+              @click="switchMode('standard')"
+            >
+              标准
+            </button>
+          </div>
+          <!-- 附带终端输出开关 -->
+          <button
+            type="button"
+            class="flex h-6 w-6 shrink-0 items-center justify-center rounded border transition disabled:opacity-40"
+            :class="activeTask?.includeContext ? 'border-primary/50 bg-primary/15 text-primary' : 'border-line/70 text-text-dim hover:text-text-main'"
+            :disabled="busy"
+            :title="activeTask?.includeContext ? '已附带终端最近 120 行输出作为上下文（点击关闭）' : '未附带终端输出（点击开启）'"
+            @click="toggleIncludeContext"
+          >
+            <Terminal :size="12"/>
+          </button>
+          <!-- 模型选择(同时切换 Provider 与模型, 不清空对话) -->
+          <div class="min-w-0 flex-1" title="选择模型（切换不会清空对话）">
+            <NSelect
+              :value="selectedModelValue"
+              size="tiny"
+              :options="modelOptions"
+              :disabled="busy || !providers.length"
+              :placeholder="providers.length ? '选择模型' : '未配置 Provider'"
+              filterable
+              class="w-full"
+              @update:value="onModelChange"
+            />
+          </div>
+          <!-- 停止 / 发送 -->
           <button
             v-if="busy"
             type="button"
-            class="flex items-center gap-1 rounded border border-danger/50 bg-danger/10 px-2 py-1 text-[11px] text-danger transition hover:bg-danger/20"
+            class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-danger/50 bg-danger/15 text-danger transition hover:bg-danger/25"
             title="停止当前请求（会中断正在执行的命令）"
             @click="stopRun"
           >
-            <Square :size="10"/>停止
+            <Square :size="10"/>
           </button>
           <button
+            v-else
             type="button"
-            class="flex items-center gap-1 rounded border border-primary/50 bg-primary/15 px-2 py-1 text-[11px] text-primary transition hover:bg-primary/25 disabled:cursor-not-allowed disabled:opacity-40"
-            :disabled="busy || !prompt.trim() || !providerId"
+            class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/50 bg-primary text-white transition hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
+            :disabled="!prompt.trim() || !providers.length"
+            title="发送（Ctrl+Enter）"
             @click="send"
           >
-            <Send :size="11"/>发送
+            <ArrowUp :size="13"/>
           </button>
         </div>
       </div>
+      <div class="mt-1 flex items-center gap-1 px-0.5 text-[10px] leading-4 text-text-dim">
+        <span class="min-w-0 truncate">{{ modeHint }}</span>
+        <span class="ml-auto shrink-0">
+          {{ activeTask?.mode === 'suggest' ? (connected ? '只读可自动执行' : '未连接：仅生成脚本') : (connected ? '可直接执行' : '未连接') }}
+        </span>
+      </div>
     </div>
 
-    <!-- 危险命令二次确认弹窗(可拖动) -->
+    <!-- 标准模式: 危险命令二次确认弹窗(可拖动) -->
     <ModalFrame
       :show="confirmOpen"
       title="确认执行危险命令"
@@ -653,5 +1179,75 @@ function isLiveAssistant(m: UiMsg): boolean {
         </button>
       </template>
     </ModalFrame>
+
+    <!-- 多行脚本执行确认弹窗(可拖动) -->
+    <ModalFrame
+      :show="!!scriptConfirm"
+      title="确认执行脚本"
+      :width="480"
+      @update:show="(v: boolean) => { if (!v) cancelRunScript() }"
+    >
+      <div v-if="scriptConfirm" class="flex flex-col gap-2">
+        <div class="text-[12px] leading-5 text-text-sub">
+          {{ scriptConfirm.risk === 'destructive' ? '该脚本被标记为危险操作' : '该脚本包含写操作' }}，建议模式下不会自动执行。
+          确认后将把脚本发送到当前终端并回车执行，请先检查内容。
+        </div>
+        <pre class="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded border p-2 font-mono text-[11px] leading-4 text-text-main select-text" :class="scriptConfirm.risk === 'destructive' ? 'border-warn/50 bg-warn/5' : 'border-primary/35 bg-canvas'">{{ scriptConfirm.command }}</pre>
+        <div v-if="scriptConfirm.note" class="flex items-start gap-1 text-[11px] leading-4 text-warn">
+          <ShieldAlert :size="12" class="mt-0.5 shrink-0"/>
+          <span>风险提示：{{ scriptConfirm.note }}</span>
+        </div>
+      </div>
+      <template #footer>
+        <button
+          type="button"
+          class="rounded border border-line px-2.5 py-1 text-[12px] text-text-sub transition hover:bg-raised hover:text-text-main"
+          @click="cancelRunScript"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          class="rounded border border-line px-2.5 py-1 text-[12px] text-text-sub transition hover:border-primary/50 hover:text-primary"
+          @click="copyScriptAndClose"
+        >
+          复制脚本
+        </button>
+        <button
+          type="button"
+          class="rounded border px-2.5 py-1 text-[12px] transition"
+          :class="scriptConfirm?.risk === 'destructive'
+            ? 'border-danger/50 bg-danger/15 text-danger hover:bg-danger/25'
+            : 'border-primary/50 bg-primary/15 text-primary hover:bg-primary/25'"
+          @click="confirmRunScript"
+        >
+          确认执行
+        </button>
+      </template>
+    </ModalFrame>
+
+    <!-- 删除任务确认 -->
+    <ConfirmDialog
+      v-model:show="deleteOpen"
+      title="删除任务"
+      :message="`确认删除任务「${deleteTarget?.title || '新任务'}」？该任务的对话记录与上下文会被移除，无法恢复。`"
+      confirm-text="确认删除"
+      danger
+      :width="420"
+      @confirm="doDeleteTask"
+      @cancel="cancelDeleteTask"
+    />
+
+    <!-- 清空当前对话确认 -->
+    <ConfirmDialog
+      v-model:show="clearOpen"
+      title="清空当前对话"
+      message="确认清空当前任务的全部消息与 AI 上下文？任务会保留但内容无法恢复。"
+      confirm-text="确认清空"
+      danger
+      :width="420"
+      @confirm="doClear"
+      @cancel="clearOpen = false"
+    />
   </div>
 </template>

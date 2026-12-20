@@ -125,8 +125,9 @@ export function AISshCancel(sessionKey: string): $CancellablePromise<void> {
 
 /**
  * AISshChat SSH 助手对话入口(建议模式 / 标准模式)。
- * 建议模式返回模型回复与提取出的命令(含风险标注), 不执行任何命令;
- * 标准模式直接执行普通命令, 危险命令返回 Pending 等待 AISshConfirm。
+ * 建议模式带可用连接时自动执行只读查询命令并返回执行步骤, 写操作转为脚本卡片;
+ * 无连接时退化为纯文本建议(只输出脚本, 不执行)。
+ * 标准模式直接执行普通命令(含写操作), 危险命令返回 Pending 等待 AISshConfirm。
  */
 export function AISshChat(req: model$0.AISshRequest): $CancellablePromise<model$0.AISshResult> {
     return $Call.ByID(2589954185, req).then(($result: any) => {

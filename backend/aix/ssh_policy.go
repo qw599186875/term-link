@@ -394,3 +394,511 @@ func isRootTarget(t string) bool {
 	}
 	return false
 }
+
+// ===================== 只读命令判定(建议模式自动执行范围) =====================
+//
+// 建议模式下 AI 可自动执行「只读查询」命令并读取输出; 写操作只生成脚本卡片交给用户决定是否执行。
+// 判定采用「白名单 + 写特征排除」的保守策略: 只有明确识别为只读且不含输出重定向、命令替换等
+// 潜在写特征时才返回 true; 无法识别的命令一律视为写操作(不自动执行)。
+// 该判定只决定建议模式是否自动执行, 不改变 ClassifySSHCommand 的 deny/destructive 风险评估。
+
+var (
+	// sshHarmlessRedirectRe 无害重定向: 丢弃输出到 /dev/null、文件描述符合并(2>&1)等, 不写文件。
+	sshHarmlessRedirectRe = regexp.MustCompile(`(?:[0-9]?|&)>>?\s*/dev/null\b|[0-9]*>&[0-9]+`)
+	// sshSedWriteScriptRe 匹配 sed 脚本中写文件(w)或执行命令(e/s///e)的指令(保守近似)。
+	sshSedWriteScriptRe = regexp.MustCompile(`(?:^|[;\n\s/0-9$])w\s+\S|/[gpiI0-9]*e[gpiI0-9]*(?:\s|;|$)`)
+	// sshAwkExecRe 匹配 awk 中调用外部命令或管道输出的特征。
+	sshAwkExecRe = regexp.MustCompile(`\bsystem\s*\(|\|\s*"|"\s*\|`)
+)
+
+// sshReadOnlySimpleHeads 明确只读且无需额外参数约束的常见命令。
+var sshReadOnlySimpleHeads = map[string]struct{}{
+	"ls": {}, "cat": {}, "tac": {}, "head": {}, "nl": {}, "strings": {},
+	"grep": {}, "egrep": {}, "fgrep": {}, "rg": {}, "zcat": {}, "zgrep": {},
+	"wc": {}, "cut": {}, "tr": {}, "paste": {}, "column": {}, "comm": {},
+	"diff": {}, "cmp": {}, "join": {}, "fold": {}, "fmt": {}, "rev": {},
+	"expand": {}, "unexpand": {}, "md5sum": {}, "sha1sum": {}, "sha224sum": {},
+	"sha256sum": {}, "sha384sum": {}, "sha512sum": {}, "cksum": {}, "base64": {},
+	"stat": {}, "file": {}, "du": {}, "df": {}, "lsblk": {}, "lsmod": {},
+	"lspci": {}, "lsusb": {}, "lscpu": {}, "free": {}, "uptime": {}, "uname": {},
+	"whoami": {}, "id": {}, "groups": {}, "nproc": {}, "arch": {}, "locale": {},
+	"lsb_release": {}, "getent": {}, "tty": {}, "w": {}, "who": {}, "last": {},
+	"lastlog": {}, "logname": {}, "users": {}, "ps": {}, "pgrep": {}, "pidof": {},
+	"ss": {}, "netstat": {}, "lsof": {}, "pwd": {}, "cd": {}, "true": {}, "false": {},
+	"test": {}, "[": {}, "which": {}, "whereis": {}, "type": {}, "basename": {},
+	"dirname": {}, "realpath": {}, "readlink": {}, "expr": {}, "seq": {},
+	"echo": {}, "printf": {}, "jq": {}, "getenforce": {}, "sestatus": {},
+	"lsattr": {}, "getfacl": {}, "dig": {}, "nslookup": {}, "host": {},
+	"traceroute": {}, "tracepath": {}, "apt-cache": {}, "dpkg-query": {},
+	"iptables-save": {}, "ip6tables-save": {},
+}
+
+// sshHostnameReadFlags hostname 的只读选项(带其他参数表示修改主机名)。
+var sshHostnameReadFlags = map[string]struct{}{
+	"-f": {}, "--fqdn": {}, "--long": {}, "-s": {}, "--short": {}, "-i": {}, "--ip-address": {},
+	"-I": {}, "--all-ip-addresses": {}, "-d": {}, "--domain": {}, "-A": {}, "--all-fqdns": {},
+	"-y": {}, "--yp": {}, "--nis": {}, "-a": {}, "--alias": {},
+}
+
+// IsSSHReadOnlyCommand 判断命令是否可在建议模式下自动执行(只读查询)。
+// 保守原则: 含命令替换、输出重定向、后台执行、未知命令一律返回 false。
+func IsSSHReadOnlyCommand(command string) bool {
+	raw := strings.TrimSpace(command)
+	if raw == "" || sshForkBombRe.MatchString(raw) || sshPipeExecRe.MatchString(raw) {
+		return false
+	}
+	return sshReadOnlyCommand(raw)
+}
+
+// sshReadOnlyCommand 校验整条复合命令: 每个分段都必须是只读命令。
+func sshReadOnlyCommand(command string) bool {
+	// 命令替换可能执行任意子命令, 保守不自动执行。
+	if strings.Contains(command, "$(") || strings.Contains(command, "`") {
+		return false
+	}
+	segs := sshSegmentSplitRe.Split(command, -1)
+	if len(segs) > 64 {
+		return false
+	}
+	saw := false
+	for _, seg := range segs {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		saw = true
+		if !sshSegmentReadOnly(seg) {
+			return false
+		}
+	}
+	return saw
+}
+
+// sshSegmentReadOnly 判定单个命令分段(已按 && || ; | 换行 拆分)是否只读。
+func sshSegmentReadOnly(seg string) bool {
+	seg = strings.TrimSpace(seg)
+	if seg == "" {
+		return true
+	}
+	// 末尾单个 & 表示后台执行, 可能留下常驻进程。
+	if strings.HasSuffix(seg, "&") && !strings.HasSuffix(seg, "&&") {
+		return false
+	}
+	// 去掉无害重定向后再检查输出重定向(引号内的 > 也按保守处理)。
+	cleaned := sshHarmlessRedirectRe.ReplaceAllString(seg, " ")
+	if strings.Contains(cleaned, ">") {
+		return false
+	}
+	fields := stripShellPrefixes(strings.Fields(cleaned))
+	if len(fields) == 0 {
+		return true
+	}
+	head := commandHead(fields)
+	args := fields[1:]
+	switch head {
+	case "find":
+		// 带删除/执行/写文件动作的 find 不是只读。
+		for _, a := range args {
+			switch a {
+			case "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls":
+				return false
+			}
+		}
+		return true
+	case "sed":
+		for _, a := range args {
+			if a == "-i" || strings.HasPrefix(a, "-i") || a == "--in-place" || strings.HasPrefix(a, "--in-place=") {
+				return false
+			}
+		}
+		return !sshSedWriteScriptRe.MatchString(cleaned)
+	case "awk", "gawk", "mawk", "nawk":
+		return !sshAwkExecRe.MatchString(cleaned)
+	case "sort":
+		return !hasShortFlag(args, "o") && !hasLongFlag(args, "--output") && !hasLongFlag(args, "--compress-program")
+	case "uniq":
+		// 第二个位置参数是输出文件, 属于写操作。
+		return len(nonOptionArgs(args)) <= 1
+	case "tail":
+		// -f / -F / --follow / --pid 会持续跟随挂起; --retry 同理。
+		return !hasShortFlag(args, "fF") && !hasLongFlag(args, "--follow") && !hasLongFlag(args, "--retry") && !hasLongFlag(args, "--pid")
+	case "date":
+		if hasShortFlag(args, "s") || hasLongFlag(args, "--set") {
+			return false
+		}
+		return true
+	case "journalctl":
+		if hasShortFlag(args, "f") || hasLongFlag(args, "--follow") {
+			return false
+		}
+		for _, a := range args {
+			switch {
+			case a == "--rotate", a == "--flush", a == "--sync", a == "--relinquish-var", a == "--setup-keys", a == "--update-catalog",
+				strings.HasPrefix(a, "--vacuum-"):
+				return false
+			}
+		}
+		return true
+	case "dmesg":
+		return !hasShortFlag(args, "cC") && !hasLongFlag(args, "--clear") && !hasLongFlag(args, "--read-clear")
+	case "sysctl":
+		if hasShortFlag(args, "wp") || hasLongFlag(args, "--write") || hasLongFlag(args, "--load") || hasLongFlag(args, "--system") {
+			return false
+		}
+		// 位置参数含 "=" 表示设置内核参数(sysctl key=value)。
+		for _, a := range nonOptionArgs(args) {
+			if strings.Contains(a, "=") {
+				return false
+			}
+		}
+		return true
+	case "hostname":
+		for _, a := range args {
+			if _, ok := sshHostnameReadFlags[a]; !ok {
+				return false
+			}
+		}
+		return true
+	case "hostnamectl":
+		na := nonOptionArgs(args)
+		return len(na) == 0 || na[0] == "status" || na[0] == "show"
+	case "timedatectl":
+		na := nonOptionArgs(args)
+		if len(na) == 0 {
+			return true
+		}
+		switch na[0] {
+		case "status", "show", "list-timezones", "timesync-status", "show-timesync":
+			return true
+		}
+		return false
+	case "localectl":
+		na := nonOptionArgs(args)
+		if len(na) == 0 {
+			return true
+		}
+		switch na[0] {
+		case "status", "show",
+			"list-locales", "list-keymaps", "list-x11-keymap-models", "list-x11-keymap-layouts",
+			"list-x11-keymap-variants", "list-x11-keymap-options":
+			return true
+		}
+		return false
+	case "systemctl":
+		return sshSystemctlReadOnly(args)
+	case "service":
+		na := nonOptionArgs(args)
+		return len(na) >= 2 && na[len(na)-1] == "status"
+	case "crontab":
+		if hasShortFlag(args, "er") || hasAnyExact(args, "--edit", "--remove") {
+			return false
+		}
+		return hasShortFlag(args, "l") || hasLongFlag(args, "--list")
+	case "ip":
+		return sshIPReadOnly(args)
+	case "ifconfig":
+		na := nonOptionArgs(args)
+		for _, a := range args {
+			if strings.HasPrefix(a, "-") && a != "-a" && a != "-s" && a != "-v" {
+				return false
+			}
+		}
+		// 只允许无参、只带读选项或仅指定单个接口名(两个位置参数如 eth0 up 属于修改)。
+		return len(na) <= 1
+	case "arp":
+		return !hasShortFlag(args, "dsf") && !hasLongFlag(args, "--delete") && !hasLongFlag(args, "--set") && !hasLongFlag(args, "--file")
+	case "route":
+		return !containsAnyWord(nonOptionArgs(args), "add", "del", "delete", "flush")
+	case "iptables", "ip6tables":
+		if hasShortFlag(args, "AIDFPXNRZE") {
+			return false
+		}
+		for _, a := range args {
+			switch {
+			case strings.HasPrefix(a, "--append"), strings.HasPrefix(a, "--insert"), strings.HasPrefix(a, "--delete"),
+				strings.HasPrefix(a, "--flush"), strings.HasPrefix(a, "--policy"), strings.HasPrefix(a, "--new-chain"),
+				strings.HasPrefix(a, "--delete-chain"), strings.HasPrefix(a, "--rename-chain"), strings.HasPrefix(a, "--zero"),
+				strings.HasPrefix(a, "--replace"):
+				return false
+			}
+		}
+		return hasShortFlag(args, "LS") || hasAnyExact(args, "--list", "--list-rules")
+	case "nft":
+		if hasShortFlag(args, "f") || hasLongFlag(args, "--file") {
+			return false
+		}
+		na := nonOptionArgs(args)
+		return len(na) > 0 && na[0] == "list"
+	case "firewall-cmd":
+		return sshFirewallCmdReadOnly(args)
+	case "ufw":
+		na := nonOptionArgs(args)
+		return len(na) > 0 && (na[0] == "status" || na[0] == "show")
+	case "dpkg":
+		if hasAnyExact(args, "-i", "--install", "-r", "--remove", "-P", "--purge", "--unpack", "--configure", "--set-selections") {
+			return false
+		}
+		return hasAnyExact(args, "-l", "--list", "-s", "--status", "-L", "--listfiles", "-S", "--search",
+			"-I", "--info", "-p", "--print-avail", "--get-selections", "--verify", "--audit", "-c", "--contents")
+	case "rpm":
+		query := false
+		for _, a := range args {
+			if a == "-i" || a == "--install" || a == "-U" || a == "--upgrade" || a == "-F" || a == "--freshen" ||
+				a == "-e" || a == "--erase" || a == "--reinstall" || a == "--import" || a == "--rebuilddb" || a == "--initdb" ||
+				strings.HasPrefix(a, "--install") || strings.HasPrefix(a, "--erase") || strings.HasPrefix(a, "--upgrade") {
+				return false
+			}
+			if strings.HasPrefix(a, "-q") || strings.HasPrefix(a, "--query") || a == "-V" || a == "--verify" || a == "-K" || a == "--checksig" {
+				query = true
+			}
+		}
+		return query
+	case "apt", "apt-get":
+		na := nonOptionArgs(args)
+		if len(na) == 0 {
+			return false
+		}
+		switch na[0] {
+		case "list", "show", "search", "policy", "depends", "rdepends", "showsrc", "changelog":
+			return true
+		}
+		return false
+	case "yum", "dnf":
+		na := nonOptionArgs(args)
+		if len(na) == 0 {
+			return false
+		}
+		switch na[0] {
+		case "list", "info", "search", "repolist", "repinfo", "provides", "whatprovides", "deplist", "repoquery", "check-update":
+			return true
+		}
+		return false
+	case "apk":
+		na := nonOptionArgs(args)
+		if len(na) == 0 {
+			return false
+		}
+		switch na[0] {
+		case "info", "search", "list", "policy", "dot", "deps", "version", "audit":
+			return true
+		}
+		return false
+	case "docker":
+		return sshDockerReadOnly(args)
+	case "kubectl":
+		return sshKubectlReadOnly(args)
+	case "curl":
+		return sshCurlReadOnly(args)
+	case "ping", "ping6":
+		// 未指定次数/截止时间会一直 ping, 不自动执行。
+		return hasShortFlag(args, "cw") || hasLongFlag(args, "--count") || hasLongFlag(args, "--deadline")
+	case "nginx":
+		if hasShortFlag(args, "s") {
+			return false
+		}
+		return hasShortFlag(args, "tTvV")
+	case "vmstat", "iostat":
+		// 带间隔参数会持续输出; 仅无位置参数(只输出一次)时允许。
+		return len(nonOptionArgs(args)) == 0
+	}
+	_, ok := sshReadOnlySimpleHeads[head]
+	return ok
+}
+
+// sshSystemctlReadOnly 判断 systemctl 是否为只读查询动作。
+func sshSystemctlReadOnly(args []string) bool {
+	na := nonOptionArgs(args)
+	if len(na) == 0 {
+		// 无子命令(如默认列出单元、--failed、--version)均为只读。
+		return true
+	}
+	switch na[0] {
+	case "status", "is-active", "is-enabled", "is-failed", "show", "cat", "help",
+		"list-units", "list-unit-files", "list-sockets", "list-timers", "list-jobs",
+		"list-dependencies", "list-machines", "list-automounts", "get-default", "show-environment":
+		return true
+	}
+	return false
+}
+
+// sshIPReadOnly 判断 ip 命令是否为只读查询(addr/route/link 等 show/list, 且不含写动作)。
+func sshIPReadOnly(args []string) bool {
+	if hasAnyExact(args, "-b", "-batch", "-force") || hasLongFlag(args, "--batch") || hasLongFlag(args, "--force") {
+		// -b/--batch 会批量执行文件中的命令, --force 可能忽略错误继续修改。
+		return false
+	}
+	sub := ""
+	rest := make([]string, 0, 4)
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if sub == "" {
+			sub = a
+			continue
+		}
+		rest = append(rest, a)
+	}
+	writeWords := []string{"add", "del", "delete", "change", "replace", "flush", "append", "prepend", "save", "restore", "set"}
+	switch sub {
+	case "addr", "address", "a":
+		return !containsAnyWord(rest, writeWords...)
+	case "route", "r", "ro":
+		return !containsAnyWord(rest, writeWords...)
+	case "link", "l":
+		return !containsAnyWord(rest, writeWords...)
+	case "neigh", "neighbor", "n":
+		return !containsAnyWord(rest, writeWords...)
+	case "rule", "ru":
+		return !containsAnyWord(rest, writeWords...)
+	case "netns":
+		if len(rest) == 0 {
+			return false
+		}
+		return rest[0] == "list" || rest[0] == "identify" || rest[0] == "pids"
+	case "tunnel", "tun":
+		return len(rest) == 0 || rest[0] == "show" || rest[0] == "list"
+	case "maddress", "maddr", "m":
+		return len(rest) == 0 || rest[0] == "show"
+	}
+	return false
+}
+
+// sshFirewallCmdReadOnly 判断 firewall-cmd 是否为查询操作(含 --list*/--get*/--state/--query* 且无修改动作)。
+func sshFirewallCmdReadOnly(args []string) bool {
+	hasRead := false
+	for _, a := range args {
+		switch {
+		case strings.HasPrefix(a, "--add-"), strings.HasPrefix(a, "--remove-"), strings.HasPrefix(a, "--set-"),
+			strings.HasPrefix(a, "--change-"), strings.HasPrefix(a, "--delete-"), strings.HasPrefix(a, "--new-"),
+			strings.HasPrefix(a, "--reload"), strings.HasPrefix(a, "--complete-reload"), strings.HasPrefix(a, "--panic-"),
+			a == "--runtime-to-permanent":
+			return false
+		case a == "--state" || a == "--list-all" || a == "--list-all-zones" ||
+			strings.HasPrefix(a, "--list-") || strings.HasPrefix(a, "--get-") || strings.HasPrefix(a, "--query-"):
+			hasRead = true
+		}
+	}
+	return hasRead
+}
+
+// sshDockerReadOnly 判断 docker 子命令是否为只读查询(避免删除/启停/执行类子命令)。
+func sshDockerReadOnly(args []string) bool {
+	na := nonOptionArgs(args)
+	if len(na) == 0 {
+		return false
+	}
+	notFollow := func() bool {
+		return !hasShortFlag(args, "f") && !hasLongFlag(args, "--follow")
+	}
+	switch na[0] {
+	case "ps", "images", "version", "info", "port", "top", "diff", "history", "search", "inspect":
+		return true
+	case "logs":
+		return notFollow()
+	case "stats":
+		return hasLongFlag(args, "--no-stream")
+	case "image":
+		return len(na) >= 2 && (na[1] == "ls" || na[1] == "list" || na[1] == "inspect" || na[1] == "history")
+	case "container":
+		if len(na) < 2 {
+			return false
+		}
+		switch na[1] {
+		case "ls", "list", "inspect", "top", "port", "diff":
+			return true
+		case "logs":
+			return notFollow()
+		}
+		return false
+	case "volume", "network":
+		return len(na) >= 2 && (na[1] == "ls" || na[1] == "list" || na[1] == "inspect")
+	case "system":
+		return len(na) >= 2 && na[1] == "df"
+	case "compose":
+		if len(na) < 2 {
+			return false
+		}
+		switch na[1] {
+		case "ps", "images", "config", "top":
+			return true
+		case "logs":
+			return notFollow()
+		}
+		return false
+	}
+	return false
+}
+
+// sshKubectlReadOnly 判断 kubectl 子命令是否为只读查询。
+func sshKubectlReadOnly(args []string) bool {
+	na := nonOptionArgs(args)
+	if len(na) == 0 {
+		return false
+	}
+	switch na[0] {
+	case "get", "describe", "top", "version", "cluster-info", "api-resources", "api-versions", "explain":
+		return true
+	case "logs":
+		return !hasShortFlag(args, "f") && !hasLongFlag(args, "--follow")
+	case "auth":
+		return len(na) >= 2 && na[1] == "can-i"
+	}
+	return false
+}
+
+// sshCurlReadOnly 判断 curl 是否为只读请求: 非 POST 等写请求、不输出到文件。
+func sshCurlReadOnly(args []string) bool {
+	for _, a := range args {
+		switch {
+		case a == "-o" || a == "-O" || a == "-d" || a == "-F" || a == "-T" || a == "-X" || a == "-c" || a == "-K" || a == "-D" || a == "-J":
+			return false
+		case strings.HasPrefix(a, "--output"), strings.HasPrefix(a, "--remote-name"), strings.HasPrefix(a, "--data"),
+			strings.HasPrefix(a, "--form"), strings.HasPrefix(a, "--upload-file"), strings.HasPrefix(a, "--request"),
+			strings.HasPrefix(a, "--cookie-jar"), strings.HasPrefix(a, "--config"), strings.HasPrefix(a, "--dump-header"),
+			strings.HasPrefix(a, "--trace"), strings.HasPrefix(a, "--stderr"), strings.HasPrefix(a, "--create-dirs"),
+			strings.HasPrefix(a, "--json"):
+			return false
+		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsAny(a[1:], "oOdFTXcKDJ"):
+			return false
+		}
+	}
+	return true
+}
+
+// hasShortFlag 判断短选项(单横线, 可按 -nvL 形式合并)中是否包含任一字符。
+func hasShortFlag(args []string, letters string) bool {
+	for _, a := range args {
+		if len(a) < 2 || a[0] != '-' || a[1] == '-' {
+			continue
+		}
+		if strings.ContainsAny(a[1:], letters) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasLongFlag 判断长选项(支持 --name 与 --name=value 两种写法)是否出现。
+func hasLongFlag(args []string, names ...string) bool {
+	for _, a := range args {
+		for _, n := range names {
+			if a == n || strings.HasPrefix(a, n+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasAnyExact 判断参数列表中是否含任一精确匹配项。
+func hasAnyExact(args []string, wants ...string) bool {
+	for _, a := range args {
+		for _, w := range wants {
+			if a == w {
+				return true
+			}
+		}
+	}
+	return false
+}

@@ -275,13 +275,13 @@ export class AISqlAssistResult {
 }
 
 /**
- * AISshCommand 建议模式从模型回复中提取出的一条可执行命令。
+ * AISshCommand 从模型回复/工具调用中整理出的一条待用户确认执行的命令(写操作或危险操作)。
  */
 export class AISshCommand {
     "command": string;
 
     /**
-     * normal | destructive | deny
+     * normal | write | destructive | deny
      */
     "risk": string;
 
@@ -373,12 +373,12 @@ export class AISshPending {
  */
 export class AISshRequest {
     /**
-     * 前端窗格/会话标识(connId), 后端据此维护多轮上下文
+     * 前端窗格/任务标识(可带任务后缀), 后端据此维护多轮上下文
      */
     "sessionKey": string;
 
     /**
-     * SSH 连接 ID(标准模式执行命令使用)
+     * SSH 连接 ID(只读查询/命令执行使用; 建议模式未连接时留空)
      */
     "connId"?: string;
 
@@ -387,6 +387,11 @@ export class AISshRequest {
      */
     "sessionId"?: string;
     "providerId"?: string;
+
+    /**
+     * 临时指定模型(空则用 Provider 默认模型)
+     */
+    "model"?: string;
 
     /**
      * suggest(默认) | standard
@@ -401,7 +406,7 @@ export class AISshRequest {
     "includeContext"?: boolean;
 
     /**
-     * NewSession 为 true 时清空该窗格历史上下文, 开启新对话。
+     * NewSession 为 true 时清空该窗格/任务历史上下文, 开启新对话。
      */
     "newSession"?: boolean;
 
@@ -442,17 +447,17 @@ export class AISshResult {
     "content": string;
 
     /**
-     * 建议模式: 提取出的命令
+     * 建议模式: 需用户确认执行的写操作脚本
      */
     "commands"?: AISshCommand[];
 
     /**
-     * 标准模式: 本次调用产生的执行步骤
+     * 自动执行的步骤(建议模式只读 / 标准模式全部)
      */
     "steps"?: AISshStep[];
 
     /**
-     * 非空: 有危险命令等待用户确认
+     * 非空: 有危险命令等待用户确认(标准模式)
      */
     "pending"?: AISshPending | null;
 
@@ -505,11 +510,16 @@ export class AISshResult {
 }
 
 /**
- * AISshStep 标准模式执行的一步命令及其结果。
+ * AISshStep 执行的一步命令及其结果(建议模式的只读查询 / 标准模式的执行步骤)。
  */
 export class AISshStep {
     "command": string;
     "risk"?: string;
+
+    /**
+     * 建议模式下自动执行的只读查询
+     */
+    "readOnly"?: boolean;
 
     /**
      * done | failed | denied | rejected | blocked
@@ -706,6 +716,11 @@ export class AppSettings {
      * TerminalCustomCommands 用户追加的命令语法提示(优先于内置字典展示)。
      */
     "terminalCustomCommands"?: TerminalCommandTip[];
+
+    /**
+     * AISshMaxSteps SSH AI 助手单次对话最大工具调用轮次(0 表示默认 30, 后端上限 200)。
+     */
+    "aiSshMaxSteps"?: number;
 
     /** Creates a new AppSettings instance. */
     constructor($$source: Partial<AppSettings> = {}) {

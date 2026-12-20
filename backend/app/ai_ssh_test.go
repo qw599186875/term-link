@@ -425,6 +425,332 @@ func TestAISshCancel(t *testing.T) {
 	}
 }
 
+func TestAISshSuggestModeReadOnlyAutoExec(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		mu.Unlock()
+		if atomic.AddInt32(&calls, 1) == 1 {
+			_, _ = w.Write([]byte(`{"model":"mock-model","choices":[{"message":{"role":"assistant","content":"先检查磁盘与文件","tool_calls":[
+				{"id":"call_ro","type":"function","function":{"name":"ssh_exec","arguments":"{\"command\":\"df -h\"}"}},
+				{"id":"call_w","type":"function","function":{"name":"ssh_exec","arguments":"{\"command\":\"touch /tmp/marker\"}"}},
+				{"id":"call_rm","type":"function","function":{"name":"ssh_exec","arguments":"{\"command\":\"rm -rf /tmp/demo\"}"}}
+			]}}],"usage":{"total_tokens":10}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"model":"mock-model","choices":[{"message":{"role":"assistant","content":"磁盘使用正常。\n` + "```bash\\nmkdir -p /tmp/legacy\\n```" + `"}}],"usage":{"total_tokens":15}}`))
+	}))
+	defer srv.Close()
+	a, _ := newAIApp(t)
+	sshMockProvider(t, a, srv.URL)
+	var muRan sync.Mutex
+	var ran []string
+	a.aiSshExec = func(ctx context.Context, connID, command string) (string, error) {
+		muRan.Lock()
+		ran = append(ran, connID+":"+command)
+		muRan.Unlock()
+		return "Filesystem Size Used Avail Use% Mounted on\n/dev/vda1 40G 10G 30G 25% /", nil
+	}
+
+	res, err := a.AISshChat(model.AISshRequest{
+		SessionKey: "pane-ro", ConnID: "conn-ro", Mode: model.AISshModeSuggest, Prompt: "看看磁盘并清理临时文件",
+	})
+	if err != nil {
+		t.Fatalf("AISshChat: %v", err)
+	}
+	if len(ran) != 1 || ran[0] != "conn-ro:df -h" {
+		t.Fatalf("建议模式应只自动执行只读命令 df -h, got %v", ran)
+	}
+	if res.Pending != nil {
+		t.Errorf("建议模式不应返回待确认 Pending: %+v", res.Pending)
+	}
+	if len(res.Steps) != 1 || !res.Steps[0].ReadOnly || res.Steps[0].Status != model.AISshStepDone || !strings.Contains(res.Steps[0].Output, "/dev/vda1") {
+		t.Fatalf("只读步骤记录异常: %+v", res.Steps)
+	}
+	if len(res.Commands) != 3 {
+		t.Fatalf("应生成 3 条待确认脚本(写操作+危险操作+回复脚本), got %+v", res.Commands)
+	}
+	want := map[string]string{
+		"touch /tmp/marker":    model.AISshRiskWrite,
+		"rm -rf /tmp/demo":     model.AISshRiskDestructive,
+		"mkdir -p /tmp/legacy": model.AISshRiskWrite,
+	}
+	for _, c := range res.Commands {
+		if want[c.Command] != c.Risk {
+			t.Errorf("命令 %q 风险 = %s, want %s", c.Command, c.Risk, want[c.Command])
+		}
+		delete(want, c.Command)
+	}
+	if len(want) != 0 {
+		t.Errorf("缺少命令卡片: %v", want)
+	}
+	if !strings.Contains(res.Content, "磁盘使用正常") {
+		t.Errorf("最终回复异常: %q", res.Content)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 {
+		t.Fatalf("应调用模型 2 次, got %d", len(bodies))
+	}
+	if !strings.Contains(bodies[0], `"tools"`) || !strings.Contains(bodies[0], aix.SSHExecToolName) {
+		t.Errorf("建议模式带连接应携带工具定义: %s", bodies[0])
+	}
+	if !strings.Contains(bodies[1], "Filesystem Size Used") || !strings.Contains(bodies[1], "写操作或危险操作") {
+		t.Errorf("工具结果应回传只读输出与写操作提示: %s", bodies[1])
+	}
+}
+
+func TestAISshSuggestModeDenyNotScripted(t *testing.T) {
+	var calls int32
+	var mu sync.Mutex
+	var secondBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if atomic.AddInt32(&calls, 1) == 1 {
+			_, _ = w.Write([]byte(`{"model":"mock-model","choices":[{"message":{"role":"assistant","content":"尝试删除根目录","tool_calls":[{"id":"call_deny","type":"function","function":{"name":"ssh_exec","arguments":"{\"command\":\"rm -rf /\"}"}}]}}]}`))
+			return
+		}
+		mu.Lock()
+		secondBody = string(raw)
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"model":"mock-model","choices":[{"message":{"role":"assistant","content":"该操作被强制拒绝，无法执行。"}}]}`))
+	}))
+	defer srv.Close()
+	a, _ := newAIApp(t)
+	sshMockProvider(t, a, srv.URL)
+	execCalled := false
+	a.aiSshExec = func(ctx context.Context, connID, command string) (string, error) {
+		execCalled = true
+		return "", nil
+	}
+
+	res, err := a.AISshChat(model.AISshRequest{
+		SessionKey: "pane-deny", ConnID: "conn-deny", Mode: model.AISshModeSuggest, Prompt: "删除根目录",
+	})
+	if err != nil {
+		t.Fatalf("AISshChat: %v", err)
+	}
+	if execCalled {
+		t.Error("deny 命令不应执行")
+	}
+	if res.Pending != nil {
+		t.Errorf("建议模式不应产生 Pending: %+v", res.Pending)
+	}
+	if len(res.Commands) != 0 {
+		t.Errorf("deny 命令不应生成可执行脚本卡片: %+v", res.Commands)
+	}
+	if len(res.Steps) != 1 || res.Steps[0].Status != model.AISshStepDenied || res.Steps[0].Risk != model.AISshRiskDeny {
+		t.Errorf("deny 步骤记录异常: %+v", res.Steps)
+	}
+	if res.Content != "该操作被强制拒绝，无法执行。" {
+		t.Errorf("拒绝后应继续对话: %q", res.Content)
+	}
+	mu.Lock()
+	body := secondBody
+	mu.Unlock()
+	if !strings.Contains(body, "强制拒绝") {
+		t.Errorf("拒绝结果应写回模型: %s", body)
+	}
+}
+
+func TestAISshModeSwitchKeepsHistory(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"model":"mock-model","choices":[{"message":{"role":"assistant","content":"历史标记XYZ"}}]}`))
+	}))
+	defer srv.Close()
+	a, _ := newAIApp(t)
+	sshMockProvider(t, a, srv.URL)
+
+	req := model.AISshRequest{SessionKey: "pane-mode", Mode: model.AISshModeSuggest, Prompt: "第一问"}
+	if _, err := a.AISshChat(req); err != nil {
+		t.Fatalf("第一轮: %v", err)
+	}
+	// 切换模式并连接 SSH: 历史应保留, 系统提示词切换为标准模式并携带工具。
+	req.Prompt = "第二问"
+	req.Mode = model.AISshModeStandard
+	req.ConnID = "conn-mode"
+	if _, err := a.AISshChat(req); err != nil {
+		t.Fatalf("第二轮: %v", err)
+	}
+	// 主动开启新对话后才清空历史。
+	req.NewSession = true
+	req.Mode = model.AISshModeSuggest
+	req.ConnID = ""
+	req.Prompt = "第三问"
+	if _, err := a.AISshChat(req); err != nil {
+		t.Fatalf("第三轮: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 3 {
+		t.Fatalf("应调用模型 3 次, got %d", len(bodies))
+	}
+	if strings.Contains(bodies[0], `"tools"`) {
+		t.Errorf("无连接的纯建议模式不应携带工具: %s", bodies[0])
+	}
+	if !strings.Contains(bodies[0], "建议模式") {
+		t.Errorf("第一轮系统提示应为建议模式: %s", bodies[0])
+	}
+	if !strings.Contains(bodies[1], "历史标记XYZ") || !strings.Contains(bodies[1], "第一问") {
+		t.Errorf("切换模式后应保留多轮历史: %s", bodies[1])
+	}
+	if !strings.Contains(bodies[1], "标准模式") || !strings.Contains(bodies[1], `"tools"`) {
+		t.Errorf("切换模式后系统提示词与工具应更新: %s", bodies[1])
+	}
+	if strings.Contains(bodies[2], "历史标记XYZ") || strings.Contains(bodies[2], "第一问") {
+		t.Errorf("NewSession 后应清空历史: %s", bodies[2])
+	}
+	if !strings.Contains(bodies[2], "第三问") {
+		t.Errorf("新对话未携带当前问题: %s", bodies[2])
+	}
+}
+
+func TestPlainSSHChatMessages(t *testing.T) {
+	msgs := []aix.ChatMessage{
+		{Role: "system", Content: "s"},
+		{Role: "user", Content: "u"},
+		{Role: "assistant", ToolCalls: []aix.ToolCall{{ID: "c1", Type: "function"}}},
+		{Role: "tool", ToolCallID: "c1", Content: "out"},
+		{Role: "assistant", Content: "结论"},
+	}
+	got := plainSSHChatMessages(msgs)
+	if len(got) != 3 || got[0].Role != "system" || got[2].Role != "assistant" || got[2].Content != "结论" {
+		t.Fatalf("纯文本建议历史清理异常: %+v", got)
+	}
+	plain := []aix.ChatMessage{{Role: "user", Content: "hi"}}
+	if same := plainSSHChatMessages(plain); len(same) != 1 || same[0].Content != "hi" {
+		t.Errorf("无工具消息的历史应原样返回: %+v", same)
+	}
+}
+
+func TestAISshMaxStepsFromSettings(t *testing.T) {
+	a, st := newAIApp(t)
+	if got := a.aiSSHMaxSteps(); got != 30 {
+		t.Errorf("默认最大轮次 = %d, want 30", got)
+	}
+	if aiSSHMaxStepsFor(0) != 30 || aiSSHMaxStepsFor(500) != 200 || aiSSHMaxStepsFor(25) != 25 {
+		t.Errorf("最大轮次规范化异常: %d %d %d", aiSSHMaxStepsFor(0), aiSSHMaxStepsFor(500), aiSSHMaxStepsFor(25))
+	}
+	s := st.Settings()
+	s.AISshMaxSteps = 2
+	if err := st.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	if got := a.aiSSHMaxSteps(); got != 2 {
+		t.Errorf("设置后最大轮次 = %d, want 2", got)
+	}
+
+	var calls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		_, _ = w.Write([]byte(`{"model":"mock-model","choices":[{"message":{"role":"assistant","content":"继续查","tool_calls":[{"id":"call_x","type":"function","function":{"name":"ssh_exec","arguments":"{\"command\":\"uname -a\"}"}}]}}]}`))
+	}))
+	defer srv.Close()
+	sshMockProvider(t, a, srv.URL)
+	a.aiSshExec = func(ctx context.Context, connID, command string) (string, error) {
+		return "Linux host 5.10", nil
+	}
+
+	res, err := a.AISshChat(model.AISshRequest{
+		SessionKey: "pane-max", ConnID: "conn-max", Mode: model.AISshModeSuggest, Prompt: "反复检查",
+	})
+	if err != nil {
+		t.Fatalf("AISshChat: %v", err)
+	}
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("模型调用次数 = %d, want 2(达到配置轮次)", got)
+	}
+	if !strings.Contains(res.Content, "（2 轮）") {
+		t.Errorf("达到轮次上限应返回说明: %q", res.Content)
+	}
+	if len(res.Steps) != 1 || !res.Steps[0].ReadOnly {
+		t.Errorf("步骤数异常: %+v", res.Steps)
+	}
+	conv := a.getSSHConv("pane-max", false)
+	if conv == nil {
+		t.Fatal("缺少会话")
+	}
+	conv.mu.Lock()
+	msgs := append([]aix.ChatMessage(nil), conv.messages...)
+	conv.mu.Unlock()
+	if len(msgs) < 2 {
+		t.Fatalf("历史消息过少: %+v", msgs)
+	}
+	last := msgs[len(msgs)-1]
+	prev := msgs[len(msgs)-2]
+	if last.Role != "assistant" || !strings.Contains(last.Content, "最大执行轮次") {
+		t.Errorf("末条应为轮次上限说明: %+v", last)
+	}
+	if prev.Role != "tool" || !strings.Contains(prev.Content, "最大执行轮次") {
+		t.Errorf("悬空 tool_calls 应补齐 tool 消息: %+v", prev)
+	}
+}
+
+func TestAISshModelOverride(t *testing.T) {
+	var mu sync.Mutex
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		body = string(raw)
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"model":"custom-model","choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+	a, _ := newAIApp(t)
+	sshMockProvider(t, a, srv.URL)
+
+	res, err := a.AISshChat(model.AISshRequest{
+		SessionKey: "pane-model", Mode: model.AISshModeSuggest, Model: "custom-model", Prompt: "你好",
+	})
+	if err != nil {
+		t.Fatalf("AISshChat: %v", err)
+	}
+	if res.Model != "custom-model" || res.ProviderName != "MockSSH" {
+		t.Errorf("结果模型信息异常: %+v", res)
+	}
+	mu.Lock()
+	got := body
+	mu.Unlock()
+	if !strings.Contains(got, `"model":"custom-model"`) || strings.Contains(got, `"model":"mock-model"`) {
+		t.Errorf("请求应使用临时指定模型: %s", got)
+	}
+}
+
+func TestCloseDanglingSSHToolCalls(t *testing.T) {
+	conv := &sshAIConversation{
+		key: "k",
+		messages: []aix.ChatMessage{
+			{Role: "user", Content: "u"},
+			{Role: "assistant", ToolCalls: []aix.ToolCall{{ID: "a", Type: "function"}, {ID: "b", Type: "function"}, {ID: "c", Type: "function"}}},
+			{Role: "tool", ToolCallID: "a", Content: "ok"},
+		},
+	}
+	closeDanglingSSHToolCalls(conv, "stopped")
+	if len(conv.messages) != 5 {
+		t.Fatalf("应补齐剩余 2 条 tool 消息, got %d 条", len(conv.messages))
+	}
+	if conv.messages[3].ToolCallID != "b" || conv.messages[4].ToolCallID != "c" || conv.messages[3].Content != "stopped" {
+		t.Errorf("补齐的 tool 消息异常: %+v", conv.messages[3:])
+	}
+	// 已配对的调用不应重复补齐。
+	closeDanglingSSHToolCalls(conv, "stopped")
+	if len(conv.messages) != 5 {
+		t.Errorf("重复调用不应追加消息, got %d", len(conv.messages))
+	}
+}
+
 func TestTrimSSHMessages(t *testing.T) {
 	msgs := []aix.ChatMessage{{Role: "system", Content: "s"}}
 	msgs = append(msgs,

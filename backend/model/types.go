@@ -88,7 +88,7 @@ type SessionConfig struct {
 	TagColor          string `json:"tagColor,omitempty"`
 	EnableX11         bool   `json:"enableX11"`
 	KeepAliveInterval uint32 `json:"keepAliveInterval"`
-	ProxySessionID string `json:"proxySessionId,omitempty"`
+	ProxySessionID    string `json:"proxySessionId,omitempty"`
 	// ProxyChain 多级代理会话 id 列表(从最外层到最内层), 仅 SSH/SFTP 使用。
 	// 单代理仍走 ProxySessionID; 多级时按本列表逐级拨号, 最后一级直连目标。
 	ProxyChain []string `json:"proxyChain,omitempty"`
@@ -243,12 +243,15 @@ type AppSettings struct {
 	TerminalInlineSuggestion bool `json:"terminalInlineSuggestion"`
 	// TerminalCustomCommands 用户追加的命令语法提示(优先于内置字典展示)。
 	TerminalCustomCommands []TerminalCommandTip `json:"terminalCustomCommands,omitempty"`
+
+	// AISshMaxSteps SSH AI 助手单次对话最大工具调用轮次(0 表示默认 30, 后端上限 200)。
+	AISshMaxSteps int `json:"aiSshMaxSteps,omitempty"`
 }
 
 // DefaultAppSettings 返回默认设置。
 func DefaultAppSettings() AppSettings {
 	return AppSettings{
-		Theme:                     "dark",
+		Theme: "dark",
 		// 默认应用皮肤改为 One Dark(2026-12-19 需求); 老配置 skin 为空时前端亦回退到 one-dark。
 		Skin:                      "one-dark",
 		FontSize:                  14,
@@ -272,6 +275,7 @@ func DefaultAppSettings() AppSettings {
 		TerminalHighlights:        DefaultTerminalHighlights(),
 		TerminalCompletionEnabled: true,
 		TerminalInlineSuggestion:  true,
+		AISshMaxSteps:             30,
 	}
 }
 

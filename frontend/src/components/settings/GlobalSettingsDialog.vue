@@ -108,6 +108,8 @@ watch(
       if (typeof draft.value.sftpEditorAutoSave !== 'boolean') draft.value.sftpEditorAutoSave = true
       if (!draft.value.sftpEditorAutoSaveMs) draft.value.sftpEditorAutoSaveMs = 1200
       if (!draft.value.sftpEditorMaxBytes) draft.value.sftpEditorMaxBytes = 5 << 20
+      // AI 助手: 旧配置缺少 SSH 助手最大轮次时补默认 30 轮。
+      if (!draft.value.aiSshMaxSteps) draft.value.aiSshMaxSteps = 30
     } catch (e) {
       message.error(String(e))
     } finally {
@@ -127,6 +129,8 @@ async function save() {
   // 远程编辑: 自动保存延迟 500-5000ms, 编辑上限按 MB 取整后转回字节(1-20MB)。
   s.sftpEditorAutoSaveMs = Math.max(500, Math.min(5000, Math.round(Number(s.sftpEditorAutoSaveMs || 1200))))
   s.sftpEditorMaxBytes = Math.max(1, Math.min(20, Math.round(Number(s.sftpEditorMaxBytes || (5 << 20)) / (1 << 20)))) << 20
+  // AI 助手: SSH 助手单次对话最大执行轮次, 默认 30, 范围 1-200。
+  s.aiSshMaxSteps = Math.max(1, Math.min(200, Math.round(Number(s.aiSshMaxSteps || 30))))
   // 主题 id 非法时回落默认, 避免保存出无法解析的配色。
   if (!TERMINAL_THEMES.some((t) => t.id === s.terminalTheme)) s.terminalTheme = 'termlink'
   // 高亮规则: 去掉空模式; 正则规则先试编译, 非法时阻断保存(避免运行时静默失效)。
@@ -506,12 +510,26 @@ function endDrag() {
               <n-button size="small" type="primary" secondary @click="aiDialogOpen = true">管理 AI Provider…</n-button>
               <span class="text-[10px] text-text-dim">支持 OpenAI 兼容接口、国内厂商预设与本地 Ollama / LM Studio</span>
             </div>
+            <div class="text-[11px] font-semibold text-text-sub">SSH 助手</div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-[11px] text-text-dim">单次对话最大执行轮次</span>
+              <NInputNumber
+                v-model:value="draft.aiSshMaxSteps"
+                size="small"
+                :min="1"
+                :max="200"
+                style="width: 130px"
+              />
+              <span class="text-[10px] text-text-dim">默认 30，范围 1 - 200；达到后自动停止，可继续追问</span>
+            </div>
             <div class="text-[11px] font-semibold text-text-sub">使用说明与安全提示</div>
             <div class="space-y-0.5 rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] leading-4 text-text-dim">
               <div>· SQL 助手只给出建议与 SQL 代码块，需要手动点击插入/替换，不会自动执行任何语句。</div>
+              <div>· SSH 建议模式（默认）：AI 自动执行只读查询命令；写操作只生成脚本，由你点击填入终端或确认执行。</div>
+              <div>· SSH 标准模式：AI 可直接执行命令；危险命令需二次确认，强制拒绝类命令不可执行。</div>
+              <div>· 切换模式或模型不会清空对话；每个 SSH 会话支持创建多个任务，各自保留多轮上下文。</div>
               <div>· API Key 加密保存在数据目录，界面与日志不展示明文。</div>
-              <div>· 勾选「附带表结构」时，当前库的表结构 DDL 会随请求发送给所选服务商，请评估数据敏感度。</div>
-              <div>· 后续版本将在此扩展 AI 侧边助手、工具调用策略与审批（阶段 B）。</div>
+              <div>· 勾选「附带表结构」或附带终端输出时，相应内容会随请求发送给所选服务商，请评估数据敏感度。</div>
             </div>
           </template>
         </div>
