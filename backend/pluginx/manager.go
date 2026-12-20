@@ -30,7 +30,7 @@ type Options struct {
 	// ClipboardSet / ClipboardGet 系统剪贴板读写(由 App 注入 Wails 运行时实现)。
 	ClipboardSet func(text string) error
 	ClipboardGet func() (string, error)
-	// PythonPath 返回用户配置的 Python 可执行文件路径(留空自动探测)。
+	// PythonPath 返回用户配置的 Python 可执行文件路径(留空自动探测; 仅 Python 脚本后端使用, JS 后端走内嵌 goja)。
 	PythonPath func() string
 }
 
@@ -630,7 +630,11 @@ func (m *Manager) ensureProcess(rec *pluginRecord) (*pluginProcess, error) {
 	m.procs[id] = p
 	delete(m.lastErr, id)
 	m.mu.Unlock()
-	slog.Info("pluginx: 插件进程已启动", "id", id, "pid", p.pid())
+	if p.js != nil {
+		slog.Info("pluginx: 插件 JS 运行时已启动", "id", id)
+	} else {
+		slog.Info("pluginx: 插件进程已启动", "id", id, "pid", p.pid())
+	}
 	m.emitStatus(id, model.PluginStatusRunning, "")
 	return p, nil
 }
@@ -685,6 +689,10 @@ func (m *Manager) resolvePython() (string, error) {
 // startProcessLocked 解析命令并启动插件后端进程(调用方需持有 m.mu)。
 func (m *Manager) startProcessLocked(rec *pluginRecord, granted []string) (*pluginProcess, error) {
 	mf := rec.manifest
+	// 内嵌 JS 后端: 不启动外部进程, 由 goja 引擎在宿主进程内解释执行脚本。
+	if mf.Backend.Type == "script" && mf.Backend.Runtime == "js" {
+		return m.startJSProcessLocked(rec, granted)
+	}
 	entryPath := filepath.Join(rec.dir, filepath.FromSlash(mf.Backend.Entry))
 	workDir := filepath.Join(m.workRoot, mf.ID)
 	if err := os.MkdirAll(workDir, 0o755); err != nil {

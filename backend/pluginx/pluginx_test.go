@@ -230,9 +230,9 @@ func TestValidateManifest(t *testing.T) {
 			b["type"] = "exec"
 			b["runtime"] = "python"
 		}, "runtime"},
-		{"脚本运行时非 python", func(mf map[string]any) {
+		{"脚本运行时不受支持", func(mf map[string]any) {
 			mf["backend"].(map[string]any)["runtime"] = "node"
-		}, "runtime=python"},
+		}, "runtime 仅支持"},
 		{"入口路径穿越", func(mf map[string]any) {
 			mf["backend"].(map[string]any)["entry"] = "../evil.py"
 		}, "entry"},

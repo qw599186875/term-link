@@ -91,7 +91,10 @@ const selectedPerms = computed(() => {
 function backendText(p: model.PluginInfo): string {
   const b = p.backend
   if (!b) return '-'
-  if (b.type === 'script') return `脚本（${b.runtime || 'python'}）· ${b.entry}`
+  if (b.type === 'script') {
+    const rt = b.runtime === 'js' ? 'JS 内嵌' : (b.runtime || 'python')
+    return `脚本（${rt}）· ${b.entry}`
+  }
   if (b.type === 'exec') return `可执行文件 · ${b.entry}`
   return `${b.type} · ${b.entry}`
 }
@@ -110,7 +113,7 @@ function approve(p: model.PluginInfo) {
   const selectable = (p.permissions || []).join('、') || '无'
   dialog.warning({
     title: '授权并启用插件',
-    content: `插件「${p.name}」申请以下能力：\n${permissionSummary(p)}\n\n授权后插件进程可调用这些能力，仅在信任插件来源时继续。`,
+    content: `插件「${p.name}」申请以下能力：\n${permissionSummary(p)}\n\n授权后插件可调用这些能力，仅在信任插件来源时继续。`,
     positiveText: '授权并启用',
     negativeText: '取消',
     onPositiveClick: () => {

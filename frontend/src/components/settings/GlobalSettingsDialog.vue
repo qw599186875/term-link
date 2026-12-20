@@ -564,12 +564,13 @@ function endDrag() {
                 >清除</n-button>
               </div>
               <div class="pl-[96px] text-[10px] leading-4 text-text-dim">
-                用于运行 Python 脚本后端的插件（如内置国密加解密工具）。留空时按 PATH 自动探测 python / python3；修改后需重启插件进程生效。
+                仅用于 Python 脚本后端的插件（如内置国密加解密工具）。留空时按 PATH 自动探测 python / python3；修改后需重启插件进程生效。JS 脚本后端（如内置 JS 脚本示例）使用宿主内嵌 goja 引擎直接运行，无需 Python。
               </div>
             </div>
             <div class="text-[11px] font-semibold text-text-sub">插件安全说明</div>
             <div class="space-y-0.5 rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] leading-4 text-text-dim">
-              <div>· 插件以当前用户权限在本机运行独立后台进程，通过标准输入输出与本软件通信。</div>
+              <div>· 可执行文件与 Python 脚本插件以当前用户权限在本机运行独立后台进程，通过标准输入输出与本软件通信。</div>
+              <div>· JS 脚本插件（runtime=js）由宿主内嵌 goja 引擎在本进程内解释执行，不暴露文件系统、网络与 Go 运行时对象；每次调用受超时约束，超时会被中断并重置运行时（非内存级强沙箱，请仅运行可信脚本）。</div>
               <div>· 插件只能调用清单声明并经你授权的宿主能力（storage 私有存储 / clipboard 剪贴板 / sessions 只读会话摘要）。</div>
               <div>· 插件无法读取会话密码、私钥等凭据；sessions 能力仅返回脱敏后的会话名称与地址。</div>
               <div>· 导入 zip 插件包时先校验并展示申请权限，确认后才安装；卸载时可选是否删除插件私有数据。</div>

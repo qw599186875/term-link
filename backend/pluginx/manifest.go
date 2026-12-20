@@ -201,8 +201,9 @@ func validateManifest(m *manifest, exists func(rel string) (bool, error)) ([]str
 			return nil, errors.New("backend.type=exec 时不应填写 runtime")
 		}
 	case "script":
-		if m.Backend.Runtime != "python" {
-			return nil, errors.New("脚本后端当前仅支持 runtime=python")
+		// 脚本后端支持本机 Python 3 与内嵌 goja JavaScript 引擎(runtime=js, 无需外部运行时)。
+		if m.Backend.Runtime != "python" && m.Backend.Runtime != "js" {
+			return nil, errors.New("脚本后端 runtime 仅支持 python 或 js（内嵌 JavaScript 引擎）")
 		}
 	default:
 		return nil, errors.New("backend.type 仅支持 exec（可执行文件）或 script（脚本）")

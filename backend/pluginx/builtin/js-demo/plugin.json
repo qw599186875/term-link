@@ -1,0 +1,163 @@
+{
+  "id": "com.termlink.jsdemo",
+  "name": "JS 脚本示例",
+  "version": "1.0.0",
+  "description": "演示内嵌 JavaScript（goja）脚本后端：纯 JS 实现文本统计、反转与便签存取，无需安装 Python。",
+  "author": "TermLink",
+  "protocolVersion": 1,
+  "backend": {
+    "type": "script",
+    "runtime": "js",
+    "entry": "backend/server.js",
+    "timeoutSecs": 10
+  },
+  "permissions": [
+    "storage",
+    "clipboard"
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "JS 脚本示例",
+        "description": "内嵌 JS 后端：文本统计 / 反转 / 便签（storage）/ 复制结果（clipboard）",
+        "ui": {
+          "type": "schema",
+          "schema": {
+            "version": 1,
+            "state": {
+              "text": "",
+              "result": "",
+              "notes": [],
+              "selectedNote": ""
+            },
+            "layout": {
+              "type": "columns",
+              "columns": [
+                {
+                  "title": "输入",
+                  "width": "1.5fr",
+                  "fields": [
+                    {
+                      "key": "text",
+                      "label": "文本",
+                      "type": "textarea",
+                      "placeholder": "输入要处理的文本（可直接粘贴，或拖拽文本文件到此处）",
+                      "grow": true,
+                      "rows": 8,
+                      "dropFile": true
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "label": "统计文本",
+                      "method": "text.stats",
+                      "variant": "primary",
+                      "row": "run"
+                    },
+                    {
+                      "label": "反转文本",
+                      "method": "text.reverse",
+                      "row": "run"
+                    },
+                    {
+                      "label": "清空",
+                      "method": "text.clear",
+                      "row": "run"
+                    }
+                  ]
+                },
+                {
+                  "title": "结果",
+                  "width": "1.3fr",
+                  "fields": [
+                    {
+                      "key": "result",
+                      "label": "输出",
+                      "type": "textarea",
+                      "placeholder": "处理结果（统计信息或反转后的文本）",
+                      "grow": true,
+                      "rows": 8,
+                      "readonly": true
+                    },
+                    {
+                      "type": "hint",
+                      "text": "JS 后端在宿主内嵌 goja 引擎中运行，无需安装 Python；调用超过清单 timeoutSecs 会被中断并重置运行时。脚本只能通过 tl SDK 访问已授权能力，不暴露文件系统与网络。"
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "label": "复制结果",
+                      "method": "result.copy",
+                      "row": "out",
+                      "disabledWhen": {
+                        "key": "result",
+                        "empty": true
+                      }
+                    }
+                  ]
+                },
+                {
+                  "title": "便签（storage）",
+                  "width": "1fr",
+                  "lists": [
+                    {
+                      "stateKey": "notes",
+                      "selectKey": "selectedNote",
+                      "titleField": "name",
+                      "subtitleField": "updatedAt",
+                      "tagField": "lengthLabel",
+                      "emptyText": "暂无便签",
+                      "loadMethod": "notes.list",
+                      "itemAction": {
+                        "label": "读取",
+                        "method": "notes.load"
+                      }
+                    }
+                  ],
+                  "actions": [
+                    {
+                      "label": "保存便签",
+                      "method": "notes.save",
+                      "variant": "primary",
+                      "row": "n1",
+                      "prompt": {
+                        "title": "保存为便签",
+                        "placeholder": "输入便签名称（同名覆盖）",
+                        "defaultFromSelected": true
+                      }
+                    },
+                    {
+                      "label": "读取便签",
+                      "method": "notes.load",
+                      "row": "n1",
+                      "disabledWhen": {
+                        "key": "selectedNote",
+                        "empty": true
+                      }
+                    },
+                    {
+                      "label": "删除便签",
+                      "method": "notes.delete",
+                      "row": "n1",
+                      "confirm": "确定删除选中的便签？此操作不可撤销。",
+                      "disabledWhen": {
+                        "key": "selectedNote",
+                        "empty": true
+                      }
+                    },
+                    {
+                      "label": "刷新列表",
+                      "method": "notes.list",
+                      "row": "n2"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}

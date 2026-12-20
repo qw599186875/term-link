@@ -26,7 +26,7 @@ type PluginPermissionInfo struct {
 type PluginBackend struct {
 	// Type 后端类型: exec=可执行文件 | script=脚本(由宿主对应运行时执行)。
 	Type string `json:"type"`
-	// Runtime 脚本运行时, 仅 Type=script 时有效; 当前支持 python。
+	// Runtime 脚本运行时, 仅 Type=script 时有效; 支持 python(本机 Python 3)与 js(内嵌 goja JavaScript 引擎)。
 	Runtime string `json:"runtime,omitempty"`
 	// Entry 相对插件目录的入口文件(禁止绝对路径与 .. 越界)。
 	Entry string `json:"entry"`

@@ -4177,7 +4177,7 @@ export class PluginBackend {
     "type": string;
 
     /**
-     * Runtime 脚本运行时, 仅 Type=script 时有效; 当前支持 python。
+     * Runtime 脚本运行时, 仅 Type=script 时有效; 支持 python(本机 Python 3)与 js(内嵌 goja JavaScript 引擎)。
      */
     "runtime"?: string;
 

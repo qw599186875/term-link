@@ -76,6 +76,7 @@ type pluginProcess struct {
 	granted map[string]bool
 
 	cmd     *exec.Cmd
+	js      *jsRuntime // 内嵌 JS 后端运行时(非空时忽略 cmd/管道, 不启动外部进程)
 	stdinW  *os.File
 	stdoutR *os.File
 	stderrR *os.File
@@ -127,16 +128,19 @@ func newPluginProcess(
 	return p
 }
 
-// pid 返回进程 PID(未启动时为 0)。
+// pid 返回进程 PID(未启动或内嵌 JS 运行时返回 0)。
 func (p *pluginProcess) pid() int {
-	if p.cmd == nil || p.cmd.Process == nil {
+	if p.js != nil || p.cmd == nil || p.cmd.Process == nil {
 		return 0
 	}
 	return p.cmd.Process.Pid
 }
 
-// alive 判断进程是否仍在运行。
+// alive 判断后端是否仍在运行(外部进程或内嵌 JS 运行时)。
 func (p *pluginProcess) alive() bool {
+	if p.js != nil {
+		return !p.exited.Load()
+	}
 	return !p.exited.Load() && p.cmd != nil && p.cmd.Process != nil
 }
 
@@ -341,6 +345,10 @@ func (p *pluginProcess) terminate() {
 	if p == nil {
 		return
 	}
+	if p.js != nil {
+		p.terminateJS()
+		return
+	}
 	p.stopping.Store(true)
 	killPluginTree(p.cmd)
 	select {
@@ -366,6 +374,9 @@ func (p *pluginProcess) call(ctx context.Context, method string, params map[stri
 
 	if !p.alive() {
 		return model.PluginCallResult{}, p.exitErr()
+	}
+	if p.js != nil {
+		return p.callJS(ctx, method, params)
 	}
 	id := p.nextID.Add(1)
 	ch := make(chan rpcReply, 1)

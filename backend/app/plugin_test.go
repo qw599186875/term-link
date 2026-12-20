@@ -317,3 +317,51 @@ func TestPluginWebPanelBindings(t *testing.T) {
 		t.Fatalf("schema 面板获取 WebURL 应报错: %v", err)
 	}
 }
+
+/** ---------- 内嵌 JS 后端(不依赖 Python) ---------- */
+
+func TestPluginJSDemoBinding(t *testing.T) {
+	// 本用例不调用 requirePythonApp: JS 后端由内嵌 goja 引擎运行, 不依赖本机 Python。
+	a, _ := newPluginApp(t)
+	jsID := "com.termlink.jsdemo"
+
+	list, err := a.PluginList()
+	if err != nil {
+		t.Fatalf("PluginList: %v", err)
+	}
+	found := false
+	for _, p := range list {
+		if p.ID == jsID {
+			found = true
+			if !p.Builtin || !p.Approved || !p.Enabled || p.Backend.Runtime != "js" {
+				t.Fatalf("内置 JS 示例插件状态异常: %+v", p)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("内置 JS 示例插件未出现在列表: %+v", list)
+	}
+
+	info, err := a.PluginPanelGet(jsID, "main")
+	if err != nil || info.Panel.Title == "" {
+		t.Fatalf("PluginPanelGet: info=%+v err=%v", info, err)
+	}
+
+	// 通过 App 绑定调用内置 JS 插件方法
+	res, err := a.PluginCall(jsID, "text.stats", map[string]any{
+		"state": map[string]any{"text": "abc"},
+	})
+	if err != nil || !res.OK {
+		t.Fatalf("PluginCall(text.stats): res=%+v err=%v", res, err)
+	}
+	out, _ := res.State["result"].(string)
+	if !strings.Contains(out, "字符数（含空白）：3") || !strings.Contains(out, "英文/数字单词数：1") {
+		t.Fatalf("text.stats 结果异常: %q", out)
+	}
+
+	// 日志应包含 [js] 前缀的脚本输出
+	logs, err := a.PluginLogs(jsID, 100)
+	if err != nil || !strings.Contains(logs, "[js] js-demo 后端已加载") {
+		t.Fatalf("PluginLogs 缺少 JS 输出: err=%v logs=%q", err, logs)
+	}
+}
