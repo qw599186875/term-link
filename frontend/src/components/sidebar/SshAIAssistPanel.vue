@@ -115,6 +115,11 @@ function ensureTaskModel(t: SshAiTask) {
   const models = new Set<string>()
   for (const m of p.models || []) if (m) models.add(m)
   if (p.model) models.add(p.model)
+  // 本地 Agent CLI: 允许空模型(使用 CLI 默认模型); 配置了候选模型时按列表校正。
+  if (p.kind === 'cli' && models.size === 0) {
+    t.model = ''
+    return
+  }
   if (!t.model) {
     t.model = p.model || [...models][0] || ''
   } else if (models.size && !models.has(t.model)) {
@@ -323,7 +328,8 @@ const modelOptions = computed<ModelOption[]>(() => {
     for (const m of p.models || []) if (m) set.add(m)
     if (p.model) set.add(p.model)
     if (!set.size) {
-      out.push({ label: `${p.name}（未设置模型）`, value: `${p.id}::`, providerId: p.id, model: '' })
+      const label = p.kind === 'cli' ? `${p.name}（CLI 默认模型）` : `${p.name}（未设置模型）`
+      out.push({ label, value: `${p.id}::`, providerId: p.id, model: '' })
     }
     for (const m of set) {
       // 配置多个 Provider 时在选项里带上名称, 避免同名模型混淆。
@@ -609,7 +615,7 @@ async function send() {
     message.warning('请选择可用的 AI Provider')
     return
   }
-  if (!t.model) {
+  if (!t.model && providers.value.find((p) => p.id === t.providerId)?.kind !== 'cli') {
     message.warning('当前 Provider 未配置模型，请先在 设置 → AI 助手 中填写默认模型')
     return
   }

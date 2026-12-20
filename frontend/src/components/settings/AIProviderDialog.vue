@@ -48,6 +48,11 @@ interface FormState {
   supportsReasoning: boolean
   contextLength: number
   isDefault: boolean
+  // 本地 Agent CLI(kind=cli)配置
+  cliAdapter: string
+  cliCommand: string
+  cliArgsText: string
+  cliWorkDir: string
 }
 
 function emptyForm(): FormState {
@@ -66,7 +71,11 @@ function emptyForm(): FormState {
     supportsTools: false,
     supportsReasoning: false,
     contextLength: 0,
-    isDefault: false
+    isDefault: false,
+    cliAdapter: '',
+    cliCommand: '',
+    cliArgsText: '',
+    cliWorkDir: ''
   }
 }
 
@@ -77,6 +86,35 @@ const allModels = ref<string[]>([])
 const selected = computed(() => providers.value.find((p) => p.id === form.id))
 const presetOptions = computed(() => presets.value.map((p) => ({label: p.name, value: p.id})))
 const currentPreset = computed(() => presets.value.find((p) => p.id === form.preset))
+/** 当前是否为本地 Agent CLI 类型。 */
+const isCli = computed(() => form.kind === 'cli')
+/** 当前适配器对应的预设(用于提示默认参数与安装说明)。 */
+const currentCliPreset = computed(() =>
+  presets.value.find((p) => p.kind === 'cli' && p.cliAdapter === form.cliAdapter)
+)
+const cliCommandPlaceholder = computed(() => {
+  const p = currentCliPreset.value
+  if (p?.command) return `留空自动探测（${p.command} 等）`
+  return '自定义适配器必填，如 codebuddy 或完整路径'
+})
+const cliArgsPlaceholder = computed(() => {
+  const args = currentCliPreset.value?.args
+  if (args?.length) return `留空使用默认参数：${JSON.stringify(args)}`
+  return '留空则经标准输入传入提问；如 ["-p", "{prompt}"]'
+})
+const cliHint = computed(() => currentPreset.value?.hint || currentCliPreset.value?.hint || '')
+/** 参数模板文本解析为 JSON 字符串数组; 空文本返回 [], 非法返回 null。 */
+function parseCliArgs(text: string): string[] | null {
+  const raw = (text || '').trim()
+  if (!raw) return []
+  try {
+    const arr = JSON.parse(raw)
+    if (!Array.isArray(arr) || arr.some((x) => typeof x !== 'string')) return null
+    return arr as string[]
+  } catch {
+    return null
+  }
+}
 const modelOptions = computed(() => {
   const set = new Set<string>()
   for (const m of allModels.value) if (m) set.add(m)
@@ -132,7 +170,11 @@ function loadIntoForm(p: model.AIProvider) {
     supportsTools: !!p.supportsTools,
     supportsReasoning: !!p.supportsReasoning,
     contextLength: p.contextLength || 0,
-    isDefault: !!p.isDefault
+    isDefault: !!p.isDefault,
+    cliAdapter: p.cliAdapter || '',
+    cliCommand: p.cliCommand || '',
+    cliArgsText: p.cliArgs && p.cliArgs.length ? JSON.stringify(p.cliArgs) : '',
+    cliWorkDir: p.cliWorkDir || ''
   })
   const preset = presets.value.find((x) => x.id === form.preset)
   allModels.value = preset?.models ? [...preset.models] : []
@@ -157,13 +199,32 @@ function onPresetChange(id: string) {
   if (!p) return
   form.preset = id
   form.kind = p.kind || 'openai'
-  // 仅当原 URL 为空或与旧预设一致时才覆盖, 避免冲掉用户手改的地址。
-  form.baseUrl = p.baseUrl || form.baseUrl
   const models = [...(p.models || [])]
-  form.models = models
-  allModels.value = [...models]
-  if (!form.model || !models.includes(form.model)) {
-    form.model = models[0] || form.model
+  if (p.kind === 'cli') {
+    // 本地 Agent CLI 预设: 填适配器, 清空 HTTP 配置; 参数模板留空 = 用适配器默认。
+    form.cliAdapter = p.cliAdapter || ''
+    form.cliCommand = ''
+    form.cliArgsText = ''
+    form.cliWorkDir = ''
+    form.baseUrl = ''
+    form.apiKey = ''
+    form.proxyUrl = ''
+    form.headersText = ''
+    form.models = models
+    form.model = models[0] || ''
+    allModels.value = [...models]
+  } else {
+    form.cliAdapter = ''
+    form.cliCommand = ''
+    form.cliArgsText = ''
+    form.cliWorkDir = ''
+    // 仅当原 URL 为空或与旧预设一致时才覆盖, 避免冲掉用户手改的地址。
+    form.baseUrl = p.baseUrl || form.baseUrl
+    form.models = models
+    allModels.value = [...models]
+    if (!form.model || !models.includes(form.model)) {
+      form.model = models[0] || form.model
+    }
   }
   if (!form.name || presets.value.some((x) => x.name === form.name)) {
     form.name = p.name
@@ -215,9 +276,28 @@ async function save() {
     message.warning('请填写 Provider 名称')
     return
   }
-  if (!form.baseUrl.trim()) {
+  if (!isCli.value && !form.baseUrl.trim()) {
     message.warning('请填写 Base URL')
     return
+  }
+  let cliArgs: string[] = []
+  if (isCli.value) {
+    if (!form.cliAdapter) {
+      message.warning('请选择本地 Agent 适配器（可重新选择上方预设）')
+      return
+    }
+    if (form.cliAdapter === 'custom' && !form.cliCommand.trim()) {
+      message.warning('自定义本地 Agent 需要填写可执行命令')
+      return
+    }
+    if (form.cliArgsText.trim()) {
+      const parsed = parseCliArgs(form.cliArgsText)
+      if (!parsed) {
+        message.warning('参数模板需为 JSON 字符串数组，例如 ["-p","{prompt}"]')
+        return
+      }
+      cliArgs = parsed
+    }
   }
   saving.value = true
   try {
@@ -226,17 +306,21 @@ async function save() {
       name: form.name.trim(),
       preset: form.preset,
       kind: form.kind || 'openai',
-      baseUrl: form.baseUrl.trim(),
-      apiKey: form.apiKey.trim(),
-      models: form.models,
-      model: form.model.trim(),
+      baseUrl: isCli.value ? '' : form.baseUrl.trim(),
+      apiKey: isCli.value ? '' : form.apiKey.trim(),
+      models: form.models || [],
+      model: (form.model || '').trim(),
       timeoutSecs: form.timeoutSecs || 0,
-      proxyUrl: form.proxyUrl.trim(),
-      headers: parseHeaders(form.headersText),
-      supportsTools: form.supportsTools,
-      supportsReasoning: form.supportsReasoning,
+      proxyUrl: isCli.value ? '' : form.proxyUrl.trim(),
+      headers: isCli.value ? {} : parseHeaders(form.headersText),
+      supportsTools: isCli.value ? false : form.supportsTools,
+      supportsReasoning: isCli.value ? false : form.supportsReasoning,
       contextLength: form.contextLength || 0,
-      isDefault: form.isDefault
+      isDefault: form.isDefault,
+      cliAdapter: isCli.value ? form.cliAdapter : '',
+      cliCommand: isCli.value ? form.cliCommand.trim() : '',
+      cliArgs: isCli.value ? cliArgs : [],
+      cliWorkDir: isCli.value ? form.cliWorkDir.trim() : ''
     })
     const saved = await AIProviderSave(payload)
     message.success('AI Provider 已保存')
@@ -349,7 +433,7 @@ function closeConfirm() {
               <span v-if="p.isDefault" class="shrink-0 rounded bg-primary/15 px-1 text-[10px] text-primary">默认</span>
             </div>
             <div class="mt-0.5 truncate text-[10px] text-text-dim">
-              {{ p.model || '未设置模型' }} · {{ presetName(p.preset) }}
+              {{ p.model || (p.kind === 'cli' ? 'CLI 默认模型' : '未设置模型') }} · {{ presetName(p.preset) }}
             </div>
           </button>
           <div v-if="!providers.length && !loading" class="py-6 text-center text-[11px] text-text-dim">
@@ -379,46 +463,85 @@ function closeConfirm() {
             </div>
           </div>
 
-          <div>
-            <div class="mb-1 text-[11px] text-text-dim">Base URL</div>
-            <NInput v-model:value="form.baseUrl" size="small" placeholder="如 https://api.deepseek.com/v1"/>
-            <div v-if="currentPreset?.hint" class="mt-0.5 text-[10px] text-warn">{{ currentPreset.hint }}</div>
-          </div>
-
-          <div>
-            <div class="mb-1 text-[11px] text-text-dim">API Key</div>
-            <NInput
-              v-model:value="form.apiKey"
-              size="small"
-              type="password"
-              show-password-on="click"
-              :placeholder="keyPlaceholder"
-            />
-            <div class="mt-0.5 text-[10px] text-text-dim">
-              密钥加密保存在数据目录，界面不回显明文；编辑时留空表示保持原密钥不变。
-            </div>
-          </div>
-
-          <div class="grid grid-cols-[1fr_auto] items-end gap-2">
+          <!-- 本地 Agent CLI（kind=cli）专属配置 -->
+          <template v-if="isCli">
             <div>
-              <div class="mb-1 text-[11px] text-text-dim">默认模型</div>
+              <div class="mb-1 text-[11px] text-text-dim">可执行命令（留空按适配器自动探测 PATH）</div>
+              <NInput v-model:value="form.cliCommand" size="small" :placeholder="cliCommandPlaceholder"/>
+              <div v-if="cliHint" class="mt-0.5 text-[10px] text-warn">{{ cliHint }}</div>
+              <div class="mt-0.5 text-[10px] text-text-dim">
+                以无头单次模式调用本机已登录的 Agent，并禁用其自带工具；远程命令仍由 NextTerm 工具循环执行，沿用建议/标准模式、写操作脚本卡片与危险确认。
+              </div>
+            </div>
+
+            <div>
+              <div class="mb-1 text-[11px] text-text-dim">参数模板（JSON 字符串数组，留空使用适配器默认）</div>
+              <NInput
+                v-model:value="form.cliArgsText"
+                type="textarea"
+                size="small"
+                :autosize="{minRows: 2, maxRows: 4}"
+                :placeholder="cliArgsPlaceholder"
+              />
+              <div class="mt-0.5 text-[10px] text-text-dim">
+                占位符：{prompt} 提问、{model} 模型（模型为空时自动省略该参数及前一个选项）、{systemFile} 系统提示词临时文件；模板不含 {prompt} 时提问经标准输入传入。
+              </div>
+            </div>
+          </template>
+
+          <!-- HTTP API Provider 配置 -->
+          <template v-else>
+            <div>
+              <div class="mb-1 text-[11px] text-text-dim">Base URL</div>
+              <NInput v-model:value="form.baseUrl" size="small" placeholder="如 https://api.deepseek.com/v1"/>
+              <div v-if="currentPreset?.hint" class="mt-0.5 text-[10px] text-warn">{{ currentPreset.hint }}</div>
+            </div>
+
+            <div>
+              <div class="mb-1 text-[11px] text-text-dim">API Key</div>
+              <NInput
+                v-model:value="form.apiKey"
+                size="small"
+                type="password"
+                show-password-on="click"
+                :placeholder="keyPlaceholder"
+              />
+              <div class="mt-0.5 text-[10px] text-text-dim">
+                密钥加密保存在数据目录，界面不回显明文；编辑时留空表示保持原密钥不变。
+              </div>
+            </div>
+          </template>
+
+          <div :class="isCli ? '' : 'grid grid-cols-[1fr_auto] items-end gap-2'">
+            <div>
+              <div class="mb-1 text-[11px] text-text-dim">默认模型{{ isCli ? '（可留空，使用 CLI 默认模型）' : '' }}</div>
               <NSelect
                 v-model:value="form.model"
                 size="small"
                 filterable
                 tag
+                clearable
                 :options="modelOptions"
                 placeholder="选择或直接输入模型名"
               />
             </div>
-            <NButton size="small" secondary :loading="fetching" title="用已保存的配置拉取可用模型列表" @click="fetchModels">
+            <NButton
+              v-if="!isCli"
+              size="small"
+              secondary
+              :loading="fetching"
+              title="用已保存的配置拉取可用模型列表"
+              @click="fetchModels"
+            >
               <template #icon><RefreshCw :size="12"/></template>
               拉取模型
             </NButton>
           </div>
 
           <div>
-            <div class="mb-1 text-[11px] text-text-dim">模型列表（可多选/手动输入，保存后可在 SQL 助手中选择）</div>
+            <div class="mb-1 text-[11px] text-text-dim">
+              模型列表（可多选/手动输入{{ isCli ? '；本地 Agent 不支持拉取，留空表示用 CLI 默认模型' : '，保存后可在 SQL 助手中选择' }}）
+            </div>
             <NSelect
               v-model:value="form.models"
               size="small"
@@ -431,6 +554,10 @@ function closeConfirm() {
           </div>
 
           <div class="grid grid-cols-2 gap-2">
+            <div v-if="isCli">
+              <div class="mb-1 text-[11px] text-text-dim">工作目录（可选）</div>
+              <NInput v-model:value="form.cliWorkDir" size="small" placeholder="留空每次调用使用独立临时空目录"/>
+            </div>
             <div>
               <div class="mb-1 text-[11px] text-text-dim">超时（秒）</div>
               <NInputNumber
@@ -443,47 +570,49 @@ function closeConfirm() {
                 style="width: 100%"
               />
             </div>
-            <div>
+            <div v-if="!isCli">
               <div class="mb-1 text-[11px] text-text-dim">出站代理（可选）</div>
               <NInput v-model:value="form.proxyUrl" size="small" placeholder="http:// 或 socks5://，留空直连"/>
             </div>
           </div>
 
-          <div>
-            <div class="mb-1 text-[11px] text-text-dim">自定义请求头（可选，每行 Key: Value）</div>
-            <NInput
-              v-model:value="form.headersText"
-              type="textarea"
-              size="small"
-              :autosize="{minRows: 2, maxRows: 4}"
-              placeholder="如 X-Custom-Header: value"
-            />
-          </div>
-
-          <div class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5">
-            <div class="mb-1 text-[11px] text-text-sub">能力标记（用于后续 Agent/工具调用与界面提示）</div>
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-              <label class="flex items-center gap-1.5 text-[11px] text-text-sub">
-                <NSwitch v-model:value="form.supportsTools" size="small"/>
-                支持工具调用
-              </label>
-              <label class="flex items-center gap-1.5 text-[11px] text-text-sub">
-                <NSwitch v-model:value="form.supportsReasoning" size="small"/>
-                推理模型
-              </label>
-              <label class="flex items-center gap-1.5 text-[11px] text-text-sub">
-                上下文长度
-                <NInputNumber
-                  v-model:value="form.contextLength"
-                  size="small"
-                  :min="0"
-                  :show-button="false"
-                  placeholder="如 128000"
-                  style="width: 110px"
-                />
-              </label>
+          <template v-if="!isCli">
+            <div>
+              <div class="mb-1 text-[11px] text-text-dim">自定义请求头（可选，每行 Key: Value）</div>
+              <NInput
+                v-model:value="form.headersText"
+                type="textarea"
+                size="small"
+                :autosize="{minRows: 2, maxRows: 4}"
+                placeholder="如 X-Custom-Header: value"
+              />
             </div>
-          </div>
+
+            <div class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5">
+              <div class="mb-1 text-[11px] text-text-sub">能力标记（用于后续 Agent/工具调用与界面提示）</div>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <label class="flex items-center gap-1.5 text-[11px] text-text-sub">
+                  <NSwitch v-model:value="form.supportsTools" size="small"/>
+                  支持工具调用
+                </label>
+                <label class="flex items-center gap-1.5 text-[11px] text-text-sub">
+                  <NSwitch v-model:value="form.supportsReasoning" size="small"/>
+                  推理模型
+                </label>
+                <label class="flex items-center gap-1.5 text-[11px] text-text-sub">
+                  上下文长度
+                  <NInputNumber
+                    v-model:value="form.contextLength"
+                    size="small"
+                    :min="0"
+                    :show-button="false"
+                    placeholder="如 128000"
+                    style="width: 110px"
+                  />
+                </label>
+              </div>
+            </div>
+          </template>
 
           <label class="flex items-center gap-2 text-[11px] text-text-sub">
             <NSwitch v-model:value="form.isDefault" size="small"/>

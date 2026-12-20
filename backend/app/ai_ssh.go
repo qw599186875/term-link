@@ -165,14 +165,10 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	if m := strings.TrimSpace(req.Model); m != "" {
 		p.Model = m
 	}
-	if strings.TrimSpace(p.Model) == "" {
+	if p.Kind != model.AIKindCLI && strings.TrimSpace(p.Model) == "" {
 		return model.AISshResult{}, errors.New("该 AI Provider 未配置默认模型，请先在 设置 → AI 助手 中填写")
 	}
-	apiKey, err := a.decryptAIKey(p)
-	if err != nil {
-		return model.AISshResult{}, err
-	}
-	client, err := aix.NewClient(p, apiKey)
+	client, err := a.newAIChatClient(p)
 	if err != nil {
 		return model.AISshResult{}, err
 	}
@@ -272,11 +268,7 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 	if m := strings.TrimSpace(pending.model); m != "" {
 		p.Model = m
 	}
-	apiKey, err := a.decryptAIKey(p)
-	if err != nil {
-		return model.AISshResult{}, err
-	}
-	client, err := aix.NewClient(p, apiKey)
+	client, err := a.newAIChatClient(p)
 	if err != nil {
 		return model.AISshResult{}, err
 	}
@@ -406,7 +398,7 @@ func plainSSHChatMessages(msgs []aix.ChatMessage) []aix.ChatMessage {
 }
 
 // runSSHSuggest 建议模式(无可用 SSH 连接时): 单次模型调用, 提取 shell 命令并标注风险, 不执行任何命令。
-func (a *App) runSSHSuggest(ctx context.Context, conv *sshAIConversation, client *aix.Client, p model.AIProvider) (model.AISshResult, error) {
+func (a *App) runSSHSuggest(ctx context.Context, conv *sshAIConversation, client aix.ChatClient, p model.AIProvider) (model.AISshResult, error) {
 	chatCtx, cancel := context.WithTimeout(ctx, providerTimeout(p))
 	defer cancel()
 	resp, err := client.Chat(chatCtx, aix.ChatRequest{Model: p.Model, Messages: plainSSHChatMessages(conv.messages)})
@@ -443,7 +435,7 @@ func (a *App) runSSHSuggest(ctx context.Context, conv *sshAIConversation, client
 func (a *App) runSSHAgent(
 	ctx context.Context,
 	conv *sshAIConversation,
-	client *aix.Client,
+	client aix.ChatClient,
 	p model.AIProvider,
 	connID, mode string,
 	maxSteps int,

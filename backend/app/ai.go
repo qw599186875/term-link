@@ -44,17 +44,49 @@ func (a *App) AIProviderSave(item model.AIProvider) (model.AIProvider, error) {
 	if item.Kind == "" {
 		item.Kind = model.AIKindOpenAI
 	}
-	if item.Kind != model.AIKindOpenAI && item.Kind != model.AIKindAzure {
+	if item.Kind != model.AIKindOpenAI && item.Kind != model.AIKindAzure && item.Kind != model.AIKindCLI {
 		return model.AIProvider{}, fmt.Errorf("不支持的 Provider 类型: %s", item.Kind)
 	}
 	if item.Name == "" {
 		return model.AIProvider{}, errors.New("请填写 Provider 名称")
 	}
-	if item.BaseURL == "" {
-		return model.AIProvider{}, errors.New("请填写 Base URL")
-	}
-	if !strings.HasPrefix(item.BaseURL, "http://") && !strings.HasPrefix(item.BaseURL, "https://") {
-		return model.AIProvider{}, errors.New("Base URL 需以 http:// 或 https:// 开头")
+	if item.Kind == model.AIKindCLI {
+		// 本地 Agent CLI: 不要求 Base URL/API Key; 校验适配器与命令, 并清空不再使用的 HTTP 配置。
+		item.CLIAdapter = strings.TrimSpace(item.CLIAdapter)
+		if item.CLIAdapter == "" {
+			item.CLIAdapter = aix.CLIAdapterCustom
+		}
+		if _, ok := aix.CLIAdapterByID(item.CLIAdapter); !ok {
+			return model.AIProvider{}, fmt.Errorf("不支持的本地 Agent 适配器: %s", item.CLIAdapter)
+		}
+		item.CLICommand = strings.TrimSpace(item.CLICommand)
+		item.CLIWorkDir = strings.TrimSpace(item.CLIWorkDir)
+		if item.CLIAdapter == aix.CLIAdapterCustom && item.CLICommand == "" {
+			return model.AIProvider{}, errors.New("自定义本地 Agent 需要填写可执行命令")
+		}
+		if len(item.CLIArgs) > 32 {
+			return model.AIProvider{}, errors.New("本地 Agent 参数模板项过多（最多 32 项）")
+		}
+		for _, arg := range item.CLIArgs {
+			if len(arg) > 4000 {
+				return model.AIProvider{}, errors.New("本地 Agent 参数模板单项过长")
+			}
+		}
+		item.BaseURL = ""
+		item.ProxyURL = ""
+		item.Headers = nil
+	} else {
+		if item.BaseURL == "" {
+			return model.AIProvider{}, errors.New("请填写 Base URL")
+		}
+		if !strings.HasPrefix(item.BaseURL, "http://") && !strings.HasPrefix(item.BaseURL, "https://") {
+			return model.AIProvider{}, errors.New("Base URL 需以 http:// 或 https:// 开头")
+		}
+		// 切回 HTTP Provider 时清空本地 Agent 专用字段, 避免残留。
+		item.CLIAdapter = ""
+		item.CLICommand = ""
+		item.CLIArgs = nil
+		item.CLIWorkDir = ""
 	}
 	// 清理模型列表: 去空去重, 保持原顺序。
 	item.Models = cleanModels(item.Models)
@@ -80,6 +112,10 @@ func (a *App) AIProviderSave(item model.AIProvider) (model.AIProvider, error) {
 			return model.AIProvider{}, err
 		}
 		rec.APIKey = enc
+	}
+	if rec.Kind == model.AIKindCLI {
+		// 本地 Agent 复用 CLI 自身登录态, 不需要也不保留 API Key。
+		rec.APIKey = ""
 	}
 	rec.HasKey = false
 	rec.KeyMasked = ""
@@ -123,6 +159,16 @@ func (a *App) AIProviderTest(id string) model.AITestResult {
 	if !ok {
 		return model.AITestResult{OK: false, Message: "AI Provider 不存在"}
 	}
+	if p.Kind == model.AIKindCLI {
+		// 本地 Agent: 探测可执行命令并运行 --version。
+		start := time.Now()
+		msg, err := aix.TestCLIProvider(p)
+		latency := time.Since(start).Milliseconds()
+		if err != nil {
+			return model.AITestResult{OK: false, Message: err.Error(), LatencyMs: latency}
+		}
+		return model.AITestResult{OK: true, Message: msg, LatencyMs: latency}
+	}
 	key, err := a.decryptAIKey(p)
 	if err != nil {
 		return model.AITestResult{OK: false, Message: err.Error()}
@@ -151,6 +197,9 @@ func (a *App) AIProviderFetchModels(id string) model.AITestResult {
 	p, ok := a.store.AIProviderByID(id)
 	if !ok {
 		return model.AITestResult{OK: false, Message: "AI Provider 不存在"}
+	}
+	if p.Kind == model.AIKindCLI {
+		return model.AITestResult{OK: false, Message: "本地 Agent 的模型由 CLI 自身管理，无需拉取；可手动填写模型名，留空使用 CLI 默认模型"}
 	}
 	key, err := a.decryptAIKey(p)
 	if err != nil {
@@ -200,15 +249,11 @@ func (a *App) AISqlAssist(req model.AISqlAssistRequest) (model.AISqlAssistResult
 	if err != nil {
 		return model.AISqlAssistResult{}, err
 	}
-	key, err := a.decryptAIKey(p)
+	client, err := a.newAIChatClient(p)
 	if err != nil {
 		return model.AISqlAssistResult{}, err
 	}
-	client, err := aix.NewClient(p, key)
-	if err != nil {
-		return model.AISqlAssistResult{}, err
-	}
-	if strings.TrimSpace(p.Model) == "" {
+	if p.Kind != model.AIKindCLI && strings.TrimSpace(p.Model) == "" {
 		return model.AISqlAssistResult{}, errors.New("该 AI Provider 未配置默认模型，请先在 设置 → AI 助手 中填写")
 	}
 
@@ -257,6 +302,19 @@ func (a *App) AISqlAssist(req model.AISqlAssistRequest) (model.AISqlAssistResult
 }
 
 // ---- 内部辅助 ----
+
+// newAIChatClient 按 Provider 类型构造统一对话客户端:
+// 本地 Agent CLI(kind=cli)走 CLI 无头调用, 其余走 OpenAI 兼容/Azure HTTP 客户端。
+func (a *App) newAIChatClient(p model.AIProvider) (aix.ChatClient, error) {
+	if p.Kind == model.AIKindCLI {
+		return aix.NewCLIClient(p)
+	}
+	apiKey, err := a.decryptAIKey(p)
+	if err != nil {
+		return nil, err
+	}
+	return aix.NewClient(p, apiKey)
+}
 
 // encryptAIKey 加密 API Key。已启用主密码但锁定时拒绝保存, 避免明文落盘。
 func (a *App) encryptAIKey(plain string) (string, error) {

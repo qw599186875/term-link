@@ -7,8 +7,9 @@ import "termlink/backend/model"
 
 // Presets 返回内置厂商预设列表。
 // 模型列表为常见推荐值, 实际可用模型以「拉取模型列表」为准, 也支持手填。
+// 末尾追加本地 AI Agent CLI 预设(kind=cli), 每个适配器对应一条预设。
 func Presets() []model.AIProviderPreset {
-	return []model.AIProviderPreset{
+	out := []model.AIProviderPreset{
 		{
 			ID:      "deepseek",
 			Name:    "DeepSeek",
@@ -95,10 +96,10 @@ func Presets() []model.AIProviderPreset {
 			Models:  []string{"gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"},
 		},
 		{
-			ID:      "azure",
-			Name:    "Azure OpenAI",
-			Kind:    model.AIKindAzure,
-			Hint:    "Base URL 填 https://<resource>.openai.azure.com, 模型填部署名(deployment)",
+			ID:   "azure",
+			Name: "Azure OpenAI",
+			Kind: model.AIKindAzure,
+			Hint: "Base URL 填 https://<resource>.openai.azure.com, 模型填部署名(deployment)",
 		},
 		{
 			ID:      "ollama",
@@ -123,6 +124,23 @@ func Presets() []model.AIProviderPreset {
 			BaseURL: "",
 		},
 	}
+	// 本地 AI Agent CLI 预设(国产 Agent): 选预设自动填 kind=cli 与适配器/默认参数。
+	for _, a := range CLIAdapters() {
+		cmd := ""
+		if len(a.Commands) > 0 {
+			cmd = a.Commands[0]
+		}
+		out = append(out, model.AIProviderPreset{
+			ID:         "cli-" + a.ID,
+			Name:       a.Name + "（本地 Agent）",
+			Kind:       model.AIKindCLI,
+			CLIAdapter: a.ID,
+			Command:    cmd,
+			Args:       a.Args,
+			Hint:       a.Install,
+		})
+	}
+	return out
 }
 
 // PresetByID 按 id 查找预设, 未命中返回 false。

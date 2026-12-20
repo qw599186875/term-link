@@ -7,6 +7,9 @@ package model
 const (
 	AIKindOpenAI = "openai" // OpenAI 兼容接口(含国内厂商兼容模式与本地 Ollama/LM Studio)
 	AIKindAzure  = "azure"  // Azure OpenAI(deployment + api-version + api-key 头)
+	// AIKindCLI 本地 AI Agent CLI(无头模式, 复用本机已安装并登录的 Agent, 如 CodeBuddy/Qoder/dsh/豆包等)。
+	// 由 NextTerm 的工具循环驱动: CLI 只作为对话/推理后端, 远程命令仍走 ssh_exec 并受现有安全策略约束。
+	AIKindCLI = "cli"
 )
 
 // SQL 助手动作。
@@ -34,6 +37,18 @@ type AIProvider struct {
 	TimeoutSecs int `json:"timeoutSecs,omitempty"`
 	// ProxyURL 可选出站代理(http/https/socks5)。
 	ProxyURL string `json:"proxyUrl,omitempty"`
+
+	// ---- 本地 AI Agent CLI(kind=cli)专属配置 ----
+	// CLIAdapter 适配器标识: codebuddy/qoder/dsh/doubao/qwen/kimi/zcode/traecli/mcode/step/mimo/codearts/custom。
+	CLIAdapter string `json:"cliAdapter,omitempty"`
+	// CLICommand 可执行命令或完整路径; 留空时按适配器候选命令自动探测 PATH。
+	CLICommand string `json:"cliCommand,omitempty"`
+	// CLIArgs 参数模板(覆盖适配器默认值); 支持占位符 {prompt} 提问、{model} 模型、
+	// {systemFile} 系统提示词临时文件路径; 模板不含 {prompt} 时提问经标准输入传入。
+	CLIArgs []string `json:"cliArgs,omitempty"`
+	// CLIWorkDir 工作目录; 留空时每次调用使用独立临时空目录, 避免 Agent 读取或改动项目文件。
+	CLIWorkDir string `json:"cliWorkDir,omitempty"`
+
 	// 能力标记(用于界面提示与后续 Agent 阶段)。
 	SupportsTools     bool   `json:"supportsTools"`
 	SupportsReasoning bool   `json:"supportsReasoning"`
@@ -52,6 +67,10 @@ type AIProviderPreset struct {
 	Local      bool     `json:"local,omitempty"`      // 本地模型(无需 API Key)
 	AuthHeader string   `json:"authHeader,omitempty"` // 空表示 Authorization: Bearer
 	Hint       string   `json:"hint,omitempty"`       // 配置提示
+	// 本地 Agent CLI 预设字段(kind=cli 时使用)。
+	CLIAdapter string   `json:"cliAdapter,omitempty"` // 适配器标识
+	Command    string   `json:"command,omitempty"`    // 默认探测命令(可留空由适配器自动探测)
+	Args       []string `json:"args,omitempty"`       // 默认参数模板(界面作为占位提示, 不强制保存)
 }
 
 // AITestResult 测试连接/拉取模型的结果。

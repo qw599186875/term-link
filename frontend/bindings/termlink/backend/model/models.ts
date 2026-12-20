@@ -65,6 +65,28 @@ export class AIProvider {
     "proxyUrl"?: string;
 
     /**
+     * ---- 本地 AI Agent CLI(kind=cli)专属配置 ----
+     * CLIAdapter 适配器标识: codebuddy/qoder/dsh/doubao/qwen/kimi/zcode/traecli/mcode/step/mimo/codearts/custom。
+     */
+    "cliAdapter"?: string;
+
+    /**
+     * CLICommand 可执行命令或完整路径; 留空时按适配器候选命令自动探测 PATH。
+     */
+    "cliCommand"?: string;
+
+    /**
+     * CLIArgs 参数模板(覆盖适配器默认值); 支持占位符 {prompt} 提问、{model} 模型、
+     * {systemFile} 系统提示词临时文件路径; 模板不含 {prompt} 时提问经标准输入传入。
+     */
+    "cliArgs"?: string[];
+
+    /**
+     * CLIWorkDir 工作目录; 留空时每次调用使用独立临时空目录, 避免 Agent 读取或改动项目文件。
+     */
+    "cliWorkDir"?: string;
+
+    /**
      * 能力标记(用于界面提示与后续 Agent 阶段)。
      */
     "supportsTools": boolean;
@@ -106,12 +128,16 @@ export class AIProvider {
     static createFrom($$source: any = {}): AIProvider {
         const $$createField8_0 = $$createType0;
         const $$createField10_0 = $$createType1;
+        const $$createField15_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("models" in $$parsedSource) {
             $$parsedSource["models"] = $$createField8_0($$parsedSource["models"]);
         }
         if ("headers" in $$parsedSource) {
             $$parsedSource["headers"] = $$createField10_0($$parsedSource["headers"]);
+        }
+        if ("cliArgs" in $$parsedSource) {
+            $$parsedSource["cliArgs"] = $$createField15_0($$parsedSource["cliArgs"]);
         }
         return new AIProvider($$parsedSource as Partial<AIProvider>);
     }
@@ -142,6 +168,22 @@ export class AIProviderPreset {
      */
     "hint"?: string;
 
+    /**
+     * 本地 Agent CLI 预设字段(kind=cli 时使用)。
+     * 适配器标识
+     */
+    "cliAdapter"?: string;
+
+    /**
+     * 默认探测命令(可留空由适配器自动探测)
+     */
+    "command"?: string;
+
+    /**
+     * 默认参数模板(界面作为占位提示, 不强制保存)
+     */
+    "args"?: string[];
+
     /** Creates a new AIProviderPreset instance. */
     constructor($$source: Partial<AIProviderPreset> = {}) {
         if (!("id" in $$source)) {
@@ -165,9 +207,13 @@ export class AIProviderPreset {
      */
     static createFrom($$source: any = {}): AIProviderPreset {
         const $$createField4_0 = $$createType0;
+        const $$createField10_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("models" in $$parsedSource) {
             $$parsedSource["models"] = $$createField4_0($$parsedSource["models"]);
+        }
+        if ("args" in $$parsedSource) {
+            $$parsedSource["args"] = $$createField10_0($$parsedSource["args"]);
         }
         return new AIProviderPreset($$parsedSource as Partial<AIProviderPreset>);
     }

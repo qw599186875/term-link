@@ -105,6 +105,11 @@ type ChatResponse struct {
 	Usage     model.AIUsage
 }
 
+// ChatClient 统一对话后端接口: HTTP API Provider(*Client)与本地 Agent CLI(*CLIClient)均实现。
+type ChatClient interface {
+	Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error)
+}
+
 // Client 单个 Provider 的 HTTP 客户端。
 type Client struct {
 	provider model.AIProvider

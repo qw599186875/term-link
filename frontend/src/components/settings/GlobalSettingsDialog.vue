@@ -502,13 +502,13 @@ function endDrag() {
               >
                 <span class="font-medium text-text-main">{{ p.name }}</span>
                 <span v-if="p.isDefault" class="rounded bg-primary/15 px-1 text-[10px] text-primary">默认</span>
-                <span class="min-w-0 truncate text-text-dim">{{ p.model || '未设置模型' }}</span>
+                <span class="min-w-0 truncate text-text-dim">{{ p.model || (p.kind === 'cli' ? 'CLI 默认模型' : '未设置模型') }}</span>
                 <span v-if="p.hasKey" class="ml-auto shrink-0 text-[10px] text-text-dim">{{ p.keyMasked }}</span>
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <n-button size="small" type="primary" secondary @click="aiDialogOpen = true">管理 AI Provider…</n-button>
-              <span class="text-[10px] text-text-dim">支持 OpenAI 兼容接口、国内厂商预设与本地 Ollama / LM Studio</span>
+              <span class="text-[10px] text-text-dim">支持 OpenAI 兼容接口、国内厂商预设与本地 Ollama / LM Studio；也支持本地 Agent CLI（CodeBuddy / Qoder / dsh / 豆包等）</span>
             </div>
             <div class="text-[11px] font-semibold text-text-sub">SSH 助手</div>
             <div class="flex flex-wrap items-center gap-2">
@@ -529,6 +529,7 @@ function endDrag() {
               <div>· SSH 标准模式：AI 可直接执行命令；危险命令需二次确认，强制拒绝类命令不可执行。</div>
               <div>· 切换模式或模型不会清空对话；每个 SSH 会话支持创建多个任务，各自保留多轮上下文。</div>
               <div>· API Key 加密保存在数据目录，界面与日志不展示明文。</div>
+              <div>· 本地 Agent CLI（kind=cli）：以无头单次模式调用本机已登录的 Agent，不需要 API Key；禁用其自带工具，远程命令仍走 NextTerm 工具循环与安全策略。</div>
               <div>· 勾选「附带表结构」或附带终端输出时，相应内容会随请求发送给所选服务商，请评估数据敏感度。</div>
             </div>
           </template>
