@@ -9,7 +9,7 @@ import {
 
 type AppSettings = model.AppSettings
 
-export type LeftTab = 'session' | 'command' | 'macro' | 'note' | 'trash'
+export type LeftTab = 'session' | 'command' | 'macro' | 'note' | 'plugin' | 'trash'
 
 const PRESET_BY_ID = new Map(ALL_SKIN_PRESETS.map((s) => [s.id, s]))
 

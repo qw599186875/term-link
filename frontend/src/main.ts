@@ -2,6 +2,7 @@ import {createApp} from 'vue'
 import {createPinia} from 'pinia'
 import App from './App.vue'
 import DetachedEditorRoot from './components/editor/DetachedEditorRoot.vue'
+import PluginWindowRoot from './components/plugin/PluginWindowRoot.vue'
 import './styles/index.css'
 import './styles/markdown.css'
 import {installNativeMenuGuard} from './utils/nativeMenuGuard'
@@ -14,8 +15,14 @@ function isEditorWindow(): boolean {
   return new URLSearchParams(window.location.search).get('editor') === '1'
 }
 
+/** 插件面板独立窗口通过 URL 参数 plugin=1 区分(与编辑窗口同进程多窗口)。 */
+function isPluginWindow(): boolean {
+  return new URLSearchParams(window.location.search).get('plugin') === '1'
+}
+
 function bootstrap() {
-  const app = createApp(isEditorWindow() ? DetachedEditorRoot : App)
+  const root = isEditorWindow() ? DetachedEditorRoot : isPluginWindow() ? PluginWindowRoot : App
+  const app = createApp(root)
   app.use(createPinia())
   app.mount('#app')
 }

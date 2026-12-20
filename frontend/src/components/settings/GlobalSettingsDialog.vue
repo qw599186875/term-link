@@ -6,7 +6,7 @@
  */
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSwitch, useMessage} from 'naive-ui'
-import {Activity, KeyRound, Settings, Sparkles, Terminal} from 'lucide-vue-next'
+import {Activity, KeyRound, Puzzle, Settings, Sparkles, Terminal} from 'lucide-vue-next'
 import {AIProviderList, GetSettings, PickLocalFile, SaveSettings} from '@/bridge'
 import AIProviderDialog from '@/components/settings/AIProviderDialog.vue'
 import {useCredentialStore} from '@/stores/credential'
@@ -26,12 +26,13 @@ const message = useMessage()
 const ui = useUiStore()
 const credentialStore = useCredentialStore()
 
-type TabKey = 'ssh' | 'terminal' | 'monitor' | 'ai'
+type TabKey = 'ssh' | 'terminal' | 'monitor' | 'ai' | 'plugin'
 const tabs: {key: TabKey; label: string; icon: typeof Terminal}[] = [
   {key: 'ssh', label: 'SSH 默认', icon: KeyRound},
   {key: 'terminal', label: '终端', icon: Terminal},
   {key: 'monitor', label: '监控', icon: Activity},
-  {key: 'ai', label: 'AI 助手', icon: Sparkles}
+  {key: 'ai', label: 'AI 助手', icon: Sparkles},
+  {key: 'plugin', label: '插件', icon: Puzzle}
 ]
 const tab = ref<TabKey>('ssh')
 
@@ -78,6 +79,12 @@ const editorMaxMB = computed({
 async function pickEditor() {
   const p = await PickLocalFile('选择编辑器程序')
   if (p && draft.value) draft.value.editorPath = p
+}
+
+/** 选择插件 Python 运行时可执行文件(留空自动探测 python / python3)。 */
+async function pickPluginPython() {
+  const p = await PickLocalFile('选择 Python 可执行文件（python.exe）')
+  if (p && draft.value) draft.value.pluginPythonPath = p
 }
 
 watch(
@@ -131,6 +138,8 @@ async function save() {
   s.sftpEditorMaxBytes = Math.max(1, Math.min(20, Math.round(Number(s.sftpEditorMaxBytes || (5 << 20)) / (1 << 20)))) << 20
   // AI 助手: SSH 助手单次对话最大执行轮次, 默认 30, 范围 1-200。
   s.aiSshMaxSteps = Math.max(1, Math.min(200, Math.round(Number(s.aiSshMaxSteps || 30))))
+  // 插件: Python 路径去首尾空白(留空自动探测)。
+  s.pluginPythonPath = (s.pluginPythonPath || '').trim()
   // 主题 id 非法时回落默认, 避免保存出无法解析的配色。
   if (!TERMINAL_THEMES.some((t) => t.id === s.terminalTheme)) s.terminalTheme = 'termlink'
   // 高亮规则: 去掉空模式; 正则规则先试编译, 非法时阻断保存(避免运行时静默失效)。
@@ -486,7 +495,7 @@ function endDrag() {
           </template>
 
           <!-- AI 助手 -->
-          <template v-else>
+          <template v-else-if="tab === 'ai'">
             <div class="text-[11px] font-semibold text-text-sub">AI Provider</div>
             <div class="space-y-1">
               <div
@@ -531,6 +540,40 @@ function endDrag() {
               <div>· API Key 加密保存在数据目录，界面与日志不展示明文。</div>
               <div>· 本地 Agent CLI（kind=cli）：以无头单次模式调用本机已登录的 Agent，不需要 API Key；禁用其自带工具，远程命令仍走 NextTerm 工具循环与安全策略。</div>
               <div>· 勾选「附带表结构」或附带终端输出时，相应内容会随请求发送给所选服务商，请评估数据敏感度。</div>
+            </div>
+          </template>
+
+          <!-- 插件 -->
+          <template v-else>
+            <div class="text-[11px] font-semibold text-text-sub">插件运行环境</div>
+            <div class="flex flex-col gap-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="w-[88px] shrink-0 text-[11px] text-text-dim">Python 路径</span>
+                <NInput
+                  v-model:value="draft.pluginPythonPath"
+                  size="small"
+                  placeholder="留空自动探测 python / python3"
+                  style="width: 320px"
+                />
+                <n-button size="tiny" secondary @click="pickPluginPython">选择…</n-button>
+                <n-button
+                  v-if="draft.pluginPythonPath"
+                  size="tiny"
+                  secondary
+                  @click="draft.pluginPythonPath = ''"
+                >清除</n-button>
+              </div>
+              <div class="pl-[96px] text-[10px] leading-4 text-text-dim">
+                用于运行 Python 脚本后端的插件（如内置国密加解密工具）。留空时按 PATH 自动探测 python / python3；修改后需重启插件进程生效。
+              </div>
+            </div>
+            <div class="text-[11px] font-semibold text-text-sub">插件安全说明</div>
+            <div class="space-y-0.5 rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] leading-4 text-text-dim">
+              <div>· 插件以当前用户权限在本机运行独立后台进程，通过标准输入输出与本软件通信。</div>
+              <div>· 插件只能调用清单声明并经你授权的宿主能力（storage 私有存储 / clipboard 剪贴板 / sessions 只读会话摘要）。</div>
+              <div>· 插件无法读取会话密码、私钥等凭据；sessions 能力仅返回脱敏后的会话名称与地址。</div>
+              <div>· 导入 zip 插件包时先校验并展示申请权限，确认后才安装；卸载时可选是否删除插件私有数据。</div>
+              <div>· 插件日志独立保存在数据目录 logs/plugins/&lt;插件id&gt;.log，可在插件管理中查看。</div>
             </div>
           </template>
         </div>

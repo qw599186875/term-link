@@ -1,26 +1,30 @@
 <script lang="ts" setup>
 import {computed} from 'vue'
 import type {Component} from 'vue'
-import {ChevronLeft, ChevronRight, File, Folder, Keyboard, Terminal, Trash2} from 'lucide-vue-next'
+import {ChevronLeft, ChevronRight, File, Folder, Keyboard, Puzzle, Terminal, Trash2} from 'lucide-vue-next'
 import SessionTree from '@/components/session/SessionTree.vue'
 import CommandTree from '@/components/command/CommandTree.vue'
 import MacroTree from '@/components/macro/MacroTree.vue'
 import NoteTree from '@/components/note/NoteTree.vue'
 import TrashView from '@/components/trash/TrashView.vue'
+import PluginTree from '@/components/plugin/PluginTree.vue'
 import {useUiStore} from '@/stores/ui'
 import {useSessionStore} from '@/stores/session'
 import {useTrashStore} from '@/stores/trash'
+import {usePluginStore} from '@/stores/plugin'
 import type {LeftTab} from '@/stores/ui'
 
 const ui = useUiStore()
 const session = useSessionStore()
 const trash = useTrashStore()
+const plugin = usePluginStore()
 
 const tabs: {key: LeftTab; label: string; icon: Component}[] = [
   {key: 'session', label: '会话', icon: Folder},
   {key: 'command', label: '命令', icon: Terminal},
   {key: 'macro', label: '宏', icon: Keyboard},
   {key: 'note', label: '笔记', icon: File},
+  {key: 'plugin', label: '插件', icon: Puzzle},
   {key: 'trash', label: '回收站', icon: Trash2}
 ]
 
@@ -34,6 +38,10 @@ const statText = computed(() => {
       return `${session.macros.length} 个宏`
     case 'note':
       return `${session.notes.length} 篇笔记`
+    case 'plugin': {
+      const enabled = plugin.plugins.filter((p) => p.approved && p.enabled).length
+      return plugin.plugins.length ? `${enabled} 个已启用 / 共 ${plugin.plugins.length} 个` : '暂无已安装插件'
+    }
     case 'trash':
       return trash.entries.length ? `${trash.entries.length} 项在回收站` : '回收站为空'
     default:
@@ -45,6 +53,7 @@ const statText = computed(() => {
 function selectTab(k: LeftTab) {
   if (ui.leftTab !== k) ui.setLeftTab(k)
   if (k === 'trash') void trash.load() // 进入回收站时刷新一次列表
+  if (k === 'plugin') void plugin.init()
   if (ui.leftCollapsed) ui.toggleLeft()
 }
 </script>
@@ -94,6 +103,9 @@ function selectTab(k: LeftTab) {
       </div>
       <div v-show="ui.leftTab === 'note'" class="min-h-0 flex-1">
         <NoteTree/>
+      </div>
+      <div v-show="ui.leftTab === 'plugin'" class="min-h-0 flex-1">
+        <PluginTree/>
       </div>
       <div v-show="ui.leftTab === 'trash'" class="min-h-0 flex-1">
         <TrashView/>

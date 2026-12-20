@@ -20,6 +20,7 @@ import (
 	"termlink/backend/model"
 	"termlink/backend/mqx"
 	"termlink/backend/nosqlx"
+	"termlink/backend/pluginx"
 	"termlink/backend/serialx"
 	"termlink/backend/serversx"
 	"termlink/backend/sqlx"
@@ -35,19 +36,19 @@ type App struct {
 	store  *store.Store
 	crypto *crypto.Manager
 
-	ssh      *sshx.ConnManager
+	ssh *sshx.ConnManager
 	// proxyResolver 代理会话解析器(复用已连接/后台自动连接, 递归支持多级代理)。
 	proxyResolver *proxyClientResolver
-	telnet   *telnetx.Manager
-	serial   *serialx.Manager
-	keys     *keysx.Manager
-	local    *localterm.Manager
-	transfer *transfer.Queue
-	tunnels  *tunnelx.Manager
+	telnet        *telnetx.Manager
+	serial        *serialx.Manager
+	keys          *keysx.Manager
+	local         *localterm.Manager
+	transfer      *transfer.Queue
+	tunnels       *tunnelx.Manager
 	// browser 会话浏览器管理器(本地 SOCKS5 + 系统浏览器窗口)。
 	browser *browserx.Manager
 	ftp     *ftpx.Manager
-	servers  *serversx.Manager
+	servers *serversx.Manager
 	// sftpEdits 本机编辑器编辑会话(远端文件 ↔ 本地临时副本)。
 	sftpEdits *sftpEditManager
 	// editorWin 独立编辑窗口(同进程原生多窗口)管理。
@@ -64,6 +65,10 @@ type App struct {
 	dockerStreams *dockerStreamManager
 	// vnc 内置 VNC(RFB) 客户端连接管理。
 	vnc *vncManager
+	// plugins 插件框架管理器(内置示例插件 + 用户导入插件; 按需拉起插件进程)。
+	plugins *pluginx.Manager
+	// pluginWin 插件面板独立窗口(同进程原生多窗口)管理。
+	pluginWin *pluginWindowManager
 
 	// aiSshMu/aiSshSessions SSH AI 助手会话状态(按前端窗格 key 维护多轮消息与待确认命令)。
 	aiSshMu       sync.Mutex
@@ -129,6 +134,9 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 		a.keys = km
 	}
 	a.tunnels.StartAuto(st.Tunnels())
+	// 插件框架: 同步内置示例插件, 扫描已安装插件(不主动拉起进程, 首次调用/重启时按需启动)。
+	a.plugins = newPluginManager(st, emit)
+	a.pluginWin = newPluginWindowManager()
 	return a
 }
 
@@ -177,5 +185,12 @@ func (a *App) ShutdownDataServices() {
 	// 结束仍存活的会话浏览器窗口并停止其本地代理。
 	if a.browser != nil {
 		a.browser.CloseAll()
+	}
+	// 停止全部插件进程(含等待其子进程退出)并关闭插件独立窗口。
+	if a.pluginWin != nil {
+		a.pluginWin.CloseAll()
+	}
+	if a.plugins != nil {
+		a.plugins.Shutdown()
 	}
 }

@@ -246,6 +246,9 @@ type AppSettings struct {
 
 	// AISshMaxSteps SSH AI 助手单次对话最大工具调用轮次(0 表示默认 30, 后端上限 200)。
 	AISshMaxSteps int `json:"aiSshMaxSteps,omitempty"`
+
+	// PluginPythonPath 插件 Python 脚本运行时路径(留空自动在 PATH 中探测 python / python3)。
+	PluginPythonPath string `json:"pluginPythonPath,omitempty"`
 }
 
 // DefaultAppSettings 返回默认设置。

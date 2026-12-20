@@ -9,6 +9,7 @@ export type PanelKind =
   | 'monitor'
   | 'net-tools'
   | 'editor'
+  | 'plugin'
 
 export interface TabPane {
   id: string
@@ -30,6 +31,9 @@ export interface TabPane {
   editorMode?: 'inline' | 'external'
   /** 外部编辑会话 id(本机编辑器模式)。 */
   editId?: string
+  /** 插件面板: 插件 id 与面板 id(面板内容由插件 schema 声明)。 */
+  pluginId?: string
+  panelId?: string
 }
 
 export interface TabItem {
@@ -66,6 +70,8 @@ export const useTabStore = defineStore('tab', () => {
     filePath?: string
     editorMode?: 'inline' | 'external'
     editId?: string
+    pluginId?: string
+    panelId?: string
     focusKey?: string
   }, forceNew = false): string {
     const {sessionId, protocol, connectionId} = opt
@@ -73,6 +79,12 @@ export const useTabStore = defineStore('tab', () => {
     // 去重同时匹配 kind: 同一会话的终端标签与独立 SFTP 标签不能互相抢占;
     // 编辑器按 连接 + 文件路径 + 形态 去重, 同文件不重复开标签。
     const exists = forceNew ? undefined : tabs.value.find((t) => {
+      if (opt.kind === 'plugin') {
+        const pane = t.panes[0]
+        return pane?.kind === 'plugin'
+          && pane.pluginId === opt.pluginId
+          && pane.panelId === opt.panelId
+      }
       if (t.sessionId !== sessionId || sessionId === undefined) return false
       const pane = t.panes[0]
       if ((pane?.kind || 'session') !== opt.kind) return false
@@ -99,6 +111,8 @@ export const useTabStore = defineStore('tab', () => {
       filePath: opt.filePath,
       editorMode: opt.kind === 'editor' ? editorMode : undefined,
       editId: opt.editId,
+      pluginId: opt.pluginId,
+      panelId: opt.panelId,
       status: 'connecting'
     }
     tabs.value.push({key, title: opt.title, panes: [pane], splitDir: 'none', sessionId})

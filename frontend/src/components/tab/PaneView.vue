@@ -7,6 +7,7 @@ import RdpView from '@/components/rdp/RdpView.vue'
 import VncView from '@/components/vnc/VncView.vue'
 import ExternalEditPane from '@/components/editor/ExternalEditPane.vue'
 import ExternalPaneView from '@/components/tab/ExternalPaneView.vue'
+import PluginPanelView from '@/components/plugin/PluginPanelView.vue'
 import DatabaseWorkbench from '@/components/data/DatabaseWorkbench.vue'
 import NosqlWorkbench from '@/components/data/NosqlWorkbench.vue'
 import MqWorkbench from '@/components/data/MqWorkbench.vue'
@@ -16,9 +17,10 @@ import type {TabPane} from '@/stores/tab'
 const props = defineProps<{pane: TabPane; active: boolean; hideSidePanel?: boolean}>()
 
 /** 窗格视图类型: term=终端族 | sftp/ftp/rdp/vnc=专有视图 | editor=远程编辑器 | data=数据库工作台 | nosql=NoSQL工作台 | mq=消息队列工作台 | ext=外部/待接入 */
-const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'vnc' | 'editor' | 'data' | 'nosql' | 'mq' | 'ext'>(() => {
+const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'vnc' | 'editor' | 'data' | 'nosql' | 'mq' | 'plugin' | 'ext'>(() => {
   const p = props.pane
   if (p.kind === 'editor') return 'editor'
+  if (p.kind === 'plugin') return 'plugin'
   if (p.kind === 'sftp') return 'sftp'
   if (p.kind === 'local') return 'term'
   if (p.kind === 'session') {
@@ -46,5 +48,10 @@ const view = computed<'term' | 'sftp' | 'ftp' | 'rdp' | 'vnc' | 'editor' | 'data
   <DatabaseWorkbench v-else-if="view === 'data'" :pane="pane" :active="active"/>
   <NosqlWorkbench v-else-if="view === 'nosql'" :pane="pane" :active="active"/>
   <MqWorkbench v-else-if="view === 'mq'" :pane="pane" :active="active"/>
+  <PluginPanelView
+    v-else-if="view === 'plugin' && pane.pluginId && pane.panelId"
+    :plugin-id="pane.pluginId"
+    :panel-id="pane.panelId"
+  />
   <ExternalPaneView v-else :pane="pane"/>
 </template>

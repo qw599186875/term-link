@@ -24,7 +24,8 @@ export const EVT = {
   vncStatus: 'vnc-status',
   vncFrame: 'vnc-frame',
   vncClipboard: 'vnc-clipboard',
-  vncBell: 'vnc-bell'
+  vncBell: 'vnc-bell',
+  pluginStatus: 'plugin-status'
 } as const
 
 export interface AuthPromptItem {
@@ -220,4 +221,11 @@ export interface VncClipboardPayload {
 export interface VncBellPayload {
   connectionId: string
   sessionId?: string
+}
+
+/** 插件状态变化负载(与后端 model.PluginStatusPayload 对应)。 */
+export interface PluginStatusPayload {
+  id: string
+  status: 'stopped' | 'running' | 'pending' | 'error' | string
+  error?: string
 }

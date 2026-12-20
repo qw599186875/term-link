@@ -47,6 +47,9 @@ const (
 	VncFrame     = "vnc-frame"
 	VncClipboard = "vnc-clipboard"
 	VncBell      = "vnc-bell"
+
+	// PluginStatus 插件状态变化(启动/停止/崩溃/安装/卸载), 负载 model.PluginStatusPayload。
+	PluginStatus = "plugin-status"
 )
 
 // DockerStreamDataPayload docker exec/logs 流式输出负载(Data 序列化为 base64)。

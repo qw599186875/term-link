@@ -2,7 +2,7 @@
 import {computed, ref} from 'vue'
 import {NButton, NColorPicker, NModal, NRadioButton, NRadioGroup, useMessage} from 'naive-ui'
 import {
-  Check, ChevronDown, ChevronRight, Globe, KeyRound, Monitor, Network, Palette,
+  Check, ChevronDown, ChevronRight, Globe, KeyRound, Monitor, Network, Palette, Puzzle,
   Server, Settings, Terminal
 } from 'lucide-vue-next'
 import {useUiStore} from '@/stores/ui'
@@ -33,6 +33,7 @@ const actionMap: Record<string, string> = {
   '远程监控': 'tools-monitor',
   '内置服务器': 'tools-server',
   '宏管理': 'tools-macro',
+  '插件管理…': 'tools-plugin',
   '字体大小…': 'view-font',
   '显示/隐藏左侧面板': 'view-toggle-left',
   '全局设置…': 'settings-global',
@@ -96,7 +97,8 @@ const menus: Menu[] = [
       {label: '内置服务器', icon: Server},
       {label: '网络工具', icon: Network},
       {label: '凭据管理…', icon: KeyRound},
-      {label: 'SSH 隧道', icon: Globe}
+      {label: 'SSH 隧道', icon: Globe},
+      {label: '插件管理…', icon: Puzzle}
     ]
   },
   {

@@ -17,6 +17,7 @@ import TunnelManagerDialog from '@/components/tunnel/TunnelManagerDialog.vue'
 import NetToolsDialog from '@/components/net/NetToolsDialog.vue'
 import MonitorDialog from '@/components/monitor/MonitorDialog.vue'
 import ServerManagerDialog from '@/components/server/ServerManagerDialog.vue'
+import PluginManagerDialog from '@/components/plugin/PluginManagerDialog.vue'
 import CryptoGate from '@/components/crypto/CryptoGate.vue'
 import CryptoSetupDialog from '@/components/crypto/CryptoSetupDialog.vue'
 import CredentialManagerDialog from '@/components/credential/CredentialManagerDialog.vue'
@@ -32,6 +33,7 @@ import {useTabStore} from '@/stores/tab'
 import {useMultiExecStore} from '@/stores/multiExec'
 import {useTransferStore} from '@/stores/transfer'
 import {useCryptoStore} from '@/stores/crypto'
+import {usePluginStore} from '@/stores/plugin'
 import {CryptoAutoUnlock} from '@/bridge'
 import {reconcileFolderPaths} from '@/utils/tree'
 import {promptForInput} from '@/utils/prompt'
@@ -53,6 +55,7 @@ const multi = useMultiExecStore()
 const {pasteToGroup: pasteToMultiGroup} = useMultiPaste()
 const transfer = useTransferStore()
 const cryptoStore = useCryptoStore()
+const pluginStore = usePluginStore()
 const credentialStore = useCredentialStore()
 const dialog = useDialog()
 const message = useMessage()
@@ -251,6 +254,7 @@ function onMenuAction(action: string) {
   else if (action === 'tools-monitor') monitorOpen.value = true
   else if (action === 'tools-server') serverOpen.value = true
   else if (action === 'tools-macro') openMacroManage()
+  else if (action === 'tools-plugin') pluginStore.openManager()
   else if (action === 'tools-credential') credentialOpen.value = true
   else if (action === 'view-font') openSettings('terminal')
   else if (action === 'view-toggle-left') ui.toggleLeft()
@@ -370,6 +374,7 @@ onBeforeUnmount(() => {
     <NetToolsDialog v-model:show="netOpen"/>
     <MonitorDialog v-model:show="monitorOpen"/>
     <ServerManagerDialog v-model:show="serverOpen"/>
+    <PluginManagerDialog v-model:show="pluginStore.managerOpen"/>
     <CredentialManagerDialog v-model:show="credentialOpen"/>
     <GlobalSettingsDialog v-model:show="settingsOpen" :initial-tab="settingsTab"/>
     <KeyManagerDialog v-model:show="keysOpen"/>

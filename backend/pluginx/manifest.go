@@ -1,0 +1,335 @@
+// Package pluginx 实现 TermLink 本地插件框架 v1。
+//
+// 插件安装在 <数据目录>/plugins/<插件ID>/，清单为 plugin.json；
+// 后端进程使用基于标准输入/输出的 NDJSON + JSON-RPC 2.0 通信：
+//   - 宿主 → 插件：请求调用插件方法(面板动作)，插件返回统一结果对象；
+//   - 插件 → 宿主：host.call 请求调用宿主能力，必须拥有对应权限。
+//
+// 插件私有数据位于 <数据目录>/plugin-data/<插件ID>/，只能经宿主 storage 能力访问；
+// 插件日志独立写入 <数据目录>/logs/plugins/<插件ID>.log，便于隔离故障与审计。
+package pluginx
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"termlink/backend/model"
+)
+
+const (
+	// ProtocolVersion 当前支持的插件协议版本。
+	ProtocolVersion = 1
+	// DefaultTimeoutSecs 单次插件方法调用的默认超时(秒)。
+	DefaultTimeoutSecs = 30
+	// MaxTimeoutSecs 单次调用允许的最大超时(秒)。
+	MaxTimeoutSecs = 300
+	// ManifestFile 插件清单文件名。
+	ManifestFile = "plugin.json"
+)
+
+var (
+	pluginIDRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	panelIDRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	versionRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
+	permissionMap = map[string]model.PluginPermissionInfo{
+		model.PluginPermStorage: {
+			ID:          model.PluginPermStorage,
+			Name:        "私有存储",
+			Description: "读写本插件独立的私有数据目录(保存配置、密钥参数等)，不能访问其它目录。",
+		},
+		model.PluginPermClipboard: {
+			ID:          model.PluginPermClipboard,
+			Name:        "剪贴板",
+			Description: "向系统剪贴板写入或读取文本(复制结果、复制参数/分享码等)。",
+		},
+		model.PluginPermSessions: {
+			ID:          model.PluginPermSessions,
+			Name:        "会话列表(只读)",
+			Description: "只读获取已保存会话的名称、协议、主机、端口与用户名，不包含密码、私钥等任何凭据。",
+		},
+	}
+	// permissionOrder 权限展示与校验的固定顺序。
+	permissionOrder = []string{model.PluginPermStorage, model.PluginPermClipboard, model.PluginPermSessions}
+)
+
+// manifest 插件清单 plugin.json 的结构。
+type manifest struct {
+	ID              string              `json:"id"`
+	Name            string              `json:"name"`
+	Version         string              `json:"version"`
+	Description     string              `json:"description,omitempty"`
+	Author          string              `json:"author,omitempty"`
+	ProtocolVersion int                 `json:"protocolVersion"`
+	MinAppVersion   string              `json:"minAppVersion,omitempty"`
+	Backend         model.PluginBackend `json:"backend"`
+	Permissions     []string            `json:"permissions"`
+	Contributes     struct {
+		Panels []model.PluginPanel `json:"panels"`
+	} `json:"contributes"`
+}
+
+// PermissionCatalog 返回所有可申请权限的中文说明(固定顺序)。
+func PermissionCatalog() []model.PluginPermissionInfo {
+	out := make([]model.PluginPermissionInfo, 0, len(permissionOrder))
+	for _, id := range permissionOrder {
+		out = append(out, permissionMap[id])
+	}
+	return out
+}
+
+// permissionDetails 按声明顺序返回权限说明; 未知权限跳过(校验阶段已拦截)。
+func permissionDetails(perms []string) []model.PluginPermissionInfo {
+	out := make([]model.PluginPermissionInfo, 0, len(perms))
+	for _, p := range perms {
+		if info, ok := permissionMap[p]; ok {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+// normalizePermissions 去空白、去重并校验权限是否为宿主支持的能力。
+func normalizePermissions(perms []string) ([]string, error) {
+	seen := make(map[string]bool, len(perms))
+	out := make([]string, 0, len(perms))
+	for _, raw := range perms {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		if _, ok := permissionMap[p]; !ok {
+			return nil, fmt.Errorf("不支持的权限: %s（支持: %s）", p, strings.Join(permissionOrder, "、"))
+		}
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// safeRelPath 校验并规范化插件内相对路径: 禁止绝对路径、盘符、盘根与 .. 越界。
+func safeRelPath(raw string) (string, error) {
+	p := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	if p == "" {
+		return "", errors.New("路径为空")
+	}
+	if strings.HasPrefix(p, "/") || strings.Contains(p, ":") {
+		return "", fmt.Errorf("不允许绝对路径: %s", raw)
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == ".." {
+			return "", fmt.Errorf("路径不允许越出插件目录: %s", raw)
+		}
+	}
+	clean := path.Clean(p)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("非法路径: %s", raw)
+	}
+	return clean, nil
+}
+
+// readManifest 读取并解析插件目录中的 plugin.json(不校验入口文件存在性)。
+func readManifest(dir string) (*manifest, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, ManifestFile))
+	if err != nil {
+		return nil, fmt.Errorf("读取 %s 失败: %w", ManifestFile, err)
+	}
+	if len(raw) > 256*1024 {
+		return nil, errors.New("plugin.json 过大(上限 256KB)")
+	}
+	return parseManifest(raw)
+}
+
+// parseManifest 解析 plugin.json 并规范化字段(不校验入口文件存在性与权限列表)。
+func parseManifest(raw []byte) (*manifest, error) {
+	var m manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("解析 %s 失败: %w", ManifestFile, err)
+	}
+	m.ID = strings.TrimSpace(m.ID)
+	m.Name = strings.TrimSpace(m.Name)
+	m.Version = strings.TrimSpace(m.Version)
+	m.Description = strings.TrimSpace(m.Description)
+	m.Author = strings.TrimSpace(m.Author)
+	m.MinAppVersion = strings.TrimSpace(m.MinAppVersion)
+	m.Backend.Type = strings.ToLower(strings.TrimSpace(m.Backend.Type))
+	m.Backend.Runtime = strings.ToLower(strings.TrimSpace(m.Backend.Runtime))
+	m.Backend.Entry = strings.TrimSpace(m.Backend.Entry)
+	for i, p := range m.Contributes.Panels {
+		p.ID = strings.TrimSpace(p.ID)
+		p.Title = strings.TrimSpace(p.Title)
+		p.Description = strings.TrimSpace(p.Description)
+		p.UI.Type = strings.ToLower(strings.TrimSpace(p.UI.Type))
+		m.Contributes.Panels[i] = p
+	}
+	return &m, nil
+}
+
+// validateManifest 全面校验插件清单; exists 用于确认入口文件在插件包内实际存在。
+// 返回规范化后的权限列表(去重)。
+func validateManifest(m *manifest, exists func(rel string) (bool, error)) ([]string, error) {
+	if m == nil {
+		return nil, errors.New("插件清单为空")
+	}
+	if !pluginIDRe.MatchString(m.ID) {
+		return nil, errors.New("插件 id 需为 2-64 位小写字母/数字/点/下划线/短横线，且以字母或数字开头")
+	}
+	if m.Name == "" || len([]rune(m.Name)) > 80 {
+		return nil, errors.New("插件名称不能为空且不超过 80 字")
+	}
+	if !versionRe.MatchString(m.Version) {
+		return nil, errors.New("插件版本号格式非法(示例 1.0.0)")
+	}
+	if len([]rune(m.Description)) > 500 {
+		return nil, errors.New("插件描述不超过 500 字")
+	}
+	if m.ProtocolVersion != ProtocolVersion {
+		return nil, fmt.Errorf("不支持的插件协议版本 %d（当前仅支持 %d）", m.ProtocolVersion, ProtocolVersion)
+	}
+	switch m.Backend.Type {
+	case "exec":
+		if m.Backend.Runtime != "" {
+			return nil, errors.New("backend.type=exec 时不应填写 runtime")
+		}
+	case "script":
+		if m.Backend.Runtime != "python" {
+			return nil, errors.New("脚本后端当前仅支持 runtime=python")
+		}
+	default:
+		return nil, errors.New("backend.type 仅支持 exec（可执行文件）或 script（脚本）")
+	}
+	entry, err := safeRelPath(m.Backend.Entry)
+	if err != nil {
+		return nil, fmt.Errorf("backend.entry 非法: %w", err)
+	}
+	m.Backend.Entry = entry
+	if len(m.Backend.Args) > 16 {
+		return nil, errors.New("backend.args 最多 16 项")
+	}
+	for _, a := range m.Backend.Args {
+		if len(a) > 500 {
+			return nil, errors.New("backend.args 单项过长(上限 500 字符)")
+		}
+	}
+	if m.Backend.TimeoutSecs == 0 {
+		m.Backend.TimeoutSecs = DefaultTimeoutSecs
+	}
+	if m.Backend.TimeoutSecs < 1 || m.Backend.TimeoutSecs > MaxTimeoutSecs {
+		return nil, fmt.Errorf("backend.timeoutSecs 需在 1-%d 秒之间", MaxTimeoutSecs)
+	}
+	if exists != nil {
+		ok, err := exists(entry)
+		if err != nil {
+			return nil, fmt.Errorf("检查后端入口失败: %w", err)
+		}
+		if !ok {
+			return nil, fmt.Errorf("后端入口文件不存在: %s", entry)
+		}
+	}
+	perms, err := normalizePermissions(m.Permissions)
+	if err != nil {
+		return nil, err
+	}
+	m.Permissions = perms
+	if len(m.Contributes.Panels) == 0 {
+		return nil, errors.New("至少需要声明一个面板(contributes.panels)")
+	}
+	if len(m.Contributes.Panels) > 20 {
+		return nil, errors.New("面板数量过多(上限 20)")
+	}
+	seen := make(map[string]bool, len(m.Contributes.Panels))
+	for i := range m.Contributes.Panels {
+		p := &m.Contributes.Panels[i]
+		if !panelIDRe.MatchString(p.ID) {
+			return nil, fmt.Errorf("面板 id 非法: %q", p.ID)
+		}
+		if seen[p.ID] {
+			return nil, fmt.Errorf("面板 id 重复: %s", p.ID)
+		}
+		seen[p.ID] = true
+		if p.Title == "" || len([]rune(p.Title)) > 80 {
+			return nil, fmt.Errorf("面板 %s 标题不能为空且不超过 80 字", p.ID)
+		}
+		if p.UI.Type != "schema" {
+			return nil, fmt.Errorf("面板 %s 的界面类型不支持: %q（当前仅支持 schema 声明式面板）", p.ID, p.UI.Type)
+		}
+		obj, ok := p.UI.Schema.(map[string]any)
+		if !ok || len(obj) == 0 {
+			return nil, fmt.Errorf("面板 %s 的 schema 必须为非空 JSON 对象", p.ID)
+		}
+		if _, ok := obj["layout"].(map[string]any); !ok {
+			return nil, fmt.Errorf("面板 %s 的 schema 缺少 layout 对象", p.ID)
+		}
+	}
+	return perms, nil
+}
+
+// manifestToInfo 将清单转换为对外展示的插件信息(状态字段由调用方填充)。
+func manifestToInfo(m *manifest) model.PluginInfo {
+	panels := make([]model.PluginPanel, len(m.Contributes.Panels))
+	copy(panels, m.Contributes.Panels)
+	perms := append([]string(nil), m.Permissions...)
+	if perms == nil {
+		perms = []string{}
+	}
+	return model.PluginInfo{
+		ID:                m.ID,
+		Name:              m.Name,
+		Version:           m.Version,
+		Description:       m.Description,
+		Author:            m.Author,
+		ProtocolVersion:   m.ProtocolVersion,
+		MinAppVersion:     m.MinAppVersion,
+		Backend:           m.Backend,
+		Permissions:       perms,
+		PermissionDetails: permissionDetails(perms),
+		Panels:            panels,
+	}
+}
+
+// declaredSet 返回声明权限集合。
+func declaredSet(perms []string) map[string]bool {
+	out := make(map[string]bool, len(perms))
+	for _, p := range perms {
+		out[p] = true
+	}
+	return out
+}
+
+// filterGranted 将授权列表限制在清单声明范围内并去重, 保持权限固定顺序。
+func filterGranted(declared, granted []string) []string {
+	ds := declaredSet(declared)
+	gs := make(map[string]bool, len(granted))
+	for _, g := range granted {
+		gs[g] = true
+	}
+	out := make([]string, 0, len(declared))
+	for _, p := range permissionOrder {
+		if ds[p] && gs[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// coversPermissions 判断 granted 是否覆盖 required 的全部权限。
+func coversPermissions(granted, required []string) bool {
+	gs := make(map[string]bool, len(granted))
+	for _, g := range granted {
+		gs[g] = true
+	}
+	for _, r := range required {
+		if !gs[r] {
+			return false
+		}
+	}
+	return true
+}
