@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=TermLink
+Comment=SSH / SFTP 终端与运维管理工具
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/TermLink %u
+Terminal=false
+Type=Application
+Icon=TermLink
+Categories=Utility;
+StartupWMClass=TermLink
+
+ 

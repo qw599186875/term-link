@@ -1,0 +1,275 @@
+# 三端构建并发布 Release：Windows / macOS (Apple Silicon) / Linux
+#
+# 触发方式:
+#   1) 推送标签: git tag v0.1.1 && git push github v0.1.1  (以及 Gitee 侧同步)
+#   2) 手动: Actions 页面 Run workflow, 输入版本号
+# 流程:
+#   - windows-latest / macos-14 / ubuntu-24.04 三个任务并行构建
+#   - release 任务汇总产物 → 创建/更新 GitHub Release 并上传全部附件
+#   - 若仓库配置了 GITEE_TOKEN 密钥 → 调用 scripts/release_gitee.py 把同一批产物同步到 Gitee Release
+# 说明:
+#   - 版本号会通过 scripts/bump_version.py 同步到 config.yml / info.json / Info.plist / nfpm.yaml
+#   - macOS 产物未做 Apple Developer ID 签名与公证(ad-hoc 签名), 首次打开需右键 → 打开
+#   - Linux 产物为 deb + tar.gz, 运行环境需要 GTK4 + WebKitGTK 6.0 (Ubuntu 24.04 自带)
+name: 三端构建并发布 Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号(不带 v, 例如 0.1.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name || inputs.version }}
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: '1.26.x'
+  NODE_VERSION: '22'
+  WAILS_VERSION: 'v3.1.0'
+
+jobs:
+  prepare:
+    name: 解析版本号
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - id: v
+        name: 解析版本号与标签
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+            VERSION="${VERSION#v}"
+            TAG="v${VERSION}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "VERSION=${VERSION} TAG=${TAG}"
+
+  windows:
+    name: Windows x64
+    needs: prepare
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装 wails3 CLI
+        shell: bash
+        run: |
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: 安装 NSIS
+        shell: powershell
+        run: |
+          choco install nsis -y --no-progress
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: 安装前端依赖
+        working-directory: frontend
+        shell: bash
+        run: npm ci
+
+      - name: 同步版本号
+        shell: bash
+        run: python scripts/bump_version.py "$VERSION"
+
+      - name: 构建并打包 (NSIS 安装版 + 便携版 zip)
+        shell: bash
+        run: |
+          wails3 task windows:package VERSION="$VERSION"
+          python scripts/release_gitee.py --version "$VERSION" --skip-build --prepare-only
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: bin/release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    name: macOS arm64
+    needs: prepare
+    runs-on: macos-14
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装 wails3 CLI
+        run: |
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: npm ci
+
+      - name: 同步版本号
+        run: python3 scripts/bump_version.py "$VERSION"
+
+      - name: 构建并打包 (.app)
+        run: wails3 task darwin:package VERSION="$VERSION"
+
+      - name: 压缩产物
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent "bin/TermLink.app" "dist/TermLink-${VERSION}-macos-arm64.zip"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-packages
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Linux x64
+    needs: prepare
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 GTK4 / WebKitGTK 6.0 构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装 wails3 CLI
+        run: |
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: npm ci
+
+      - name: 同步版本号
+        run: python3 scripts/bump_version.py "$VERSION"
+
+      - name: 构建并生成 deb 包
+        run: |
+          wails3 task linux:build VERSION="$VERSION"
+          wails3 task linux:create:deb VERSION="$VERSION"
+
+      - name: 整理产物
+        run: |
+          mkdir -p dist
+          tar -C bin -czf "dist/TermLink-${VERSION}-linux-x64.tar.gz" TermLink
+          DEB=$(ls bin/*.deb | head -n 1)
+          cp "$DEB" "dist/TermLink-${VERSION}-linux-x64.deb"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: 发布 GitHub Release 并同步 Gitee
+    needs: [prepare, windows, macos, linux]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 准备发布说明
+        run: |
+          NOTES=".github/release-notes/${TAG}.md"
+          if [ ! -f "$NOTES" ]; then
+            NOTES="${RUNNER_TEMP}/release-notes.md"
+            {
+              echo "# TermLink ${TAG}"
+              echo
+              echo "本次发布由 GitHub Actions 自动构建，包含 Windows / macOS / Linux 三端产物。"
+            } > "$NOTES"
+          fi
+          echo "NOTES_FILE=${NOTES}" >> "$GITHUB_ENV"
+          ls -lh dist
+
+      - name: 发布到 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="TermLink ${TAG}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE"
+          elif git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE" --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" dist/* --clobber
+
+      - name: 同步产物到 Gitee Release
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          if [ -z "$GITEE_TOKEN" ]; then
+            echo "::warning::未配置仓库密钥 GITEE_TOKEN，跳过 Gitee Release 同步"
+            exit 0
+          fi
+          FILES=$(find dist -maxdepth 1 -type f | sort | paste -sd, -)
+          echo "上传文件: ${FILES}"
+          python3 scripts/release_gitee.py --version "$VERSION" --files "$FILES" --notes-file "$NOTES_FILE"

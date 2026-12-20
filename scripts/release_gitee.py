@@ -10,6 +10,9 @@
     set GITEE_TOKEN=xxxx
     python scripts/release_gitee.py --version 0.1.0
 
+    # 3) 上传现成产物(CI 三端构建完成后用, 逗号分隔文件路径)
+    python scripts/release_gitee.py --version 0.1.0 --files "dist/a.exe,dist/b.zip" --notes-file notes.md
+
 说明:
 - 发布前请先确认当前分支已推送到 Gitee(脚本不会自动执行 git push)。
 - 优先使用 `ai-temp/tools/nsis-3.10` 便携版 NSIS; 若不存在则要求 PATH 中已有 makensis。
@@ -195,6 +198,7 @@ def main() -> None:
     parser.add_argument("--name", default="", help="Release 标题, 默认 TermLink v<version>")
     parser.add_argument("--notes-file", default="", help="更新说明 Markdown 文件路径")
     parser.add_argument("--skip-build", action="store_true", help="跳过 wails 构建, 直接用 bin/ 现有产物打包")
+    parser.add_argument("--files", default="", help="逗号分隔的现成产物路径, 指定后直接上传这些文件(CI 三端构建用), 跳过构建与打包")
     parser.add_argument("--prepare-only", action="store_true", help="只生成 bin/release 发布包, 不上传")
     args = parser.parse_args()
 
@@ -202,9 +206,25 @@ def main() -> None:
     tag = args.tag.strip() or f"v{version}"
     target = args.target.strip() or current_branch()
 
-    if not args.skip_build:
-        build_package(version)
-    artifacts = prepare_artifacts(version)
+    if args.files.strip():
+        # CI 场景: 各平台产物由 workflow 构建并下载到同一目录, 这里直接上传现成文件
+        artifacts = []
+        for raw in args.files.split(","):
+            raw = raw.strip()
+            if not raw:
+                continue
+            p = Path(raw)
+            if not p.is_absolute():
+                p = ROOT / p
+            if not p.exists():
+                raise SystemExit(f"缺少待上传产物: {p}")
+            artifacts.append(p.resolve())
+        if not artifacts:
+            raise SystemExit("--files 未包含有效文件路径")
+    else:
+        if not args.skip_build:
+            build_package(version)
+        artifacts = prepare_artifacts(version)
     print("[prepare] 发布包:")
     for p in artifacts:
         print(f"  - {p} ({p.stat().st_size} 字节)")

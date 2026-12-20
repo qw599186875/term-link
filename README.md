@@ -36,14 +36,32 @@ cd frontend && npm install
 go mod download
 
 # 实时开发（前端热更 + Go 绑定）
-wails dev
+wails3 dev
 
-# 生产构建（产物 build/bin/TermLink.exe）
-wails build
+# 分平台打包（产物在 bin/）
+wails3 task windows:package VERSION=0.1.0   # Windows: NSIS 安装包 + exe
+wails3 task darwin:package  VERSION=0.1.0   # macOS: TermLink.app (需在 macOS 上执行)
+wails3 task linux:build     VERSION=0.1.0   # Linux: 可执行文件
+wails3 task linux:create:deb VERSION=0.1.0  # Linux: .deb 包 (需 GTK4 + WebKitGTK 6.0 开发包)
+
+# 版本号同步（发布前, 更新 config.yml / info.json / Info.plist / nfpm.yaml）
+python scripts/bump_version.py 0.1.1
 
 # 后端单元测试
 go test ./backend/...
 ```
+
+### 三端自动构建（GitHub Actions）
+
+推送 `v*` 标签或手动触发 `.github/workflows/release.yml`，由 GitHub 托管 runner 并行构建 Windows / macOS (arm64) / Linux 产物并发布 GitHub Release；若仓库配置了 `GITEE_TOKEN` 密钥，还会调用 `scripts/release_gitee.py` 把同一批产物同步到 Gitee Release。
+
+| 平台 | 产物 |
+|---|---|
+| Windows x64 | `TermLink-<v>-win-x64-setup.exe`、`TermLink-<v>-win-x64-portable.zip` |
+| macOS 12+ (Apple Silicon) | `TermLink-<v>-macos-arm64.zip`（内含 `TermLink.app`，ad-hoc 签名，首次打开需右键 → 打开） |
+| Linux x64 (Ubuntu 24.04+) | `TermLink-<v>-linux-x64.deb`、`TermLink-<v>-linux-x64.tar.gz`（需 GTK4 + WebKitGTK 6.0） |
+
+发布说明放在 `.github/release-notes/v<版本>.md`，CI 会作为 Release 正文。
 
 ## 数据与安全说明
 
