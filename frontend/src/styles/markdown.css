@@ -296,6 +296,9 @@
 .md-body.md-chat pre {
   margin: 5px 0;
   padding: 6px 8px;
+  /* 长 JSON / 日志在窄侧栏内滚动, 避免撑高整条消息 */
+  max-height: 360px;
+  overflow: auto;
 }
 .md-body.md-chat pre code {
   font-size: 11px;

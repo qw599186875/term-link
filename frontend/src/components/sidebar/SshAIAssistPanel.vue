@@ -25,7 +25,7 @@ import {
 import {model} from '@/bridge/models'
 import {useTabStore} from '@/stores/tab'
 import {execOnPane, execRawOnPane, paneLive} from '@/utils/exec'
-import {mdToHtmlCached} from '@/utils/markdown'
+import {aiReplyToHtmlCached} from '@/utils/markdown'
 import {
   SSH_AI_MAX_TASKS, defaultTaskTitle, loadSshAiActiveTask, loadSshAiTasks, newSshAiTask,
   saveSshAiActiveTask, saveSshAiTasks
@@ -719,9 +719,9 @@ async function copyText(text: string, label = '命令') {
   }
 }
 
-/** 渲染 AI 回复的 markdown(已清洗, 带缓存)。 */
+/** 渲染 AI 回复(自动识别 Markdown / JSON, 已清洗, 带缓存)。 */
 function renderMarkdown(text: string): string {
-  return mdToHtmlCached(text || '')
+  return aiReplyToHtmlCached(text || '')
 }
 
 /** 拦截回复中的链接点击: 阻止 WebView 直接跳转, 改为复制链接。 */
@@ -1042,7 +1042,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- 文本回复(渲染 markdown, DOMPurify 清洗; 链接点击改为复制不跳转) -->
+          <!-- 文本回复(自动识别 Markdown / JSON 渲染, DOMPurify 清洗; 链接点击改为复制不跳转) -->
           <div
             v-if="m.content"
             class="md-body md-chat min-w-0 break-words select-text"

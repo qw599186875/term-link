@@ -8,7 +8,7 @@ import {NButton, NInput, NSelect, NSwitch, useMessage} from 'naive-ui'
 import {Copy, Sparkles} from 'lucide-vue-next'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import {AISqlAssist, AIProviderList, ClipboardSetText} from '@/bridge'
-import {mdToHtmlCached} from '@/utils/markdown'
+import {aiReplyToHtmlCached} from '@/utils/markdown'
 import {model} from '@/bridge/models'
 
 const props = defineProps<{
@@ -141,9 +141,9 @@ async function copyText(text: string, label = '内容') {
   }
 }
 
-/** 渲染 AI 回复的 markdown(已清洗, 带缓存)。 */
+/** 渲染 AI 回复(自动识别 Markdown / JSON, 已清洗, 带缓存)。 */
 function renderMarkdown(text: string): string {
-  return mdToHtmlCached(text || '')
+  return aiReplyToHtmlCached(text || '')
 }
 
 /** 拦截回复中的链接点击: 阻止 WebView 直接跳转, 改为复制链接。 */
@@ -276,7 +276,7 @@ function onAppend() {
         </template>
         <div class="flex min-h-0 flex-1 flex-col">
           <div class="mb-1 shrink-0 text-[11px] text-text-dim">模型回复</div>
-          <!-- 渲染 markdown(DOMPurify 清洗; 链接点击改为复制不跳转) -->
+          <!-- 自动识别 Markdown / JSON 渲染(DOMPurify 清洗; 链接点击改为复制不跳转) -->
           <div
             class="min-h-0 flex-1 overflow-auto rounded border border-line/60 bg-canvas/40 p-2 select-text"
             @click="onMarkdownClick"

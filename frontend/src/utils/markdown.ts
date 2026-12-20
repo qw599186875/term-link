@@ -13,6 +13,7 @@ import {Marked} from 'marked'
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import TurndownService from 'turndown'
+import {parseAiReply, prettyJsonText} from './replyFormat'
 
 /* ---------- markdown -> HTML ---------- */
 
@@ -21,22 +22,30 @@ const md = new Marked({
   breaks: true
 })
 
+// 渲染代码块为 HTML: 识别语言用 highlight.js 着色, 未知名语言仅转义。
+// language 为标记语言名(原样写入 class), jsonc 复用 json 语法高亮。
+function renderCodeBlockHtml(text: string, lang?: string): string {
+  const language = (lang || '').trim()
+  const hlLang = language.toLowerCase() === 'jsonc' ? 'json' : language
+  let html: string
+  if (hlLang && hljs.getLanguage(hlLang)) {
+    try {
+      html = hljs.highlight(text, {language: hlLang, ignoreIllegals: true}).value
+    } catch {
+      html = escapeHtml(text)
+    }
+  } else {
+    html = escapeHtml(text)
+  }
+  const cls = language ? ` class="language-${escapeAttr(language)}"` : ''
+  return `<pre><code${cls}>${html}\n</code></pre>`
+}
+
 // 自定义代码块渲染: 识别语言用 highlight.js 着色, 未知名语言仅转义。
 md.use({
   renderer: {
     code({text, lang}: {text: string; lang?: string}) {
-      let html: string
-      if (lang && hljs.getLanguage(lang)) {
-        try {
-          html = hljs.highlight(text.replace(/\n$/, ''), {language: lang, ignoreIllegals: true}).value
-        } catch {
-          html = escapeHtml(text)
-        }
-      } else {
-        html = escapeHtml(text)
-      }
-      const cls = lang ? ` class="language-${escapeAttr(lang)}"` : ''
-      return `<pre><code${cls}>${html}\n</code></pre>`
+      return renderCodeBlockHtml(text.replace(/\n$/, ''), lang)
     }
   }
 })
@@ -78,6 +87,58 @@ export function mdToHtmlCached(src: string): string {
   }
   if (mdRenderCache.size >= 200) mdRenderCache.clear()
   mdRenderCache.set(key, html)
+  return html
+}
+
+/* ---------- AI 回复渲染(JSON / Markdown 自动识别) ---------- */
+
+// AI 对话专用 Marked 实例: 在通用规则之上, 对 ```json / ```jsonc 围栏内容
+// 做缩进美化(模型常把压缩成一行的 JSON 放进代码块, 直接展示很难读)。
+const aiMd = new Marked({
+  gfm: true,
+  breaks: true
+})
+aiMd.use({
+  renderer: {
+    code({text, lang}: {text: string; lang?: string}) {
+      const language = (lang || '').trim().toLowerCase()
+      let body = text.replace(/\n$/, '')
+      if (language === 'json' || language === 'jsonc') {
+        const pretty = prettyJsonText(body)
+        if (pretty !== null) body = pretty
+      }
+      return renderCodeBlockHtml(body, lang)
+    }
+  }
+})
+
+const aiReplyCache = new Map<string, string>()
+
+/**
+ * AI 对话回复 -> 安全 HTML(带缓存), 自动识别 JSON 与 Markdown:
+ * - 纯 JSON、```json 围栏、常见 {"content":"..."} 包装对象 -> 解包或格式化为 JSON 代码块展示;
+ * - Markdown 按原样渲染, 其中 ```json 代码块自动缩进美化。
+ * 供 SSH / SQL 助手的模型回复气泡使用; 链接点击仍由调用方拦截。
+ */
+export function aiReplyToHtmlCached(src: string): string {
+  const key = src || ''
+  const hit = aiReplyCache.get(key)
+  if (hit !== undefined) return hit
+  let html: string
+  try {
+    const parsed = parseAiReply(key)
+    if (parsed.kind === 'json') {
+      html = DOMPurify.sanitize(renderCodeBlockHtml(parsed.pretty, 'json'))
+    } else {
+      const raw = aiMd.parse(parsed.text || '', {async: false}) as string
+      html = DOMPurify.sanitize(raw)
+    }
+  } catch {
+    // 极端解析失败时退化为转义纯文本, 保证内容可读且不注入 HTML。
+    html = escapeHtml(key).replace(/\n/g, '<br>')
+  }
+  if (aiReplyCache.size >= 200) aiReplyCache.clear()
+  aiReplyCache.set(key, html)
   return html
 }
 
