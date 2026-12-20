@@ -194,6 +194,9 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	conv.mode = mode
 
 	// 系统提示词每轮刷新(会话信息取最新值); 不包含任何凭据。
+	// 末尾附带技能目录(ID/名称/描述), 带工具路径下模型可调用 skill_load 工具按需加载完整步骤。
+	skills := a.aiSSHSkills()
+	withTools := mode == model.AISshModeStandard || strings.TrimSpace(req.ConnID) != ""
 	metaName, metaHost, metaUser := a.sshSessionMeta(req.SessionID)
 	sysMsg := aix.ChatMessage{
 		Role: "system",
@@ -202,7 +205,7 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 			SessionName: metaName,
 			Host:        metaHost,
 			Username:    metaUser,
-		}),
+		}) + aix.SkillCatalogPromptFor(skills, withTools),
 	}
 	if len(conv.messages) == 0 {
 		conv.messages = []aix.ChatMessage{sysMsg}
@@ -217,16 +220,22 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	if req.IncludeContext {
 		ctxText = req.Context
 	}
+	connID := strings.TrimSpace(req.ConnID)
+	// 本消息显式选择的技能: 完整步骤随用户消息进入历史(后续追问仍可见)。
+	// 未显式选择且无可用连接(建议模式退化为纯文本建议, 不能调用工具加载技能)时, 按关键词自动匹配技能。
+	selectedSkills := resolveSSHSkills(skills, req.Skills)
+	if len(selectedSkills) == 0 && mode == model.AISshModeSuggest && connID == "" {
+		selectedSkills = autoMatchSSHSkills(skills, prompt)
+	}
 	conv.messages = append(conv.messages, aix.ChatMessage{
 		Role:    "user",
-		Content: aix.BuildSSHUserMessage(prompt, ctxText),
+		Content: aix.BuildSSHUserMessageWithSkills(prompt, ctxText, selectedSkills),
 	})
 	conv.messages = trimSSHMessages(conv.messages, aiSSHMaxMessages)
 
 	runCtx, finish := conv.startRun()
 	defer finish()
 
-	connID := strings.TrimSpace(req.ConnID)
 	if mode == model.AISshModeStandard && connID == "" {
 		return model.AISshResult{}, errors.New("标准模式需要已连接的 SSH 会话")
 	}
@@ -234,7 +243,7 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	if mode == model.AISshModeSuggest && connID == "" {
 		return a.runSSHSuggest(runCtx, conv, client, p)
 	}
-	return a.runSSHAgent(runCtx, conv, client, p, connID, mode, a.aiSSHMaxSteps(), nil, nil, nil, nil)
+	return a.runSSHAgent(runCtx, conv, client, p, connID, mode, a.aiSSHMaxSteps(), skills, nil, nil, nil, nil)
 }
 
 // AISshConfirm 危险命令二次确认。Approve=true 执行该命令, false 拒绝执行;
@@ -306,7 +315,8 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 
 	// 继续处理同一轮剩余的 tool_calls(若又遇到危险命令会再次暂停)。
 	rest := pending.toolCalls[1:]
-	return a.runSSHAgent(runCtx, conv, client, p, pending.connID, model.AISshModeStandard, a.aiSSHMaxSteps(), steps, nil, nil, rest)
+	skills := a.aiSSHSkills()
+	return a.runSSHAgent(runCtx, conv, client, p, pending.connID, model.AISshModeStandard, a.aiSSHMaxSteps(), skills, steps, nil, nil, rest)
 }
 
 // AISshCancel 停止当前正在进行的 SSH AI 请求(模型调用与远端命令会随上下文中断)。
@@ -437,6 +447,7 @@ func (a *App) runSSHAgent(
 	p model.AIProvider,
 	connID, mode string,
 	maxSteps int,
+	skills []aix.Skill,
 	steps []model.AISshStep,
 	commands []model.AISshCommand,
 	usage *model.AIUsage,
@@ -482,10 +493,10 @@ func (a *App) runSSHAgent(
 		if len(toolCalls) > 0 {
 			if mode == model.AISshModeSuggest {
 				// 建议模式: 只读自动执行, 写操作/危险命令转为脚本卡片, deny 拒绝。
-				a.processSSHSuggestCalls(ctx, conv, connID, toolCalls, &steps, &commands)
+				a.processSSHSuggestCalls(ctx, conv, connID, skills, toolCalls, &steps, &commands)
 			} else {
 				// 标准模式: 普通命令直接执行, destructive 暂停等待确认, deny 拒绝。
-				if pause := a.processSSHExecCalls(ctx, conv, connID, p, toolCalls, &steps); pause != nil {
+				if pause := a.processSSHExecCalls(ctx, conv, connID, p, skills, toolCalls, &steps); pause != nil {
 					r := build()
 					r.Pending = pause
 					return r, nil
@@ -595,6 +606,7 @@ func (a *App) processSSHSuggestCalls(
 	ctx context.Context,
 	conv *sshAIConversation,
 	connID string,
+	skills []aix.Skill,
 	calls []aix.ToolCall,
 	steps *[]model.AISshStep,
 	commands *[]model.AISshCommand,
@@ -602,6 +614,11 @@ func (a *App) processSSHSuggestCalls(
 	for _, tc := range calls {
 		if ctx.Err() != nil {
 			return
+		}
+		// skill_load: 加载技能步骤(本地读取, 不访问服务器), 任何模式下都自动允许。
+		if tc.Function.Name == aix.SkillToolName {
+			a.processSSHSkillCall(conv, skills, tc, steps)
+			continue
 		}
 		command, timeout, err := parseSSHExecArgs(tc)
 		if err != nil {
@@ -651,12 +668,18 @@ func (a *App) processSSHExecCalls(
 	conv *sshAIConversation,
 	connID string,
 	p model.AIProvider,
+	skills []aix.Skill,
 	calls []aix.ToolCall,
 	steps *[]model.AISshStep,
 ) *model.AISshPending {
 	for i, tc := range calls {
 		if ctx.Err() != nil {
 			return nil
+		}
+		// skill_load: 加载技能步骤(本地读取, 不访问服务器), 不改变 pending 队列里的位置语义。
+		if tc.Function.Name == aix.SkillToolName {
+			a.processSSHSkillCall(conv, skills, tc, steps)
+			continue
 		}
 		command, timeout, err := parseSSHExecArgs(tc)
 		if err != nil {
@@ -701,6 +724,82 @@ func (a *App) processSSHExecCalls(
 		}
 	}
 	return nil
+}
+
+// skillLoadArgs skill_load 工具的参数结构。
+type skillLoadArgs struct {
+	ID string `json:"id"`
+}
+
+// skillIDsText 列出可用技能 ID(用于错误提示, 方便模型修正参数)。
+func skillIDsText(skills []aix.Skill) string {
+	if len(skills) == 0 {
+		return "无"
+	}
+	ids := make([]string, 0, len(skills))
+	for _, s := range skills {
+		ids = append(ids, s.ID)
+	}
+	return strings.Join(ids, ", ")
+}
+
+// processSSHSkillCall 处理模型发起的 skill_load 工具调用: 本地读取技能完整步骤并作为工具结果写回模型,
+// 由模型按步骤继续执行(不访问服务器, 建议/标准模式都自动允许); 同时记录一条 skill 类型的步骤用于界面展示。
+func (a *App) processSSHSkillCall(conv *sshAIConversation, skills []aix.Skill, tc aix.ToolCall, steps *[]model.AISshStep) {
+	raw := strings.TrimSpace(tc.Function.Arguments)
+	id := ""
+	parseErr := ""
+	if raw != "" {
+		var args skillLoadArgs
+		if err := json.Unmarshal([]byte(raw), &args); err == nil {
+			id = strings.TrimSpace(args.ID)
+		} else {
+			// 兼容部分模型直接传 JSON 字符串(如 "disk-space")。
+			var s string
+			if err2 := json.Unmarshal([]byte(raw), &s); err2 == nil {
+				id = strings.TrimSpace(s)
+			} else {
+				parseErr = "参数不是合法 JSON，请使用 {\"id\":\"技能ID\"}"
+			}
+		}
+	}
+	if parseErr == "" && id == "" {
+		parseErr = "缺少 id 参数"
+	}
+	if parseErr != "" {
+		conv.messages = append(conv.messages, aix.ChatMessage{
+			Role: "tool", ToolCallID: tc.ID,
+			Content: "skill_load " + parseErr + "。可用技能 ID: " + skillIDsText(skills) + "。请修正后重试。",
+		})
+		*steps = append(*steps, model.AISshStep{
+			Kind: model.AISshStepKindSkill, SkillID: id, Command: id,
+			Status: model.AISshStepBlocked, Error: parseErr,
+		})
+		return
+	}
+	sk, ok := aix.SkillByID(skills, id)
+	if !ok {
+		conv.messages = append(conv.messages, aix.ChatMessage{
+			Role: "tool", ToolCallID: tc.ID,
+			Content: "未找到技能 \"" + id + "\"。可用技能 ID: " + skillIDsText(skills) + "。请从可用技能中选择，或直接按通用运维方法处理。",
+		})
+		*steps = append(*steps, model.AISshStep{
+			Kind: model.AISshStepKindSkill, SkillID: id, Command: id,
+			Status: model.AISshStepBlocked, Error: "未找到技能",
+		})
+		return
+	}
+	conv.messages = append(conv.messages, aix.ChatMessage{
+		Role: "tool", ToolCallID: tc.ID,
+		Content: "已加载技能「" + sk.Name + "」（" + sk.ID + "）的完整步骤：\n" + sk.Instructions +
+			"\n\n请按上述步骤继续完成用户请求，遵守当前模式的规则与安全策略；不要声称执行了未实际执行的命令。",
+	})
+	*steps = append(*steps, model.AISshStep{
+		Kind:    model.AISshStepKindSkill,
+		SkillID: sk.ID,
+		Command: sk.Name,
+		Status:  model.AISshStepDone,
+	})
 }
 
 // executeSSHStep 执行一条命令并生成步骤记录与回传模型的工具结果文本。

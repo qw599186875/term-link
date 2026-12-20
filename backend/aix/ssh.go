@@ -91,20 +91,44 @@ func BuildSSHUserMessage(prompt, terminalContext string) string {
 	return b.String()
 }
 
+// BuildSSHUserMessageWithSkills 构建携带显式技能步骤的用户消息(无技能时等同 BuildSSHUserMessage)。
+// 技能完整步骤随用户消息进入历史, 后续追问无需重复加载。
+func BuildSSHUserMessageWithSkills(prompt, terminalContext string, skills []Skill) string {
+	base := BuildSSHUserMessage(prompt, terminalContext)
+	if block := SkillInstructionsBlock(skills); block != "" {
+		return block + "\n\n【用户请求】\n" + base
+	}
+	return base
+}
+
 // sshExecToolParams ssh_exec 工具的参数 Schema。
 const sshExecToolParams = `{"type":"object","properties":{"command":{"type":"string","description":"要在目标服务器上执行的单条非交互 shell 命令"},"timeout_secs":{"type":"integer","description":"命令超时秒数(默认 60，最大 120)"}},"required":["command"]}`
 
-// SSHTools 返回提供给模型的工具列表(目前仅 ssh_exec)。
-// 建议模式与标准模式共用: 建议模式下由后端校验只读后执行, 写操作转为脚本卡片。
+// skillToolParams skill_load 工具的参数 Schema。
+const skillToolParams = `{"type":"object","properties":{"id":{"type":"string","description":"要加载的技能 ID（见系统提示词中的可用技能列表）"}},"required":["id"]}`
+
+// SSHTools 返回提供给模型的工具列表: ssh_exec(在目标服务器执行命令) 与 skill_load(加载技能步骤)。
+// 建议模式与标准模式共用: 建议模式下由后端校验只读后执行, 写操作转为脚本卡片;
+// skill_load 只读取本地技能说明, 不访问服务器, 两种模式下都自动执行。
 func SSHTools() []Tool {
-	return []Tool{{
-		Type: "function",
-		Function: ToolDef{
-			Name:        SSHExecToolName,
-			Description: "在当前 SSH 会话的目标服务器上执行一条非交互 shell 命令并返回其输出。每次调用在独立 shell 中执行，不保留 cd 与环境变量。建议模式下只有只读查询会自动执行，写操作会转为待用户确认的脚本；标准模式下危险命令需用户确认。",
-			Parameters:  json.RawMessage(sshExecToolParams),
+	return []Tool{
+		{
+			Type: "function",
+			Function: ToolDef{
+				Name:        SSHExecToolName,
+				Description: "在当前 SSH 会话的目标服务器上执行一条非交互 shell 命令并返回其输出。每次调用在独立 shell 中执行，不保留 cd 与环境变量。建议模式下只有只读查询会自动执行，写操作会转为待用户确认的脚本；标准模式下危险命令需用户确认。",
+				Parameters:  json.RawMessage(sshExecToolParams),
+			},
 		},
-	}}
+		{
+			Type: "function",
+			Function: ToolDef{
+				Name:        SkillToolName,
+				Description: "按技能 ID 加载系统提示词「可用技能」中的操作手册完整步骤（本地读取，不会在服务器上执行任何命令）。当用户任务与某个技能匹配时，先调用本工具加载步骤，再按步骤使用 ssh_exec 执行。",
+				Parameters:  json.RawMessage(skillToolParams),
+			},
+		},
+	}
 }
 
 // shellFenceLangs 视为 shell 命令的代码块语言标记。

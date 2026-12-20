@@ -14,13 +14,13 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {NInput, NSelect, useMessage} from 'naive-ui'
 import {
-  ArrowUp, Bot, ChevronDown, Copy, Eraser, ListTodo, LoaderCircle, Pencil, PencilLine,
+  ArrowUp, BookOpen, Bot, ChevronDown, Copy, Eraser, ListTodo, LoaderCircle, Pencil, PencilLine,
   Plus, ShieldAlert, Square, Terminal, Trash2
 } from 'lucide-vue-next'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import ConfirmDialog from '@/components/data/common/ConfirmDialog.vue'
 import {
-  AIProviderList, AISshCancel, AISshChat, AISshConfirm, AISshReset, ClipboardSetText
+  AIProviderList, AISkillsList, AISshCancel, AISshChat, AISshConfirm, AISshReset, ClipboardSetText
 } from '@/bridge'
 import {model} from '@/bridge/models'
 import {useTabStore} from '@/stores/tab'
@@ -144,6 +144,8 @@ function loadTasksForScope() {
   msgSeq = Math.max(0, ...list.flatMap((t) => t.messages.map((m) => m.id))) + 1
   taskMenuOpen.value = false
   renaming.value = false
+  skillMenuOpen.value = false
+  selectedSkillId.value = ''
   err.value = ''
   expandedSteps.value = {}
   filledCommand.value = ''
@@ -177,6 +179,8 @@ function switchTask(id: string) {
   expandedSteps.value = {}
   err.value = ''
   filledCommand.value = ''
+  skillMenuOpen.value = false
+  selectedSkillId.value = ''
   saveSshAiActiveTask(taskScope.value, id)
   scrollToBottom()
 }
@@ -203,6 +207,8 @@ function createTask() {
   expandedSteps.value = {}
   err.value = ''
   filledCommand.value = ''
+  skillMenuOpen.value = false
+  selectedSkillId.value = ''
   saveSshAiActiveTask(taskScope.value, task.id)
   message.success('已新建任务')
   scrollToBottom()
@@ -300,6 +306,8 @@ async function doClear() {
   t.updatedAt = Date.now()
   expandedSteps.value = {}
   filledCommand.value = ''
+  selectedSkillId.value = ''
+  skillMenuOpen.value = false
   err.value = ''
   message.success('已清空当前对话')
   scrollToBottom()
@@ -359,6 +367,43 @@ function onModelChange(v: string) {
   t.providerId = opt.providerId
   t.model = opt.model
   t.updatedAt = Date.now()
+}
+
+/* ===================== 技能(操作手册)选择 ===================== */
+
+const skills = ref<model.AISkillInfo[]>([])
+const skillMenuOpen = ref(false)
+const selectedSkillId = ref('')
+const selectedSkill = computed(() => skills.value.find((s) => s.id === selectedSkillId.value) || null)
+
+async function loadSkills() {
+  try {
+    skills.value = await AISkillsList()
+  } catch {
+    skills.value = []
+  }
+  if (selectedSkillId.value && !skills.value.some((s) => s.id === selectedSkillId.value)) {
+    selectedSkillId.value = ''
+  }
+}
+
+function toggleSkillMenu() {
+  if (busy.value || !skills.value.length) return
+  skillMenuOpen.value = !skillMenuOpen.value
+}
+
+function chooseSkill(id: string) {
+  skillMenuOpen.value = false
+  if (!id) return
+  const s = skills.value.find((x) => x.id === id)
+  if (!s) return
+  selectedSkillId.value = id
+  message.info(`已选择技能：${s.name}（仅本条消息生效，将由 AI 按步骤执行）`)
+}
+
+function clearSkill() {
+  skillMenuOpen.value = false
+  selectedSkillId.value = ''
 }
 
 /* ===================== 模式 / 上下文开关 ===================== */
@@ -505,6 +550,8 @@ function mergeCommands(prev: UiCommand[] | undefined, next: UiCommand[]): UiComm
 
 function mapSteps(list: model.AISshStep[] | null | undefined): UiStep[] {
   return (list || []).map((s) => ({
+    kind: s.kind || '',
+    skillId: s.skillId || '',
     command: s.command || '',
     risk: s.risk || '',
     readOnly: !!s.readOnly,
@@ -573,12 +620,17 @@ async function send() {
 
   const token = ++runSeq
   const key = backendKeyFor(t.id)
+  // 本条消息显式选择的技能(仅本条生效): 发送后清除选择, 用户气泡保留技能名称标记。
+  const chosenSkill = selectedSkill.value
   const userMsg: UiMsg = {id: ++msgSeq, role: 'user', content: text}
+  if (chosenSkill) userMsg.skill = chosenSkill.name
   const aiMsg: UiMsg = {id: ++msgSeq, role: 'assistant', content: '', steps: []}
   t.messages.push(userMsg, aiMsg)
   t.updatedAt = Date.now()
   if (!t.title || t.title === '新任务') t.title = defaultTaskTitle(text)
   prompt.value = ''
+  selectedSkillId.value = ''
+  skillMenuOpen.value = false
   err.value = ''
   filledCommand.value = ''
   busy.value = true
@@ -595,6 +647,7 @@ async function send() {
       model: t.model,
       mode: t.mode,
       prompt: text,
+      skills: chosenSkill ? [chosenSkill.id] : [],
       context: includeCtx ? (props.getTerminalContext?.() || '') : '',
       includeContext: includeCtx
     })
@@ -744,6 +797,7 @@ watch(taskScope, () => {
 onMounted(() => {
   loadTasksForScope()
   void loadProviders()
+  void loadSkills()
 })
 
 onBeforeUnmount(() => {
@@ -894,7 +948,17 @@ onBeforeUnmount(() => {
       <template v-for="m in messages" :key="m.id">
         <!-- 用户消息 -->
         <div v-if="m.role === 'user'" class="flex justify-end">
-          <div class="max-w-[92%] rounded-md rounded-tr-sm border border-primary/30 bg-primary/10 px-2 py-1.5 text-[12px] leading-5 whitespace-pre-wrap break-words text-text-main select-text">{{ m.content }}</div>
+          <div class="flex max-w-[92%] flex-col items-end gap-0.5">
+            <div
+              v-if="m.skill"
+              class="flex items-center gap-1 rounded border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[9px] leading-3 text-primary"
+              :title="`本条消息已启用技能：${m.skill}`"
+            >
+              <BookOpen :size="9" class="shrink-0"/>
+              <span class="truncate">技能 · {{ m.skill }}</span>
+            </div>
+            <div class="max-w-full rounded-md rounded-tr-sm border border-primary/30 bg-primary/10 px-2 py-1.5 text-[12px] leading-5 whitespace-pre-wrap break-words text-text-main select-text">{{ m.content }}</div>
+          </div>
         </div>
 
         <!-- AI 消息 -->
@@ -913,26 +977,40 @@ onBeforeUnmount(() => {
             <div
               v-for="(s, i) in m.steps"
               :key="i"
-              class="rounded border border-line/60 bg-canvas/40 px-1.5 py-1"
+              class="rounded border px-1.5 py-1"
+              :class="s.kind === 'skill' ? 'border-primary/25 bg-primary/5' : 'border-line/60 bg-canvas/40'"
             >
               <div class="flex min-w-0 items-center gap-1">
                 <span class="shrink-0 rounded border px-1 text-[9px] leading-4" :class="stepBadgeClass(s.status)">{{ stepLabel(s.status) }}</span>
-                <span
-                  v-if="s.readOnly"
-                  class="shrink-0 rounded border border-primary/40 bg-primary/10 px-1 text-[9px] leading-4 text-primary"
-                  title="建议模式自动执行的只读查询命令"
-                >只读</span>
-                <code class="min-w-0 flex-1 truncate font-mono text-[11px] text-text-main" :title="s.command">{{ s.command }}</code>
-                <span v-if="s.durationMs" class="shrink-0 text-[9px] text-text-dim">{{ s.durationMs }}ms</span>
-                <button
-                  v-if="s.output"
-                  type="button"
-                  class="shrink-0 rounded px-1 text-[9px] text-text-dim hover:bg-raised hover:text-text-main"
-                  :title="isStepOpen(m.id, i) ? '收起输出' : '展开输出'"
-                  @click="toggleStep(m.id, i)"
-                >
-                  {{ isStepOpen(m.id, i) ? '收起' : '输出' }}
-                </button>
+                <!-- 技能加载步骤(本地读取技能步骤说明, 不访问服务器) -->
+                <template v-if="s.kind === 'skill'">
+                  <span
+                    class="flex shrink-0 items-center gap-0.5 rounded border border-primary/40 bg-primary/10 px-1 text-[9px] leading-4 text-primary"
+                    title="按需加载技能步骤说明（本地读取，不访问服务器）"
+                  >
+                    <BookOpen :size="9"/>技能
+                  </span>
+                  <span class="min-w-0 flex-1 truncate text-[11px] font-medium text-text-main" :title="`已加载技能：${s.command}（${s.skillId || ''}）`">{{ s.command }}</span>
+                  <span v-if="s.skillId" class="shrink-0 truncate text-[9px] text-text-dim">{{ s.skillId }}</span>
+                </template>
+                <template v-else>
+                  <span
+                    v-if="s.readOnly"
+                    class="shrink-0 rounded border border-primary/40 bg-primary/10 px-1 text-[9px] leading-4 text-primary"
+                    title="建议模式自动执行的只读查询命令"
+                  >只读</span>
+                  <code class="min-w-0 flex-1 truncate font-mono text-[11px] text-text-main" :title="s.command">{{ s.command }}</code>
+                  <span v-if="s.durationMs" class="shrink-0 text-[9px] text-text-dim">{{ s.durationMs }}ms</span>
+                  <button
+                    v-if="s.output"
+                    type="button"
+                    class="shrink-0 rounded px-1 text-[9px] text-text-dim hover:bg-raised hover:text-text-main"
+                    :title="isStepOpen(m.id, i) ? '收起输出' : '展开输出'"
+                    @click="toggleStep(m.id, i)"
+                  >
+                    {{ isStepOpen(m.id, i) ? '收起' : '输出' }}
+                  </button>
+                </template>
               </div>
               <div v-if="s.error" class="mt-1 whitespace-pre-wrap break-all text-[10px] leading-4 text-danger">{{ s.error }}</div>
               <pre
@@ -1043,6 +1121,23 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="rounded-lg border border-line bg-canvas/50 transition focus-within:border-primary/50">
+        <!-- 已选技能提示(仅本条消息生效, 发送后自动清除) -->
+        <div v-if="selectedSkill" class="flex items-center gap-1 px-2 pt-1.5">
+          <span
+            class="flex min-w-0 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] leading-4 text-primary"
+            :title="selectedSkill.description"
+          >
+            <BookOpen :size="10" class="shrink-0"/>
+            <span class="truncate">技能：{{ selectedSkill.name }}</span>
+            <button
+              type="button"
+              class="shrink-0 rounded px-0.5 leading-3 transition hover:bg-primary/20"
+              title="移除技能"
+              @click="clearSkill"
+            >×</button>
+          </span>
+          <span class="truncate text-[9px] text-text-dim">仅本条消息生效</span>
+        </div>
         <NInput
           v-model:value="prompt"
           type="textarea"
@@ -1054,7 +1149,7 @@ onBeforeUnmount(() => {
           @keydown.ctrl.enter="send"
           @keydown.meta.enter="send"
         />
-        <div class="flex items-center gap-1 px-1.5 pb-1.5">
+        <div class="relative flex items-center gap-1 px-1.5 pb-1.5">
           <!-- 模式切换(仅切换当前任务模式, 不清空对话) -->
           <div
             class="flex shrink-0 overflow-hidden rounded border border-line/80 bg-canvas p-0.5 text-[10px] leading-none"
@@ -1092,6 +1187,19 @@ onBeforeUnmount(() => {
           >
             <Terminal :size="12"/>
           </button>
+          <!-- 技能选择(操作手册, 仅本条消息生效; 也可由 AI 按任务自动调用 skill_load) -->
+          <div class="shrink-0">
+            <button
+              type="button"
+              class="flex h-6 w-6 items-center justify-center rounded border transition disabled:opacity-40"
+              :class="selectedSkillId ? 'border-primary/50 bg-primary/15 text-primary' : 'border-line/70 text-text-dim hover:text-text-main'"
+              :disabled="busy || !skills.length"
+              :title="selectedSkill ? `已选择技能：${selectedSkill.name}（点击更换）` : '选择技能（按需加载操作手册步骤）'"
+              @click="toggleSkillMenu"
+            >
+              <BookOpen :size="12"/>
+            </button>
+          </div>
           <!-- 模型选择(同时切换 Provider 与模型, 不清空对话) -->
           <div class="min-w-0 flex-1" title="选择模型（切换不会清空对话）">
             <NSelect
@@ -1125,6 +1233,40 @@ onBeforeUnmount(() => {
           >
             <ArrowUp :size="13"/>
           </button>
+          <!-- 技能列表(向上展开, 与输入卡片等宽; 点击遮罩关闭) -->
+          <template v-if="skillMenuOpen">
+            <div class="fixed inset-0 z-30" @click="skillMenuOpen = false"></div>
+            <div class="absolute bottom-full left-0 right-0 z-40 mb-1 max-h-64 overflow-y-auto rounded-md border border-line bg-panel p-1 shadow-xl">
+              <div class="flex items-center justify-between gap-1 px-1.5 py-1 text-[10px] text-text-dim">
+                <span class="truncate">技能（{{ skills.length }}）· 仅本条消息生效</span>
+                <button
+                  v-if="selectedSkillId"
+                  type="button"
+                  class="shrink-0 rounded px-1 text-text-dim transition hover:bg-raised hover:text-text-main"
+                  @click="clearSkill"
+                >不使用技能</button>
+              </div>
+              <button
+                v-for="sk in skills"
+                :key="sk.id"
+                type="button"
+                class="block w-full rounded px-1.5 py-1 text-left transition"
+                :class="sk.id === selectedSkillId ? 'bg-primary/15' : 'hover:bg-raised/70'"
+                :title="sk.description"
+                @click="chooseSkill(sk.id)"
+              >
+                <div class="flex items-center gap-1">
+                  <span
+                    class="min-w-0 flex-1 truncate text-[11px]"
+                    :class="sk.id === selectedSkillId ? 'text-primary' : 'text-text-main'"
+                  >{{ sk.name }}</span>
+                  <span v-if="sk.source === 'user'" class="shrink-0 rounded border border-line px-0.5 text-[9px] leading-3 text-text-dim">自定义</span>
+                </div>
+                <div class="mt-0.5 truncate text-[9px] leading-3 text-text-dim">{{ sk.description }}</div>
+              </button>
+              <div v-if="!skills.length" class="px-1.5 py-2 text-[10px] text-text-dim">暂无可用技能</div>
+            </div>
+          </template>
         </div>
       </div>
       <div class="mt-1 flex items-center gap-1 px-0.5 text-[10px] leading-4 text-text-dim">

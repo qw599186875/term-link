@@ -174,6 +174,48 @@ export class AIProviderPreset {
 }
 
 /**
+ * AISkillInfo 技能目录项(供前端选择; 不含完整步骤文本)。
+ */
+export class AISkillInfo {
+    "id": string;
+    "name": string;
+    "description": string;
+    "tags"?: string[];
+
+    /**
+     * builtin | user
+     */
+    "source"?: string;
+
+    /** Creates a new AISkillInfo instance. */
+    constructor($$source: Partial<AISkillInfo> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("description" in $$source)) {
+            this["description"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AISkillInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AISkillInfo {
+        const $$createField3_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("tags" in $$parsedSource) {
+            $$parsedSource["tags"] = $$createField3_0($$parsedSource["tags"]);
+        }
+        return new AISkillInfo($$parsedSource as Partial<AISkillInfo>);
+    }
+}
+
+/**
  * AISqlAssistRequest SQL 助手请求。
  */
 export class AISqlAssistRequest {
@@ -406,6 +448,11 @@ export class AISshRequest {
     "includeContext"?: boolean;
 
     /**
+     * Skills 用户为当前消息显式选择的技能 ID 列表(后端将完整步骤注入该条用户消息; 切换/后续消息不延续)。
+     */
+    "skills"?: string[];
+
+    /**
      * NewSession 为 true 时清空该窗格/任务历史上下文, 开启新对话。
      */
     "newSession"?: boolean;
@@ -429,7 +476,11 @@ export class AISshRequest {
      * Creates a new AISshRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): AISshRequest {
+        const $$createField9_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("skills" in $$parsedSource) {
+            $$parsedSource["skills"] = $$createField9_0($$parsedSource["skills"]);
+        }
         return new AISshRequest($$parsedSource as Partial<AISshRequest>);
     }
 }
@@ -510,9 +561,14 @@ export class AISshResult {
 }
 
 /**
- * AISshStep 执行的一步命令及其结果(建议模式的只读查询 / 标准模式的执行步骤)。
+ * AISshStep 执行的一步命令及其结果(建议模式的只读查询 / 标准模式的执行步骤 / 技能加载步骤)。
  */
 export class AISshStep {
+    /**
+     * Kind 步骤类型: exec(默认, shell 命令) | skill(加载技能, Command 为技能名称, SkillID 为技能 ID)。
+     */
+    "kind"?: string;
+    "skillId"?: string;
     "command": string;
     "risk"?: string;
 

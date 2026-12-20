@@ -131,8 +131,26 @@ type AISshCommand struct {
 	Note    string `json:"note,omitempty"` // 风险原因(命中策略时)
 }
 
-// AISshStep 执行的一步命令及其结果(建议模式的只读查询 / 标准模式的执行步骤)。
+// SSH 执行步骤类型。
+const (
+	AISshStepKindExec  = "exec"  // shell 命令(默认, 空值同此)
+	AISshStepKindSkill = "skill" // 加载技能步骤说明(本地工具, 不访问服务器)
+)
+
+// AISkillInfo 技能目录项(供前端选择; 不含完整步骤文本)。
+type AISkillInfo struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Tags        []string `json:"tags,omitempty"`
+	Source      string   `json:"source,omitempty"` // builtin | user
+}
+
+// AISshStep 执行的一步命令及其结果(建议模式的只读查询 / 标准模式的执行步骤 / 技能加载步骤)。
 type AISshStep struct {
+	// Kind 步骤类型: exec(默认, shell 命令) | skill(加载技能, Command 为技能名称, SkillID 为技能 ID)。
+	Kind       string `json:"kind,omitempty"`
+	SkillID    string `json:"skillId,omitempty"`
 	Command    string `json:"command"`
 	Risk       string `json:"risk,omitempty"`
 	ReadOnly   bool   `json:"readOnly,omitempty"` // 建议模式下自动执行的只读查询
@@ -160,6 +178,8 @@ type AISshRequest struct {
 	// Context 终端最近输出(仅在 IncludeContext 为 true 时由前端附带)。
 	Context        string `json:"context,omitempty"`
 	IncludeContext bool   `json:"includeContext,omitempty"`
+	// Skills 用户为当前消息显式选择的技能 ID 列表(后端将完整步骤注入该条用户消息; 切换/后续消息不延续)。
+	Skills []string `json:"skills,omitempty"`
 	// NewSession 为 true 时清空该窗格/任务历史上下文, 开启新对话。
 	NewSession bool `json:"newSession,omitempty"`
 }

@@ -13,8 +13,12 @@ export interface SshAiCommand {
   note?: string
 }
 
-/** 自动执行的命令步骤(建议模式只读查询 / 标准模式全部执行)。 */
+/** 自动执行的命令步骤(建议模式只读查询 / 标准模式全部执行 / 技能加载步骤)。 */
 export interface SshAiStep {
+  /** exec(shell 命令, 默认) | skill(加载技能步骤, command 为技能名称) */
+  kind?: string
+  /** 技能步骤对应的技能 ID */
+  skillId?: string
   command: string
   risk?: string
   /** 建议模式下自动执行的只读查询 */
@@ -30,6 +34,8 @@ export interface SshAiMsg {
   id: number
   role: 'user' | 'assistant'
   content: string
+  /** 用户消息显式选择的技能名称(仅用于气泡展示) */
+  skill?: string
   commands?: SshAiCommand[]
   steps?: SshAiStep[]
   cancelled?: boolean
@@ -131,6 +137,8 @@ function normalizeMsg(raw: unknown, fallbackId: number): SshAiMsg | null {
     msg.steps = r.steps
       .filter((s): s is Record<string, unknown> => !!s && typeof s === 'object')
       .map((s) => ({
+        kind: typeof s.kind === 'string' ? s.kind : '',
+        skillId: typeof s.skillId === 'string' ? s.skillId : '',
         command: typeof s.command === 'string' ? s.command : '',
         risk: typeof s.risk === 'string' ? s.risk : '',
         readOnly: !!s.readOnly,
@@ -141,6 +149,7 @@ function normalizeMsg(raw: unknown, fallbackId: number): SshAiMsg | null {
       }))
   }
   if (r.cancelled) msg.cancelled = true
+  if (typeof r.skill === 'string' && r.skill) msg.skill = r.skill
   if (typeof r.providerName === 'string') msg.providerName = r.providerName
   if (typeof r.model === 'string') msg.model = r.model
   return msg
@@ -188,6 +197,8 @@ function taskForPersist(t: SshAiTask): SshAiTask {
     }
     if (m.steps?.length) {
       out.steps = m.steps.slice(-PERSIST_STEP_LIMIT).map((s) => ({
+        kind: s.kind || '',
+        skillId: s.skillId || '',
         command: clipText(s.command, PERSIST_COMMAND_LIMIT),
         risk: s.risk || '',
         readOnly: !!s.readOnly,
@@ -198,6 +209,7 @@ function taskForPersist(t: SshAiTask): SshAiTask {
       }))
     }
     if (m.cancelled) out.cancelled = true
+    if (m.skill) out.skill = m.skill
     if (m.providerName) out.providerName = m.providerName
     if (m.model) out.model = m.model
     return out

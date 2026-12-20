@@ -4,6 +4,7 @@
 export {
     AIProvider,
     AIProviderPreset,
+    AISkillInfo,
     AISqlAssistRequest,
     AISqlAssistResult,
     AISshCommand,
