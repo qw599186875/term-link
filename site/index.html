@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TermLink — 一站式桌面运维终端</title>
-  <meta name="description" content="TermLink 是面向服务器运维的桌面终端：SSH、SFTP、Docker、防火墙、监控、代理浏览器，一个窗口全部搞定。">
+  <title>TermLink — 面向运维的桌面终端</title>
+  <meta name="description" content="TermLink 是面向服务器运维的 Windows 桌面终端：SSH、SFTP、Docker、防火墙、监控、公钥部署、代理浏览器，一个窗口完成日常运维。">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -13,13 +13,15 @@
       <a class="brand" href="#top" aria-label="TermLink 首页">
         <span class="brand-mark">TL</span>
         <span class="brand-name">TermLink</span>
+        <span class="brand-tag">运维终端</span>
       </a>
-      <nav class="nav">
+      <nav class="nav" aria-label="页面导航">
         <a href="#features">核心能力</a>
+        <a href="#multiexec">分屏执行</a>
+        <a href="#monitor">监控中心</a>
         <a href="#ops">运维增强</a>
-        <a href="#screens">界面预览</a>
+        <a href="#gallery">界面实拍</a>
         <a href="#start">快速开始</a>
-        <a href="#download">下载</a>
       </nav>
       <button id="themeToggle" class="theme-toggle" type="button" aria-label="切换明暗主题">切换主题</button>
     </div>
@@ -31,136 +33,365 @@
         <p class="eyebrow">Windows 桌面运维终端 · 本地优先</p>
         <h1>把服务器运维<br>装进一个窗口</h1>
         <p class="hero-desc">
-          SSH 连接、SFTP 文件管理、Docker 容器、防火墙、监控指标、公钥部署、代理浏览器——
-          TermLink 用一套界面把日常运维的高频操作串起来，少开几个窗口，少切几次上下文。
+          TermLink 把日常运维的高频动作串成一条线：SSH 终端、分组同步的分屏批量执行、SFTP 文件传输、Docker 与防火墙管理、性能监控、公钥一键部署，以及直接穿透到服务器网络的代理浏览器。
         </p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#download">下载 Windows 版</a>
-          <a class="btn" href="https://gitee.com/juede/term-link" target="_blank" rel="noopener">Gitee 仓库</a>
-          <a class="btn" href="https://github.com/qw599186875/term-link" target="_blank" rel="noopener">GitHub 仓库</a>
+          <a class="btn" href="#gallery">看界面实拍</a>
         </div>
-        <p class="hero-note">当前版本 0.1.0-dev · 布局参照 MobaXterm · Go + Wails + Vue 3 + xterm.js</p>
+        <p class="hero-note">当前版本 0.1.0 · 布局参照 MobaXterm · Go + Wails + Vue 3 + xterm.js</p>
+        <ul class="hero-flags" aria-label="重点特性">
+          <li>同组输入同步</li>
+          <li>多组互不干扰</li>
+          <li>9 视图监控</li>
+          <li>代理浏览器</li>
+        </ul>
+        <dl class="hero-stats">
+          <div><dt>8 类</dt><dd>连接协议</dd></div>
+          <div><dt>9 个</dt><dd>监控视图</dd></div>
+          <div><dt>9 类</dt><dd>内置服务</dd></div>
+          <div><dt>本地</dt><dd>加密存储</dd></div>
+        </dl>
       </div>
-      <div class="hero-panel" aria-label="功能概览">
-        <div class="panel-title">一个窗口里有什么</div>
-        <div class="panel-grid">
-          <div><strong>01</strong><span>会话树 / 多标签 / 分屏</span></div>
-          <div><strong>02</strong><span>SSH / SFTP / Telnet / 串口</span></div>
-          <div><strong>03</strong><span>Docker / 防火墙 / 监控</span></div>
-          <div><strong>04</strong><span>命令库 / 宏 / 笔记 / 收藏</span></div>
-        </div>
-        <div class="panel-foot">凭据加密保存在本机 · 不做云上传</div>
-      </div>
+
+      <button
+        class="hero-shot"
+        type="button"
+        data-src="assets/screenshots/home.png"
+        data-cap="首页概览：左侧功能导航与常用会话，右侧工作台"
+        aria-label="放大查看 TermLink 首页截图"
+      >
+        <span class="window-bar">
+          <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="window-title">TermLink · 首页</span>
+        </span>
+        <img src="assets/screenshots/home.png" alt="TermLink 首页界面：左侧会话树与功能导航，右侧工作台与功能预览" fetchpriority="high">
+      </button>
     </section>
 
     <section id="features" class="section wrap">
       <div class="section-head">
-        <h2>核心能力</h2>
-        <p>从连接到操作，再到复用，覆盖一次运维任务的完整链路。</p>
+        <p class="section-kicker">核心能力</p>
+        <h2>从连接到处置，少切几个窗口</h2>
+        <p>终端、文件、监控、容器、网络工具都在同一套界面里，常用的高频操作不用来回切换工具。</p>
       </div>
       <div class="cards">
         <article class="card">
-          <h3>多协议连接</h3>
-          <p>SSH 支持密码、私钥、键盘交互认证；另有 SFTP、Telnet、串口、本地终端、RDP、FTP、VNC。SSH 支持断线重连与终端自适应。</p>
+          <h3>SSH 终端与分组分屏</h3>
+          <p>密码、私钥、键盘交互认证；登录脚本、断线重连、终端自适应；多标签与分屏之外，支持批量执行模式：A / B / C / D 分组，同组输入同步、多组独立。</p>
         </article>
         <article class="card">
-          <h3>会话与分屏</h3>
-          <p>多级文件夹、拖拽移入、收藏、搜索、导入导出；多标签与水平/垂直分屏，批量执行把同一条命令发到多台机器。</p>
+          <h3>SFTP 双栏文件管理</h3>
+          <p>本机与远端双栏浏览，支持上传下载、权限修改、重命名、软链接识别；传输队列可看进度、取消与历史。</p>
         </article>
         <article class="card">
-          <h3>文件传输</h3>
-          <p>SFTP 面板支持路径输入、收藏夹、上传下载、权限修改、软链接识别与跳转；独立 SFTP 会话与传输队列可查看进度、取消和历史。</p>
+          <h3>监控中心</h3>
+          <p>性能、进程、端口、磁盘、网卡、防火墙、服务、Docker、系统信息 9 个视图集中在一个弹窗，点开即可巡检。</p>
         </article>
         <article class="card">
-          <h3>效率工具</h3>
-          <p>命令库、宏录制与回放、Markdown 笔记、按类型收藏；SSH 隧道支持本地转发与动态 SOCKS5，另带 Ping、Traceroute、Nslookup 等网络工具。</p>
+          <h3>Docker 与防火墙</h3>
+          <p>容器列表、状态、重启策略与批量操作；防火墙 zone、服务、端口与富规则可视化查看和调整。</p>
         </article>
         <article class="card">
-          <h3>安全设计</h3>
-          <p>主密码采用 AES-GCM + PBKDF2；启用后敏感字段加密保存。支持密钥管理、客户端指纹伪装、全屏锁屏与退出确认。</p>
+          <h3>公钥一键部署</h3>
+          <p>选择托管密钥，检查目标主机现状，一键写入目标账号的 authorized_keys，新机器初始化少走一遍手工流程。</p>
         </article>
         <article class="card">
-          <h3>数据与兼容</h3>
-          <p>数据放在本机 <code>~/.termlink</code>，可迁移目录；支持 JSON 导入导出，兼容旧版数据结构，换机器也能带走配置。</p>
+          <h3>代理浏览器</h3>
+          <p>打开系统代理浏览器窗口，窗口内所有网页流量经当前 SSH 会话出站；关闭浏览器窗口后本地代理自动停止。</p>
         </article>
       </div>
     </section>
 
-    <section id="ops" class="section wrap section-alt">
+    <section id="multiexec" class="section wrap">
+      <div class="multiexec-layout">
+        <div class="multiexec-copy">
+          <p class="section-kicker">分屏批量执行</p>
+          <h2>几台机器一起敲，<br>但各组互不干扰</h2>
+          <p class="multiexec-desc">
+            分屏不只是把终端摆在一起。进入批量执行模式后，每个窗口可以标记 A / B / C / D 组：同组窗口输入同步，组内所有机器一起执行；不同组各干各的，互不影响。
+          </p>
+          <ul class="feature-list">
+            <li><strong>同组输入同步</strong><span>往一个窗口敲命令，同组窗口同时收到并执行，适合多台 Web 节点同步巡检或批量变更。</span></li>
+            <li><strong>多组独立</strong><span>顶部提示“各组独立”，A 组在做批量操作时，B 组可以单独登录排查或看日志。</span></li>
+            <li><strong>单窗口排除</strong><span>临时不想被同步的窗口点一下「排除」即可，不用拆掉当前分屏布局。</span></li>
+            <li><strong>多重粘贴与布局预设</strong><span>支持多重粘贴；顶部分屏预设 1 / 2 / 3 / 4 一键切换，退出多执行模式即恢复普通终端。</span></li>
+          </ul>
+          <p class="multiexec-tip">典型用法：三台 Web 节点同放 A 组同步执行命令；数据库或日志节点单独放 B 组，随查随看。</p>
+        </div>
+        <button
+          class="multiexec-shot shot-card"
+          type="button"
+          data-src="assets/screenshots/ssh-multi-exec.png"
+          data-cap="批量执行模式：3 个窗口同属 A 组，输入同步到同组窗口，各组独立"
+          aria-label="放大查看分屏批量执行截图"
+        >
+          <img src="assets/screenshots/ssh-multi-exec.png" alt="SSH 批量执行模式：三个分屏窗口都标记为 A 组，顶部显示输入同步到同组窗口、各组独立" loading="lazy">
+          <span class="shot-cap">3 窗口同属 A 组：输入同步到同组窗口，各组独立（A / B / C / D）</span>
+        </button>
+      </div>
+    </section>
+
+    <section id="monitor" class="section section-alt">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="section-kicker">监控中心</p>
+          <h2>一台服务器的体检报告</h2>
+          <p>不用记一堆命令，也不用把输出粘到别处看。监控详情按运维排查顺序拆成 9 个页签。</p>
+        </div>
+        <div class="monitor-layout">
+          <button
+            class="monitor-main shot-card"
+            type="button"
+            data-src="assets/screenshots/monitor-performance.png"
+            data-cap="监控 · 性能：CPU、内存、磁盘、网络实时曲线"
+            aria-label="放大查看监控性能截图"
+          >
+            <img src="assets/screenshots/monitor-performance.png" alt="监控性能界面：CPU 5.7%、内存 76.5%、磁盘 78.0%，以及 CPU 负载曲线" loading="lazy">
+            <span class="shot-cap">性能：CPU / 内存 / 磁盘 / 网络实时曲线</span>
+          </button>
+          <div class="monitor-side">
+            <button class="shot-card" type="button" data-src="assets/screenshots/monitor-docker.png" data-cap="监控 · Docker：容器状态、镜像、重启策略与日志入口" aria-label="放大查看 Docker 监控截图">
+              <img src="assets/screenshots/monitor-docker.png" alt="Docker 监控界面：容器列表、运行状态与镜像" loading="lazy">
+              <span class="shot-cap">Docker：容器状态与操作</span>
+            </button>
+            <button class="shot-card" type="button" data-src="assets/screenshots/monitor-firewall.png" data-cap="监控 · 防火墙：zone、服务、端口与富规则" aria-label="放大查看防火墙监控截图">
+              <img src="assets/screenshots/monitor-firewall.png" alt="防火墙监控界面：zone、服务、端口与富规则列表" loading="lazy">
+              <span class="shot-cap">防火墙：zone / 端口 / 富规则</span>
+            </button>
+            <button class="shot-card" type="button" data-src="assets/screenshots/monitor-services.png" data-cap="监控 · 服务：systemd 服务状态、启停、重启与配置" aria-label="放大查看服务监控截图">
+              <img src="assets/screenshots/monitor-services.png" alt="服务监控界面：systemd 服务列表、运行状态与自启状态" loading="lazy">
+              <span class="shot-cap">服务：启停 / 重启 / 自启</span>
+            </button>
+            <button class="shot-card" type="button" data-src="assets/screenshots/monitor-ports.png" data-cap="监控 · 端口：监听地址、协议、PID 与进程名" aria-label="放大查看端口监控截图">
+              <img src="assets/screenshots/monitor-ports.png" alt="端口监控界面：端口、协议、监听地址、PID 与进程名" loading="lazy">
+              <span class="shot-cap">端口：协议 / 地址 / 进程</span>
+            </button>
+          </div>
+        </div>
+        <ul class="tab-pills" aria-label="监控中心页签">
+          <li>性能</li>
+          <li>进程</li>
+          <li>端口</li>
+          <li>磁盘</li>
+          <li>网卡</li>
+          <li>防火墙</li>
+          <li>服务</li>
+          <li>Docker</li>
+          <li>系统信息</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="ops" class="section wrap">
       <div class="section-head">
-        <h2>运维增强</h2>
-        <p>这些是日常最费时间的操作：容器、防火墙、指标、密钥、内网服务。TermLink 把它们放进同一个终端。</p>
+        <p class="section-kicker">运维增强</p>
+        <h2>那些最费时间的“顺手活”</h2>
+        <p>容器、防火墙、密钥、内网页面、临时调试服务，单看都不难，烦的是每次都要换工具、翻命令。</p>
       </div>
       <div class="ops-grid">
         <article class="ops-item">
           <span class="ops-index">01</span>
           <h3>Docker 管理</h3>
-          <p>在当前 SSH 会话上直接查看容器、镜像与日志，常用操作不用另开工具。</p>
+          <p>在当前 SSH 会话上直接查看容器状态、镜像与重启策略，停止、重启、查看详情和日志入口都放在一行操作里。</p>
         </article>
         <article class="ops-item">
           <span class="ops-index">02</span>
           <h3>防火墙管理</h3>
-          <p>查看 zone、端口与服务规则，减少反复手敲 firewall-cmd 的时间。</p>
+          <p>查看 zone、服务、端口和富规则，支持重新加载与紧急 panic；不用反复手敲 firewall-cmd 查状态。</p>
         </article>
         <article class="ops-item">
           <span class="ops-index">03</span>
           <h3>监控指标</h3>
-          <p>CPU、内存、磁盘、网络、负载、进程与 systemd 服务集中查看，阈值可配置。</p>
+          <p>性能曲线、进程排行、端口监听、磁盘容量、网卡地址与流量、systemd 服务状态集中查看。</p>
         </article>
         <article class="ops-item">
           <span class="ops-index">04</span>
           <h3>公钥一键部署</h3>
-          <p>生成、导入、复制与部署公钥，新机器初始化少走一遍手工流程。</p>
+          <p>生成、导入、复制和部署公钥；部署弹窗会先检查目标主机现状，再写入目标账号的 authorized_keys。</p>
         </article>
         <article class="ops-item">
           <span class="ops-index">05</span>
           <h3>代理浏览器</h3>
-          <p>让浏览器流量走当前 SSH 隧道或 exec 兼容模式，直接访问只在内网开放的服务页面。</p>
+          <p>优先 Microsoft Edge、其次 Chrome，浏览器流量全部走当前 SSH 会话，直接访问服务器侧才能打开的内网服务。</p>
         </article>
         <article class="ops-item">
           <span class="ops-index">06</span>
-          <h3>内置服务器</h3>
-          <p>HTTP 静态服务、iperf、Telnet 调试与多种协议服务端运行时，临时联调不用再找工具。</p>
+          <h3>网络工具与内置服务器</h3>
+          <p>Ping、Traceroute、Nslookup、DNS 查询、WHOIS、端口检测/扫描、IP 扫描、HTTP 探测、端口转发；内置 9 类调试服务器。</p>
         </article>
       </div>
+
+      <div class="ops-shots">
+        <figure class="ops-shot">
+          <button type="button" data-src="assets/screenshots/deploy-key.png" data-cap="一键部署公钥：选择目标会话与托管密钥，先检查再写入" aria-label="放大查看公钥部署截图">
+            <img src="assets/screenshots/deploy-key.png" alt="部署公钥到服务器弹窗：目标会话、选择托管密钥、检查结果与继续部署按钮" loading="lazy">
+          </button>
+          <figcaption>
+            <strong>公钥部署先检查再写入</strong>
+            <span>弹窗会显示目标账号与当前 authorized_keys 状态，确认后继续部署。</span>
+          </figcaption>
+        </figure>
+        <figure class="ops-shot">
+          <button type="button" data-src="assets/screenshots/proxy-browser.png" data-cap="代理浏览器：浏览器流量经当前 SSH 会话出站，窗口关闭即停止" aria-label="放大查看代理浏览器截图">
+            <img src="assets/screenshots/proxy-browser.png" alt="SSH 代理浏览器弹窗：说明浏览器流量经当前 SSH 会话代理，以及打开浏览器按钮" loading="lazy">
+          </button>
+          <figcaption>
+            <strong>浏览器直接进服务器内网</strong>
+            <span>不用另外配代理，打开代理浏览器窗口就能访问服务器侧网络。</span>
+          </figcaption>
+        </figure>
+      </div>
     </section>
 
-    <section id="screens" class="section wrap">
-      <div class="section-head">
-        <h2>界面预览</h2>
-        <p>紧凑布局，信息密度优先；主题可切换，终端区域使用独立配色方案。</p>
-      </div>
-      <div class="shots">
-        <div class="shot"><span>待补截图：主界面全景（会话树 + 多标签 + 分屏）</span></div>
-        <div class="shot"><span>待补截图：SSH 连接与登录脚本</span></div>
-        <div class="shot"><span>待补截图：SFTP 面板与传输队列</span></div>
-        <div class="shot"><span>待补截图：Docker 与防火墙管理</span></div>
-        <div class="shot"><span>待补截图：监控指标面板</span></div>
-        <div class="shot"><span>待补截图：代理浏览器访问内网服务</span></div>
+    <section class="section section-alt">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="section-kicker">效率与扩展</p>
+          <h2>少敲重复命令，把经验留下来</h2>
+          <p>命令库、宏、笔记、收藏与插件中心，覆盖运维里那些“下次还要再用”的内容。</p>
+        </div>
+        <div class="tool-grid">
+          <article class="tool-card">
+            <h3>命令库</h3>
+            <p>示例命令按 Linux 系统、日志分析、MySQL、Redis、Nginx、Docker、Kubernetes、Git、网络工具等目录整理，支持搜索与自定义。</p>
+          </article>
+          <article class="tool-card">
+            <h3>宏与登录脚本</h3>
+            <p>录制终端键盘输入并回放，登录脚本可按顺序执行命令库命令或宏，连接后自动完成初始化。</p>
+          </article>
+          <article class="tool-card">
+            <h3>Markdown 笔记</h3>
+            <p>源码与预览实时分屏，支持常见排版工具，运维记录和临时排查过程可以随手写下。</p>
+          </article>
+          <article class="tool-card">
+            <h3>插件中心</h3>
+            <p>内置插件框架，当前示例插件为「国密加解密工具」，支持 SM2 / SM3 / SM4 加解密与哈希计算。</p>
+          </article>
+          <article class="tool-card">
+            <h3>凭据与密钥管理</h3>
+            <p>凭据统一管理，界面提示已加密存储；密钥支持生成、导入与部署；主密码采用 AES-GCM + PBKDF2。</p>
+          </article>
+          <article class="tool-card">
+            <h3>本地优先</h3>
+            <p>数据默认保存在本机 <code>~/.termlink</code>，支持目录迁移、JSON 导入导出与旧版数据兼容，不上传凭据。</p>
+          </article>
+        </div>
       </div>
     </section>
 
-    <section id="start" class="section wrap section-alt">
-      <div class="section-head">
-        <h2>快速开始</h2>
-        <p>三步连上第一台服务器。</p>
+    <section id="gallery" class="section wrap">
+      <div class="section-head gallery-head">
+        <div>
+          <p class="section-kicker">界面实拍</p>
+          <h2>真实界面，点开看大图</h2>
+          <p>以下均为软件实际运行截图，支持按类别筛选；点击任意一张放大查看。</p>
+        </div>
+        <div class="filter-bar" role="group" aria-label="截图分类筛选">
+          <button class="filter-btn is-active" type="button" data-filter="all">全部</button>
+          <button class="filter-btn" type="button" data-filter="connect">连接与文件</button>
+          <button class="filter-btn" type="button" data-filter="monitor">监控中心</button>
+          <button class="filter-btn" type="button" data-filter="tools">工具与插件</button>
+        </div>
       </div>
-      <ol class="steps">
-        <li><strong>下载并安装</strong><span>选择 Windows x64 安装包，按提示完成安装；首次启动可先不设主密码。</span></li>
-        <li><strong>新建会话</strong><span>填写主机、端口和用户名，选择密码或私钥认证，保存后双击连接。</span></li>
-        <li><strong>开始运维</strong><span>开分屏同时看多台机器，右侧切到 SFTP、Docker 或监控面板处理日常操作。</span></li>
-      </ol>
+
+      <div class="gallery-grid" id="galleryGrid">
+        <button class="gallery-item" type="button" data-category="connect" data-src="assets/screenshots/home.png" data-cap="首页：功能导航、会话树与工作台">
+          <img src="assets/screenshots/home.png" alt="首页：功能导航、会话树与工作台" loading="lazy">
+          <span>首页概览</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="connect" data-src="assets/screenshots/ssh-split-sftp.png" data-cap="SSH 终端与右侧 SFTP 面板，多标签页同时连接">
+          <img src="assets/screenshots/ssh-split-sftp.png" alt="SSH 终端与右侧 SFTP 面板" loading="lazy">
+          <span>SSH + SFTP 同屏</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="connect" data-src="assets/screenshots/ssh-multi-exec.png" data-cap="分屏批量执行：A / B / C / D 分组，同组输入同步，各组独立">
+          <img src="assets/screenshots/ssh-multi-exec.png" alt="分屏批量执行：多个窗口按 A、B、C、D 分组并同步输入" loading="lazy">
+          <span>分屏 · 分组同步</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="connect" data-src="assets/screenshots/credentials.png" data-cap="凭据管理：按类型筛选，保存后本地加密存储">
+          <img src="assets/screenshots/credentials.png" alt="凭据管理弹窗：凭据列表与密码输入框" loading="lazy">
+          <span>凭据管理</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="monitor" data-src="assets/screenshots/monitor-performance.png" data-cap="监控 · 性能：CPU、内存、磁盘、网络实时曲线">
+          <img src="assets/screenshots/monitor-performance.png" alt="监控性能：CPU、内存、磁盘网络与负载曲线" loading="lazy">
+          <span>监控 · 性能</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="monitor" data-src="assets/screenshots/monitor-process.png" data-cap="监控 · 进程：按 CPU/内存排序查看进程占用">
+          <img src="assets/screenshots/monitor-process.png" alt="监控进程：PID、CPU、内存、进程名列表" loading="lazy">
+          <span>监控 · 进程</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="monitor" data-src="assets/screenshots/monitor-ports.png" data-cap="监控 · 端口：协议、监听地址、PID 与进程名">
+          <img src="assets/screenshots/monitor-ports.png" alt="监控端口：协议、本地地址、PID、进程名" loading="lazy">
+          <span>监控 · 端口</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="monitor" data-src="assets/screenshots/monitor-disk.png" data-cap="监控 · 磁盘：容量、使用率与挂载点">
+          <img src="assets/screenshots/monitor-disk.png" alt="监控磁盘：总容量、已用容量、使用率与挂载点" loading="lazy">
+          <span>监控 · 磁盘</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="monitor" data-src="assets/screenshots/monitor-nic.png" data-cap="监控 · 网卡：地址、MAC、速率与累计流量">
+          <img src="assets/screenshots/monitor-nic.png" alt="监控网卡：网卡名称、状态、IP、MAC 与流量" loading="lazy">
+          <span>监控 · 网卡</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="monitor" data-src="assets/screenshots/monitor-firewall.png" data-cap="监控 · 防火墙：zone、服务、端口与富规则">
+          <img src="assets/screenshots/monitor-firewall.png" alt="监控防火墙：防火墙状态、zone、服务、端口与富规则" loading="lazy">
+          <span>监控 · 防火墙</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="monitor" data-src="assets/screenshots/monitor-services.png" data-cap="监控 · 服务：systemd 服务状态与启停操作">
+          <img src="assets/screenshots/monitor-services.png" alt="监控服务：systemd 服务列表与操作按钮" loading="lazy">
+          <span>监控 · 服务</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="monitor" data-src="assets/screenshots/monitor-docker.png" data-cap="监控 · Docker：容器状态、镜像与操作">
+          <img src="assets/screenshots/monitor-docker.png" alt="监控 Docker：容器列表、镜像、状态与重启策略" loading="lazy">
+          <span>监控 · Docker</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="monitor" data-src="assets/screenshots/monitor-system.png" data-cap="监控 · 系统信息：主机、CPU、内存与硬件信息">
+          <img src="assets/screenshots/monitor-system.png" alt="监控系统信息：主机名、操作系统、CPU、硬件与内存条" loading="lazy">
+          <span>监控 · 系统信息</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="tools" data-src="assets/screenshots/commands.png" data-cap="命令库：按系统与组件分类，支持搜索">
+          <img src="assets/screenshots/commands.png" alt="命令库：左侧命令分类树，按 Linux、日志、MySQL、Redis、Nginx、Docker 等分类" loading="lazy">
+          <span>命令库</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="tools" data-src="assets/screenshots/plugins.png" data-cap="插件中心 · 国密加解密工具：SM2 / SM3 / SM4">
+          <img src="assets/screenshots/plugins.png" alt="插件中心：国密加解密工具，支持 SM2、SM3、SM4" loading="lazy">
+          <span>插件 · 国密工具</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="tools" data-src="assets/screenshots/network-tools.png" data-cap="网络工具：Ping、Traceroute、Nslookup、端口扫描、HTTP 探测等">
+          <img src="assets/screenshots/network-tools.png" alt="网络工具弹窗：Ping、Traceroute、Nslookup、DNS 查询、端口检测与扫描" loading="lazy">
+          <span>网络工具</span>
+        </button>
+        <button class="gallery-item" type="button" data-category="tools" data-src="assets/screenshots/builtin-server.png" data-cap="内置服务器：TFTP、FTP、HTTP、SSH/SFTP、Telnet、NFS、VNC、Cron、iperf">
+          <img src="assets/screenshots/builtin-server.png" alt="内置服务器配置：左侧服务列表，右侧 TFTP 服务配置" loading="lazy">
+          <span>内置服务器</span>
+        </button>
+      </div>
+    </section>
+
+    <section id="start" class="section section-alt">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="section-kicker">快速开始</p>
+          <h2>三步连上第一台服务器</h2>
+        </div>
+        <ol class="steps">
+          <li><strong>下载并安装</strong><span>选择 Windows x64 安装包按提示安装；首次启动可以先不设主密码。</span></li>
+          <li><strong>新建会话</strong><span>填写主机、端口和用户名，选择密码或私钥认证；需要时在会话里配置登录脚本。</span></li>
+          <li><strong>开始运维</strong><span>开分屏同时看多台机器，右侧切到 SFTP，顶部工具条进监控、Docker、隧道或代理浏览器。</span></li>
+        </ol>
+      </div>
     </section>
 
     <section id="download" class="section wrap download">
-      <div>
+      <div class="download-copy">
+        <p class="section-kicker">下载与反馈</p>
         <h2>下载 TermLink</h2>
-        <p>Windows x64 安装包与更新说明都放在 Release 页。源码与问题反馈在两个仓库。</p>
+        <p>安装包、更新说明和问题反馈放在 Release 页与仓库；功能持续迭代，以实际发布版本为准。</p>
       </div>
       <div class="download-actions">
         <a class="btn btn-primary" href="https://gitee.com/juede/term-link/releases" target="_blank" rel="noopener">Gitee 下载</a>
         <a class="btn" href="https://github.com/qw599186875/term-link/releases" target="_blank" rel="noopener">GitHub 下载</a>
-        <a class="btn" href="https://gitee.com/juede/term-link" target="_blank" rel="noopener">使用说明</a>
+        <a class="btn" href="https://gitee.com/juede/term-link" target="_blank" rel="noopener">Gitee 仓库</a>
+        <a class="btn" href="https://github.com/qw599186875/term-link" target="_blank" rel="noopener">GitHub 仓库</a>
       </div>
     </section>
   </main>
@@ -168,9 +399,20 @@
   <footer class="footer">
     <div class="wrap footer-inner">
       <span>TermLink · 作者 觉得烦死 · 微信公众号 觉得烦死</span>
-      <span>本地保存，不上传凭据 · 0.1.0-dev</span>
+      <span>凭据本地加密保存，不上传 · 0.1.0</span>
     </div>
   </footer>
+
+  <div class="lightbox" id="lightbox" hidden>
+    <div class="lightbox-backdrop" data-lightbox-close></div>
+    <figure class="lightbox-body" role="dialog" aria-modal="true" aria-label="截图预览">
+      <button class="lightbox-close" type="button" data-lightbox-close aria-label="关闭预览">✕</button>
+      <button class="lightbox-nav prev" type="button" id="lightboxPrev" aria-label="上一张">‹</button>
+      <img id="lightboxImg" src="" alt="">
+      <button class="lightbox-nav next" type="button" id="lightboxNext" aria-label="下一张">›</button>
+      <figcaption id="lightboxCap"></figcaption>
+    </figure>
+  </div>
 
   <script src="script.js"></script>
 </body>
