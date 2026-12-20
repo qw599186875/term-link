@@ -40,6 +40,13 @@ API_BASE = f"https://gitee.com/api/v5/repos/{OWNER_REPO}"
 NSIS_PORTABLE_DIR = ROOT / "ai-temp" / "tools" / "nsis-3.10"
 DEFAULT_NOTES = ROOT / "ai-temp" / "推广" / "发布说明-v{version}.md"
 
+# Windows 控制台与 CI 默认编码可能是 cp1252/cp936, 统一按 UTF-8 输出, 避免中文日志抛 UnicodeEncodeError
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def read_config_version() -> str:
     """从 build/config.yml 读取 info.version。"""

@@ -24,6 +24,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 
+# Windows 控制台与 CI 默认编码可能是 cp1252/cp936, 统一按 UTF-8 输出, 避免中文日志抛 UnicodeEncodeError
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def update_config_yml(version: str) -> None:
     """更新 build/config.yml 中 info.version。"""

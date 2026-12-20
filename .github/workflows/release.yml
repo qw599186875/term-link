@@ -35,6 +35,10 @@ env:
   GO_VERSION: '1.26.x'
   NODE_VERSION: '22'
   WAILS_VERSION: 'v3.1.0'
+  # 依赖里的 github.com/xiwh/zmodem 已从 GitHub 删除, 只有国内代理还缓存着, 必须优先走 goproxy.cn
+  GOPROXY: https://goproxy.cn,https://proxy.golang.org,direct
+  # Windows runner 的 Python 默认 stdout 为 cp1252, 中文日志会抛 UnicodeEncodeError
+  PYTHONIOENCODING: utf-8
 
 jobs:
   prepare:
@@ -116,7 +120,7 @@ jobs:
   macos:
     name: macOS arm64
     needs: prepare
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
