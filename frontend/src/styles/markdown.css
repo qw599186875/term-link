@@ -226,3 +226,90 @@
 .md-body .hljs-formula {
   color: var(--tl-text-sub);
 }
+
+/* ============================================================
+ * AI 对话消息紧凑版(SSH / SQL 助手回复使用 .md-body.md-chat)
+ * 在窄侧栏/对话框气泡中渲染, 缩小字号与间距; 颜色仍全部取全局皮肤变量。
+ * ============================================================ */
+.md-body.md-chat {
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--tl-text-sub);
+}
+.md-body.md-chat > :first-child {
+  margin-top: 0;
+}
+.md-body.md-chat > :last-child {
+  margin-bottom: 0;
+}
+.md-body.md-chat h1,
+.md-body.md-chat h2,
+.md-body.md-chat h3,
+.md-body.md-chat h4,
+.md-body.md-chat h5,
+.md-body.md-chat h6 {
+  margin: 8px 0 4px;
+  padding-bottom: 0;
+  border-bottom: none;
+  color: var(--tl-text-main);
+}
+.md-body.md-chat h1 {
+  font-size: 15px;
+}
+.md-body.md-chat h2 {
+  font-size: 14px;
+}
+.md-body.md-chat h3 {
+  font-size: 13px;
+}
+.md-body.md-chat h4,
+.md-body.md-chat h5,
+.md-body.md-chat h6 {
+  font-size: 12px;
+}
+.md-body.md-chat p {
+  margin: 4px 0;
+}
+.md-body.md-chat ul,
+.md-body.md-chat ol {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.md-body.md-chat li {
+  margin: 1px 0;
+}
+.md-body.md-chat blockquote {
+  margin: 5px 0;
+  padding: 1px 8px;
+}
+.md-body.md-chat blockquote p {
+  margin: 2px 0;
+}
+.md-body.md-chat hr {
+  margin: 8px 0;
+}
+.md-body.md-chat :not(pre) > code {
+  padding: 0 4px;
+  font-size: 11px;
+}
+.md-body.md-chat pre {
+  margin: 5px 0;
+  padding: 6px 8px;
+}
+.md-body.md-chat pre code {
+  font-size: 11px;
+  line-height: 1.5;
+}
+.md-body.md-chat table {
+  margin: 6px 0;
+  font-size: 11px;
+}
+.md-body.md-chat th,
+.md-body.md-chat td {
+  padding: 2px 6px;
+}
+.md-body.md-chat a {
+  cursor: pointer;
+  word-break: break-all;
+}

@@ -137,6 +137,7 @@ func Presets() []model.AIProviderPreset {
 			CLIAdapter: a.ID,
 			Command:    cmd,
 			Args:       a.Args,
+			ModelsArgs: a.ListModelsArgs,
 			Hint:       a.Install,
 		})
 	}

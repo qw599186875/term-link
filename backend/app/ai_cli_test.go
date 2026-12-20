@@ -29,6 +29,8 @@ func TestAppCLIHelperProcess(t *testing.T) {
 		fmt.Print("```sql\nSELECT 1;\n```\n这是生成的 SQL")
 	case "version":
 		fmt.Print("fakeagent 3.4.5\n")
+	case "modellist":
+		fmt.Print("MODEL\nmodel-a\nmodel-b\n")
 	}
 	os.Exit(0)
 }
@@ -45,6 +47,7 @@ func cliTestProvider(t *testing.T, scenario string) model.AIProvider {
 	return model.AIProvider{
 		Name: "本地假 Agent", Kind: model.AIKindCLI, CLIAdapter: aix.CLIAdapterCustom,
 		CLICommand: exe, CLIArgs: []string{"-test.run=TestAppCLIHelperProcess", "--"},
+		CLIModelsArgs: []string{"-test.run=TestAppCLIHelperProcess", "--", "models"},
 	}
 }
 
@@ -83,8 +86,9 @@ func TestAIProviderSaveCLIValidation(t *testing.T) {
 	saved, err := a.AIProviderSave(model.AIProvider{
 		Name: "我的 CodeBuddy", Preset: "cli-codebuddy", Kind: model.AIKindCLI,
 		CLIAdapter: aix.CLIAdapterCodeBuddy, Model: "", APIKey: "sk-should-not-keep",
-		CLIArgs:     []string{"-p", "--tools", "", "--model", "{model}"},
-		TimeoutSecs: 120,
+		CLIArgs:       []string{"-p", "--tools", "", "--model", "{model}"},
+		CLIModelsArgs: []string{"--help"},
+		TimeoutSecs:   120,
 	})
 	if err != nil {
 		t.Fatalf("保存 CLI Provider 失败: %v", err)
@@ -97,6 +101,9 @@ func TestAIProviderSaveCLIValidation(t *testing.T) {
 	}
 	if len(saved.CLIArgs) != 5 || saved.TimeoutSecs != 120 || !saved.IsDefault {
 		t.Errorf("CLI 字段未保存: %+v", saved)
+	}
+	if len(saved.CLIModelsArgs) != 1 || saved.CLIModelsArgs[0] != "--help" {
+		t.Errorf("CLI 模型探测参数未保存: %+v", saved.CLIModelsArgs)
 	}
 	raw, ok := st.AIProviderByID(saved.ID)
 	if !ok {
@@ -129,15 +136,23 @@ func TestAIProviderSaveCLIValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("切回 HTTP 失败: %v", err)
 	}
-	if edited.CLIAdapter != "" || edited.CLICommand != "" || len(edited.CLIArgs) != 0 || edited.BaseURL == "" {
+	if edited.CLIAdapter != "" || edited.CLICommand != "" || len(edited.CLIArgs) != 0 || len(edited.CLIModelsArgs) != 0 || edited.BaseURL == "" {
 		t.Errorf("切回 HTTP 后 CLI 字段未清空: %+v", edited)
+	}
+
+	// 模型探测参数过长应被校验拦截。
+	if _, err := a.AIProviderSave(model.AIProvider{
+		Name: "超长探测参数", Kind: model.AIKindCLI, CLIAdapter: aix.CLIAdapterCustom, CLICommand: "agent",
+		CLIModelsArgs: []string{strings.Repeat("a", 1001)},
+	}); err == nil || !strings.Contains(err.Error(), "模型探测参数单项过长") {
+		t.Errorf("超长模型探测参数应报错: %v", err)
 	}
 }
 
 func TestAIProviderTestAndFetchModelsCLI(t *testing.T) {
 	a, _ := newAIApp(t)
 
-	// 命令不存在: 测试连接给出可读错误, 拉取模型提示无需拉取。
+	// 命令不存在: 测试连接与拉取模型都给出可读错误。
 	missing, err := a.AIProviderSave(model.AIProvider{
 		Name: "缺失命令", Kind: model.AIKindCLI, CLIAdapter: aix.CLIAdapterCustom,
 		CLICommand: "definitely-missing-agent-xyz",
@@ -150,8 +165,8 @@ func TestAIProviderTestAndFetchModelsCLI(t *testing.T) {
 		t.Errorf("缺失命令测试连接结果异常: %+v", res)
 	}
 	fm := a.AIProviderFetchModels(missing.ID)
-	if fm.OK || !strings.Contains(fm.Message, "无需拉取") {
-		t.Errorf("CLI Provider 拉取模型结果异常: %+v", fm)
+	if fm.OK || !strings.Contains(fm.Message, "命令不存在") {
+		t.Errorf("缺失命令拉取模型结果异常: %+v", fm)
 	}
 
 	// 存在可执行脚本: 测试连接返回版本与命令路径。
@@ -165,6 +180,29 @@ func TestAIProviderTestAndFetchModelsCLI(t *testing.T) {
 	res = a.AIProviderTest(okP.ID)
 	if !res.OK || !strings.Contains(res.Message, "本地 Agent 可用") || !strings.Contains(res.Message, "fakeagent 3.4.5") {
 		t.Errorf("CLI Provider 测试连接结果异常: %+v", res)
+	}
+
+	// 模型探测: 解析出列表并写回 Provider 的模型列表。
+	probeP, err := a.AIProviderSave(cliTestProvider(t, "modellist"))
+	if err != nil {
+		t.Fatalf("save probe provider: %v", err)
+	}
+	fm = a.AIProviderFetchModels(probeP.ID)
+	if !fm.OK || fm.ModelCount != 2 || strings.Join(fm.Models, "|") != "model-a|model-b" {
+		t.Errorf("CLI 模型探测结果异常: %+v", fm)
+	}
+	stored, ok := a.store.AIProviderByID(probeP.ID)
+	if !ok || strings.Join(stored.Models, "|") != "model-a|model-b" {
+		t.Errorf("探测到的模型未保存: %+v", stored.Models)
+	}
+
+	// 未配置模型探测参数的自定义 Agent: 给出可读提示而不报错崩溃。
+	if savedCustom, err := a.AIProviderSave(model.AIProvider{
+		Name: "无探测参数", Kind: model.AIKindCLI, CLIAdapter: aix.CLIAdapterCustom, CLICommand: script,
+	}); err != nil {
+		t.Fatalf("save custom: %v", err)
+	} else if fm := a.AIProviderFetchModels(savedCustom.ID); fm.OK || !strings.Contains(fm.Message, "未配置模型探测参数") {
+		t.Errorf("无探测参数应返回提示: %+v", fm)
 	}
 }
 

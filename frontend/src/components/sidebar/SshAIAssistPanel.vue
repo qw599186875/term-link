@@ -25,6 +25,7 @@ import {
 import {model} from '@/bridge/models'
 import {useTabStore} from '@/stores/tab'
 import {execOnPane, execRawOnPane, paneLive} from '@/utils/exec'
+import {mdToHtmlCached} from '@/utils/markdown'
 import {
   SSH_AI_MAX_TASKS, defaultTaskTitle, loadSshAiActiveTask, loadSshAiTasks, newSshAiTask,
   saveSshAiActiveTask, saveSshAiTasks
@@ -718,6 +719,21 @@ async function copyText(text: string, label = '命令') {
   }
 }
 
+/** 渲染 AI 回复的 markdown(已清洗, 带缓存)。 */
+function renderMarkdown(text: string): string {
+  return mdToHtmlCached(text || '')
+}
+
+/** 拦截回复中的链接点击: 阻止 WebView 直接跳转, 改为复制链接。 */
+async function onMarkdownClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  const link = target?.closest?.('a[href]') as HTMLAnchorElement | null
+  if (!link) return
+  e.preventDefault()
+  const href = link.getAttribute('href') || ''
+  if (href) await copyText(href, '链接')
+}
+
 /** 单行命令填入当前终端命令行(不回车), 之后聚焦终端, 由用户确认后按回车执行。 */
 async function fillTerminal(cmd: string) {
   if (cmd.includes('\n')) {
@@ -1026,11 +1042,13 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- 文本回复 -->
+          <!-- 文本回复(渲染 markdown, DOMPurify 清洗; 链接点击改为复制不跳转) -->
           <div
             v-if="m.content"
-            class="text-[12px] leading-5 whitespace-pre-wrap break-words text-text-sub select-text"
-          >{{ m.content }}</div>
+            class="md-body md-chat min-w-0 break-words select-text"
+            @click="onMarkdownClick"
+            v-html="renderMarkdown(m.content)"
+          ></div>
 
           <!-- 待确认执行的命令/脚本卡片(写操作、危险操作、强制拒绝) -->
           <div v-if="m.commands?.length" class="mt-1.5 space-y-1.5">

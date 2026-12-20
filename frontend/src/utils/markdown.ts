@@ -57,6 +57,30 @@ export function mdToHtml(src: string): string {
   return DOMPurify.sanitize(raw)
 }
 
+/* ---------- 对话消息渲染(带缓存) ---------- */
+
+const mdRenderCache = new Map<string, string>()
+
+/**
+ * markdown 源码 -> 安全 HTML(带缓存)。
+ * 供 AI 对话消息使用: 同一内容重复渲染直接命中缓存, 避免视图更新时重复解析与代码高亮。
+ */
+export function mdToHtmlCached(src: string): string {
+  const key = src || ''
+  const hit = mdRenderCache.get(key)
+  if (hit !== undefined) return hit
+  let html: string
+  try {
+    html = mdToHtml(key)
+  } catch {
+    // 极端解析失败时退化为转义纯文本, 保证内容可读且不注入 HTML。
+    html = escapeHtml(key).replace(/\n/g, '<br>')
+  }
+  if (mdRenderCache.size >= 200) mdRenderCache.clear()
+  mdRenderCache.set(key, html)
+  return html
+}
+
 /* ---------- HTML -> markdown ---------- */
 
 const turndown = new TurndownService({

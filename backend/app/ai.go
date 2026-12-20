@@ -72,6 +72,14 @@ func (a *App) AIProviderSave(item model.AIProvider) (model.AIProvider, error) {
 				return model.AIProvider{}, errors.New("本地 Agent 参数模板单项过长")
 			}
 		}
+		if len(item.CLIModelsArgs) > 16 {
+			return model.AIProvider{}, errors.New("本地 Agent 模型探测参数项过多（最多 16 项）")
+		}
+		for _, arg := range item.CLIModelsArgs {
+			if len(arg) > 1000 {
+				return model.AIProvider{}, errors.New("本地 Agent 模型探测参数单项过长")
+			}
+		}
 		item.BaseURL = ""
 		item.ProxyURL = ""
 		item.Headers = nil
@@ -87,6 +95,7 @@ func (a *App) AIProviderSave(item model.AIProvider) (model.AIProvider, error) {
 		item.CLICommand = ""
 		item.CLIArgs = nil
 		item.CLIWorkDir = ""
+		item.CLIModelsArgs = nil
 	}
 	// 清理模型列表: 去空去重, 保持原顺序。
 	item.Models = cleanModels(item.Models)
@@ -199,7 +208,22 @@ func (a *App) AIProviderFetchModels(id string) model.AITestResult {
 		return model.AITestResult{OK: false, Message: "AI Provider 不存在"}
 	}
 	if p.Kind == model.AIKindCLI {
-		return model.AITestResult{OK: false, Message: "本地 Agent 的模型由 CLI 自身管理，无需拉取；可手动填写模型名，留空使用 CLI 默认模型"}
+		// 本地 Agent: 探测 CLI 可选模型(如 CodeBuddy 从 --help 的 Currently supported 解析, Qoder 走 --list-models)。
+		start := time.Now()
+		models, err := aix.ListCLIModels(p)
+		latency := time.Since(start).Milliseconds()
+		if err != nil {
+			return model.AITestResult{OK: false, Message: err.Error(), LatencyMs: latency}
+		}
+		p.Models = models
+		p.UpdatedAt = time.Now().Format(time.RFC3339)
+		if err := a.store.UpdateAIProvider(p); err != nil {
+			return model.AITestResult{OK: false, Message: err.Error(), LatencyMs: latency}
+		}
+		return model.AITestResult{
+			OK: true, Message: fmt.Sprintf("已探测到 %d 个可选模型", len(models)),
+			LatencyMs: latency, Models: models, ModelCount: len(models),
+		}
 	}
 	key, err := a.decryptAIKey(p)
 	if err != nil {

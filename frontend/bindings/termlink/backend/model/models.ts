@@ -82,6 +82,12 @@ export class AIProvider {
     "cliArgs"?: string[];
 
     /**
+     * CLIModelsArgs 模型探测参数(可选, 覆盖适配器默认); 如 ["--list-models"] 或 ["--help"],
+     * 留空使用适配器默认探测方式, 适配器不支持探测时需填写后才会尝试解析可选模型。
+     */
+    "cliModelsArgs"?: string[];
+
+    /**
      * CLIWorkDir 工作目录; 留空时每次调用使用独立临时空目录, 避免 Agent 读取或改动项目文件。
      */
     "cliWorkDir"?: string;
@@ -129,6 +135,7 @@ export class AIProvider {
         const $$createField8_0 = $$createType0;
         const $$createField10_0 = $$createType1;
         const $$createField15_0 = $$createType0;
+        const $$createField16_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("models" in $$parsedSource) {
             $$parsedSource["models"] = $$createField8_0($$parsedSource["models"]);
@@ -138,6 +145,9 @@ export class AIProvider {
         }
         if ("cliArgs" in $$parsedSource) {
             $$parsedSource["cliArgs"] = $$createField15_0($$parsedSource["cliArgs"]);
+        }
+        if ("cliModelsArgs" in $$parsedSource) {
+            $$parsedSource["cliModelsArgs"] = $$createField16_0($$parsedSource["cliModelsArgs"]);
         }
         return new AIProvider($$parsedSource as Partial<AIProvider>);
     }
@@ -184,6 +194,11 @@ export class AIProviderPreset {
      */
     "args"?: string[];
 
+    /**
+     * ModelsArgs 默认模型探测参数(如 ["--help"] / ["--list-models"]; 空表示不支持自动探测)。
+     */
+    "modelsArgs"?: string[];
+
     /** Creates a new AIProviderPreset instance. */
     constructor($$source: Partial<AIProviderPreset> = {}) {
         if (!("id" in $$source)) {
@@ -208,12 +223,16 @@ export class AIProviderPreset {
     static createFrom($$source: any = {}): AIProviderPreset {
         const $$createField4_0 = $$createType0;
         const $$createField10_0 = $$createType0;
+        const $$createField11_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("models" in $$parsedSource) {
             $$parsedSource["models"] = $$createField4_0($$parsedSource["models"]);
         }
         if ("args" in $$parsedSource) {
             $$parsedSource["args"] = $$createField10_0($$parsedSource["args"]);
+        }
+        if ("modelsArgs" in $$parsedSource) {
+            $$parsedSource["modelsArgs"] = $$createField11_0($$parsedSource["modelsArgs"]);
         }
         return new AIProviderPreset($$parsedSource as Partial<AIProviderPreset>);
     }

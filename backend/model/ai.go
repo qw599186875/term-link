@@ -46,6 +46,9 @@ type AIProvider struct {
 	// CLIArgs 参数模板(覆盖适配器默认值); 支持占位符 {prompt} 提问、{model} 模型、
 	// {systemFile} 系统提示词临时文件路径; 模板不含 {prompt} 时提问经标准输入传入。
 	CLIArgs []string `json:"cliArgs,omitempty"`
+	// CLIModelsArgs 模型探测参数(可选, 覆盖适配器默认); 如 ["--list-models"] 或 ["--help"],
+	// 留空使用适配器默认探测方式, 适配器不支持探测时需填写后才会尝试解析可选模型。
+	CLIModelsArgs []string `json:"cliModelsArgs,omitempty"`
 	// CLIWorkDir 工作目录; 留空时每次调用使用独立临时空目录, 避免 Agent 读取或改动项目文件。
 	CLIWorkDir string `json:"cliWorkDir,omitempty"`
 
@@ -71,6 +74,8 @@ type AIProviderPreset struct {
 	CLIAdapter string   `json:"cliAdapter,omitempty"` // 适配器标识
 	Command    string   `json:"command,omitempty"`    // 默认探测命令(可留空由适配器自动探测)
 	Args       []string `json:"args,omitempty"`       // 默认参数模板(界面作为占位提示, 不强制保存)
+	// ModelsArgs 默认模型探测参数(如 ["--help"] / ["--list-models"]; 空表示不支持自动探测)。
+	ModelsArgs []string `json:"modelsArgs,omitempty"`
 }
 
 // AITestResult 测试连接/拉取模型的结果。

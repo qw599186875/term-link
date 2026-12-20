@@ -47,6 +47,12 @@ func TestCLIHelperProcess(t *testing.T) {
 	case "sleep":
 		time.Sleep(10 * time.Second)
 		fmt.Print("迟到的回答")
+	case "modellines":
+		fmt.Print("Warning: read only header\nMODEL     DISPLAY NAME\nmodel-a   Model A\nmodel-b   Model B\nmodel-a   Model A dup\n")
+	case "modelhelp":
+		fmt.Print("  --model <model>  Model for the current session. Currently supported: (hy4std, deepseek-v4-pro, glm-5.4)\n")
+	case "modelnone":
+		fmt.Fprint(os.Stderr, "Warning: no models available for your account.\nMODEL\n")
 	default:
 		fmt.Print("helper ok")
 	}
@@ -118,6 +124,16 @@ func TestCLIAdaptersAndPresets(t *testing.T) {
 		if len(p.Args) != len(a.Args) {
 			t.Errorf("预设 cli-%s 参数与适配器不一致: %v vs %v", a.ID, p.Args, a.Args)
 		}
+		if strings.Join(p.ModelsArgs, "|") != strings.Join(a.ListModelsArgs, "|") {
+			t.Errorf("预设 cli-%s 模型探测参数与适配器不一致: %v vs %v", a.ID, p.ModelsArgs, a.ListModelsArgs)
+		}
+	}
+	// 内置模型探测参数: CodeBuddy 从 --help 的 Currently supported 解析, Qoder 用 --list-models。
+	if got, _ := CLIAdapterByID(CLIAdapterCodeBuddy); strings.Join(got.ListModelsArgs, " ") != "--help" {
+		t.Errorf("CodeBuddy 模型探测参数 = %v, want [--help]", got.ListModelsArgs)
+	}
+	if got, _ := CLIAdapterByID(CLIAdapterQoder); strings.Join(got.ListModelsArgs, " ") != "--list-models" {
+		t.Errorf("Qoder 模型探测参数 = %v, want [--list-models]", got.ListModelsArgs)
 	}
 	// 原有 HTTP 预设保持不变。
 	if p, ok := byID["deepseek"]; !ok || p.Kind != model.AIKindOpenAI {
@@ -508,5 +524,84 @@ func TestBuildCommandExecutableExts(t *testing.T) {
 		if err != nil || got != script {
 			t.Errorf("resolveCLICommand(%q) = %q, %v", script, got, err)
 		}
+	}
+}
+
+func TestParseCLIModelList(t *testing.T) {
+	// CodeBuddy --help 风格: 帮助文本中的 Currently supported 括号列表(可跨行, 含 ANSI)。
+	cbHelp := "Usage: codebuddy [options] [command]\n" +
+		"  --model <model>  Model for the current session. Please provide the model ID. " +
+		"Currently supported: (hy4std, hy4flash-free, deepseek-v4.1-flash,\n  glm-5.4, kimi-k3.1-pro)\n\n" +
+		"Commands:\n  config  Manage configuration\n  mcp     Configure MCP servers\n"
+	got := parseCLIModelList("\x1b[36m" + cbHelp + "\x1b[0m")
+	want := []string{"hy4std", "hy4flash-free", "deepseek-v4.1-flash", "glm-5.4", "kimi-k3.1-pro"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("CodeBuddy help 解析 = %v, want %v", got, want)
+	}
+
+	// Qoder --list-models 风格: warning + MODEL 表头 + 逐行模型(带描述列/星标/重复)。
+	qoder := "Warning: some models unavailable\r\nMODEL     DISPLAY NAME\r\nqwen3-coder   Qwen3 Coder\r\n*auto   Auto\r\nqwen3-coder  dup\r\n"
+	got = parseCLIModelList(qoder)
+	if strings.Join(got, "|") != "qwen3-coder|auto" {
+		t.Errorf("逐行列表解析 = %v, want [qwen3-coder auto]", got)
+	}
+
+	// 账号无可用模型: 只有 Warning 与表头, 应解析为空。
+	if got := parseCLIModelList("Warning: no models available for your account.\nMODEL\n"); len(got) != 0 {
+		t.Errorf("无模型输出应返回空: %v", got)
+	}
+	// 帮助文本但未列出可选模型: 不应把子命令/选项名误当模型。
+	noModelsHelp := "Usage: foo [options]\nOptions:\n  -p, --print   Print\nCommands:\n  run   Run task\n"
+	if got := parseCLIModelList(noModelsHelp); len(got) != 0 {
+		t.Errorf("无模型帮助文本不应解析出模型: %v", got)
+	}
+	if got := parseCLIModelList(""); len(got) != 0 {
+		t.Errorf("空输出应返回空: %v", got)
+	}
+}
+
+func TestListCLIModels(t *testing.T) {
+	withProbe := func(scenario string) model.AIProvider {
+		p := helperProvider(t, scenario)
+		p.CLIModelsArgs = []string{"-test.run=TestCLIHelperProcess", "--", "models"}
+		return p
+	}
+
+	// 逐行列表(去重保序)。
+	models, err := ListCLIModels(withProbe("modellines"))
+	if err != nil {
+		t.Fatalf("ListCLIModels(modellines): %v", err)
+	}
+	if strings.Join(models, "|") != "model-a|model-b" {
+		t.Errorf("modellines 模型 = %v", models)
+	}
+
+	// 帮助文本中的 Currently supported 列表。
+	models, err = ListCLIModels(withProbe("modelhelp"))
+	if err != nil {
+		t.Fatalf("ListCLIModels(modelhelp): %v", err)
+	}
+	if strings.Join(models, "|") != "hy4std|deepseek-v4-pro|glm-5.4" {
+		t.Errorf("modelhelp 模型 = %v", models)
+	}
+
+	// 账号无可用模型: 错误信息带出 CLI 的 warning, 便于定位。
+	if _, err := ListCLIModels(withProbe("modelnone")); err == nil || !strings.Contains(err.Error(), "no models available for your account") {
+		t.Errorf("modelnone 应报错并带 warning: %v", err)
+	}
+
+	// 未配置探测参数(自定义适配器默认空): 给出明确提示。
+	if _, err := ListCLIModels(helperProvider(t, "modellines")); err == nil || !strings.Contains(err.Error(), "未配置模型探测参数") {
+		t.Errorf("未配置探测参数应报错: %v", err)
+	}
+
+	// 探测命令执行失败: 错误信息包含 stderr 摘要。
+	if _, err := ListCLIModels(withProbe("fail")); err == nil || !strings.Contains(err.Error(), "登录已过期") {
+		t.Errorf("探测失败应带输出摘要: %v", err)
+	}
+
+	// 命令不存在: 复用命令解析错误。
+	if _, err := ListCLIModels(model.AIProvider{Kind: model.AIKindCLI, CLIAdapter: CLIAdapterCustom, CLICommand: "missing-agent-xyz"}); err == nil || !strings.Contains(err.Error(), "命令不存在") {
+		t.Errorf("缺失命令应报错: %v", err)
 	}
 }

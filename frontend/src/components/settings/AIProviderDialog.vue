@@ -52,6 +52,7 @@ interface FormState {
   cliAdapter: string
   cliCommand: string
   cliArgsText: string
+  cliModelsArgsText: string
   cliWorkDir: string
 }
 
@@ -75,6 +76,7 @@ function emptyForm(): FormState {
     cliAdapter: '',
     cliCommand: '',
     cliArgsText: '',
+    cliModelsArgsText: '',
     cliWorkDir: ''
   }
 }
@@ -101,6 +103,11 @@ const cliArgsPlaceholder = computed(() => {
   const args = currentCliPreset.value?.args
   if (args?.length) return `留空使用默认参数：${JSON.stringify(args)}`
   return '留空则经标准输入传入提问；如 ["-p", "{prompt}"]'
+})
+const cliModelsArgsPlaceholder = computed(() => {
+  const args = currentCliPreset.value?.modelsArgs
+  if (args?.length) return `留空使用默认探测参数：${JSON.stringify(args)}`
+  return '该适配器默认不支持探测；可填 ["--list-models"] 或 ["--help"]'
 })
 const cliHint = computed(() => currentPreset.value?.hint || currentCliPreset.value?.hint || '')
 /** 参数模板文本解析为 JSON 字符串数组; 空文本返回 [], 非法返回 null。 */
@@ -174,6 +181,7 @@ function loadIntoForm(p: model.AIProvider) {
     cliAdapter: p.cliAdapter || '',
     cliCommand: p.cliCommand || '',
     cliArgsText: p.cliArgs && p.cliArgs.length ? JSON.stringify(p.cliArgs) : '',
+    cliModelsArgsText: p.cliModelsArgs && p.cliModelsArgs.length ? JSON.stringify(p.cliModelsArgs) : '',
     cliWorkDir: p.cliWorkDir || ''
   })
   const preset = presets.value.find((x) => x.id === form.preset)
@@ -205,6 +213,7 @@ function onPresetChange(id: string) {
     form.cliAdapter = p.cliAdapter || ''
     form.cliCommand = ''
     form.cliArgsText = ''
+    form.cliModelsArgsText = ''
     form.cliWorkDir = ''
     form.baseUrl = ''
     form.apiKey = ''
@@ -217,6 +226,7 @@ function onPresetChange(id: string) {
     form.cliAdapter = ''
     form.cliCommand = ''
     form.cliArgsText = ''
+    form.cliModelsArgsText = ''
     form.cliWorkDir = ''
     // 仅当原 URL 为空或与旧预设一致时才覆盖, 避免冲掉用户手改的地址。
     form.baseUrl = p.baseUrl || form.baseUrl
@@ -281,6 +291,7 @@ async function save() {
     return
   }
   let cliArgs: string[] = []
+  let cliModelsArgs: string[] = []
   if (isCli.value) {
     if (!form.cliAdapter) {
       message.warning('请选择本地 Agent 适配器（可重新选择上方预设）')
@@ -297,6 +308,14 @@ async function save() {
         return
       }
       cliArgs = parsed
+    }
+    if (form.cliModelsArgsText.trim()) {
+      const parsed = parseCliArgs(form.cliModelsArgsText)
+      if (!parsed) {
+        message.warning('模型探测参数需为 JSON 字符串数组，例如 ["--list-models"] 或 ["--help"]')
+        return
+      }
+      cliModelsArgs = parsed
     }
   }
   saving.value = true
@@ -320,6 +339,7 @@ async function save() {
       cliAdapter: isCli.value ? form.cliAdapter : '',
       cliCommand: isCli.value ? form.cliCommand.trim() : '',
       cliArgs: isCli.value ? cliArgs : [],
+      cliModelsArgs: isCli.value ? cliModelsArgs : [],
       cliWorkDir: isCli.value ? form.cliWorkDir.trim() : ''
     })
     const saved = await AIProviderSave(payload)
@@ -487,6 +507,18 @@ function closeConfirm() {
                 占位符：{prompt} 提问、{model} 模型（模型为空时自动省略该参数及前一个选项）、{systemFile} 系统提示词临时文件；模板不含 {prompt} 时提问经标准输入传入。
               </div>
             </div>
+
+            <div>
+              <div class="mb-1 text-[11px] text-text-dim">模型探测参数（可选，JSON 字符串数组，留空使用适配器默认）</div>
+              <NInput
+                v-model:value="form.cliModelsArgsText"
+                size="small"
+                :placeholder="cliModelsArgsPlaceholder"
+              />
+              <div class="mt-0.5 text-[10px] text-text-dim">
+                用于「拉取模型」探测可选模型：如 ["--list-models"]（逐行模型列表）或 ["--help"]（解析帮助文本中的 Currently supported 列表）。
+              </div>
+            </div>
           </template>
 
           <!-- HTTP API Provider 配置 -->
@@ -512,7 +544,7 @@ function closeConfirm() {
             </div>
           </template>
 
-          <div :class="isCli ? '' : 'grid grid-cols-[1fr_auto] items-end gap-2'">
+          <div class="grid grid-cols-[1fr_auto] items-end gap-2">
             <div>
               <div class="mb-1 text-[11px] text-text-dim">默认模型{{ isCli ? '（可留空，使用 CLI 默认模型）' : '' }}</div>
               <NSelect
@@ -526,11 +558,10 @@ function closeConfirm() {
               />
             </div>
             <NButton
-              v-if="!isCli"
               size="small"
               secondary
               :loading="fetching"
-              title="用已保存的配置拉取可用模型列表"
+              :title="isCli ? '用已保存的本地 Agent 配置探测可选模型' : '用已保存的配置拉取可用模型列表'"
               @click="fetchModels"
             >
               <template #icon><RefreshCw :size="12"/></template>
@@ -540,7 +571,7 @@ function closeConfirm() {
 
           <div>
             <div class="mb-1 text-[11px] text-text-dim">
-              模型列表（可多选/手动输入{{ isCli ? '；本地 Agent 不支持拉取，留空表示用 CLI 默认模型' : '，保存后可在 SQL 助手中选择' }}）
+              模型列表（可多选/手动输入{{ isCli ? '；可点「拉取模型」探测，留空表示用 CLI 默认模型' : '，保存后可在 SQL 助手中选择' }}）
             </div>
             <NSelect
               v-model:value="form.models"

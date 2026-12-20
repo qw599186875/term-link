@@ -59,8 +59,11 @@ type CLIAdapter struct {
 	Commands []string // 候选可执行命令(按顺序探测, 留空表示必须由用户填写 CLICommand)
 	// Args 默认参数模板; 占位符: {prompt} 提问参数, {model} 模型, {systemFile} 系统提示词临时文件路径。
 	// 模板不含 {prompt} 时提问经标准输入传入; {model} 为空时自动省略 {model} 及其前一个选项参数。
-	Args    []string
-	Install string // 安装/登录提示
+	Args []string
+	// ListModelsArgs 模型探测参数(可选): ["--help"] 从帮助文本的 Currently supported 列表解析,
+	// ["--list-models"] 从逐行输出解析; 空表示不支持自动探测(可由 Provider 的 CLIModelsArgs 覆盖)。
+	ListModelsArgs []string
+	Install        string // 安装/登录提示
 }
 
 // cliAdapters 内置国产 AI Agent CLI 适配器(命令参数按 2026-12 官方文档核对, 版本变化时可在 Provider 中改参数模板)。
@@ -73,7 +76,8 @@ var cliAdapters = []CLIAdapter{
 			"-p", "--output-format", "text", "--no-session-persistence",
 			"--tools", "", "--system-prompt-file", "{systemFile}", "--model", "{model}",
 		},
-		Install: "需先安装并登录 CodeBuddy Code CLI（npm i -g @tencent-ai/codebuddy-code；WorkBuddy Code CLI 同命令 codebuddy / cbc）",
+		ListModelsArgs: []string{"--help"},
+		Install:        "需先安装并登录 CodeBuddy Code CLI（npm i -g @tencent-ai/codebuddy-code；WorkBuddy Code CLI 同命令 codebuddy / cbc）",
 	},
 	{
 		ID:       CLIAdapterQoder,
@@ -83,7 +87,8 @@ var cliAdapters = []CLIAdapter{
 			"-p", "--output-format", "text", "--no-session-persistence",
 			"--tools", "", "--model", "{model}",
 		},
-		Install: "需先安装并登录 Qoder CLI（命令 qoder，旧版命令为 qodercli）",
+		ListModelsArgs: []string{"--list-models"},
+		Install:        "需先安装并登录 Qoder CLI（命令 qoder，旧版命令为 qodercli）",
 	},
 	{
 		ID:       CLIAdapterDSH,
@@ -187,11 +192,12 @@ func CLIAdapterByID(id string) (CLIAdapter, bool) {
 
 // CLIClient 本地 Agent CLI 对话客户端(实现 ChatClient 接口)。
 type CLIClient struct {
-	provider model.AIProvider
-	adapter  CLIAdapter
-	command  string   // 解析后的可执行命令(完整路径或 PATH 中的命令)
-	argsTpl  []string // 实际使用的参数模板
-	callSeq  atomic.Int64
+	provider   model.AIProvider
+	adapter    CLIAdapter
+	command    string   // 解析后的可执行命令(完整路径或 PATH 中的命令)
+	argsTpl    []string // 实际使用的参数模板
+	modelsArgs []string // 实际使用的模型探测参数(空表示不支持自动探测)
+	callSeq    atomic.Int64
 }
 
 // NewCLIClient 根据 Provider 配置构造本地 Agent CLI 客户端。
@@ -239,11 +245,17 @@ func NewCLIClient(p model.AIProvider) (*CLIClient, error) {
 			return nil, errors.New("本地 Agent 参数模板单项过长，请缩短参数")
 		}
 	}
+	// 模型探测参数: Provider 显式配置优先, 否则用适配器默认值。
+	modelsArgs := p.CLIModelsArgs
+	if len(modelsArgs) == 0 {
+		modelsArgs = adapter.ListModelsArgs
+	}
 	return &CLIClient{
-		provider: p,
-		adapter:  adapter,
-		command:  cmd,
-		argsTpl:  append([]string(nil), tpl...),
+		provider:   p,
+		adapter:    adapter,
+		command:    cmd,
+		argsTpl:    append([]string(nil), tpl...),
+		modelsArgs: append([]string(nil), modelsArgs...),
 	}, nil
 }
 
@@ -679,4 +691,157 @@ func firstNonEmptyLine(parts ...string) string {
 		}
 	}
 	return ""
+}
+
+// ---- 本地 Agent 可选模型探测 ----
+
+const (
+	// cliModelsTimeout 模型探测命令(--help / --list-models)的超时时间。
+	cliModelsTimeout = 20 * time.Second
+	// cliMaxModels 模型列表上限, 防止异常输出生成超大列表。
+	cliMaxModels = 200
+)
+
+var (
+	// cliSupportedModelsRe 匹配帮助文本中的可选模型列表(如 CodeBuddy --help 的 "Currently supported: (a, b, c)")。
+	cliSupportedModelsRe = regexp.MustCompile(`(?is)Currently\s+supported\s*:\s*\(([^)]*)\)`)
+	// cliModelIDRe 模型 ID 允许的字符(字母数字与常见分隔符); 用于过滤说明文字/表头。
+	cliModelIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\-\[\]]*$`)
+	// cliModelSkipLineRe 逐行解析时整行跳过的说明/告警行(注意不要用 models? 前缀匹配, 否则会误伤 model-a 这类模型 ID)。
+	cliModelSkipLineRe = regexp.MustCompile(`(?i)^\s*(warning|warn|error|info|note|usage|tip|examples?|available|supported|no\s+models?)\b`)
+	// cliHelpTextHintRe 典型帮助文本特征; 帮助文本未列出可选模型时不再逐行解析, 避免把子命令名误当模型。
+	cliHelpTextHintRe = regexp.MustCompile(`(?m)^\s*(Usage|Options|Commands|Arguments):`)
+)
+
+// cliModelHeaderWords 逐行解析时需跳过的表头单元格(小写)。
+var cliModelHeaderWords = map[string]bool{
+	"model": true, "models": true, "modelid": true, "model-id": true,
+	"name": true, "id": true, "default": true, "current": true,
+}
+
+// ListCLIModels 探测本地 Agent 可选模型: 运行适配器默认(或 Provider 覆盖)的模型探测参数并解析输出。
+// 支持两类输出: 帮助文本的 "Currently supported: (...)" 列表, 以及逐行模型列表(如 --list-models)。
+func ListCLIModels(p model.AIProvider) ([]string, error) {
+	c, err := NewCLIClient(p)
+	if err != nil {
+		return nil, err
+	}
+	if len(c.modelsArgs) == 0 {
+		return nil, fmt.Errorf("本地 Agent（%s）未配置模型探测参数，可在 Provider 配置中填写「模型探测参数」（如 [\"--list-models\"] 或 [\"--help\"]），或手动填写模型名", c.adapter.Name)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cliModelsTimeout)
+	defer cancel()
+	// 探测命令在独立临时目录执行, 避免受当前工作区影响。
+	workDir, err := os.MkdirTemp("", "termlink-agent-models-")
+	if err != nil {
+		return nil, fmt.Errorf("创建本地 Agent 临时目录失败: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(workDir) }()
+
+	cmd := exec.CommandContext(ctx, c.command, c.modelsArgs...)
+	cmd.Dir = workDir
+	configureCLIProcess(cmd)
+	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &limitedBuffer{buf: &outBuf, limit: cliMaxStdoutBytes}
+	cmd.Stderr = &limitedBuffer{buf: &errBuf, limit: cliMaxStderrBytes}
+	runErr := runCLIProcess(ctx, cmd)
+	stdout := cleanCLIOutput(outBuf.String())
+	stderr := cleanCLIOutput(errBuf.String())
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("探测本地 Agent 可选模型超时（%s）", c.adapter.Name)
+	}
+	if models := parseCLIModelList(stdout + "\n" + stderr); len(models) > 0 {
+		return models, nil
+	}
+	// 未解析到模型时给出可读原因: 优先展示账号/额度类警告或错误输出。
+	detail := firstCLIModelsDetail(stdout, stderr)
+	if runErr != nil {
+		if detail != "" {
+			return nil, fmt.Errorf("探测本地 Agent 可选模型失败（%s）: %v；输出: %s", c.adapter.Name, runErr, truncateRunes(detail, 300))
+		}
+		return nil, fmt.Errorf("探测本地 Agent 可选模型失败（%s）: %v", c.adapter.Name, runErr)
+	}
+	if detail != "" {
+		return nil, fmt.Errorf("未探测到可选模型（%s）: %s", c.adapter.Name, truncateRunes(detail, 300))
+	}
+	return nil, fmt.Errorf("未探测到可选模型（%s）；可手动填写模型名，或在 Provider 中调整「模型探测参数」", c.adapter.Name)
+}
+
+// firstCLIModelsDetail 从探测输出中挑出最有用的说明行(告警/错误优先, 否则首行非空内容)。
+func firstCLIModelsDetail(parts ...string) string {
+	for _, p := range parts {
+		for _, line := range strings.Split(p, "\n") {
+			l := strings.TrimSpace(stripANSI(line))
+			if l == "" {
+				continue
+			}
+			lower := strings.ToLower(l)
+			if strings.HasPrefix(lower, "warning") || strings.HasPrefix(lower, "warn") ||
+				strings.HasPrefix(lower, "error") || strings.Contains(lower, "no models") {
+				return l
+			}
+		}
+	}
+	return firstNonEmptyLine(parts...)
+}
+
+// parseCLIModelList 解析模型探测输出为模型 ID 列表(去重保序, 最多 cliMaxModels 个)。
+// 识别两种格式:
+//  1. 帮助文本中的 "Currently supported: (a, b, c)" 括号列表;
+//  2. 逐行模型列表(如 qoder --list-models 的 MODEL 表头 + 每行第一列)。
+func parseCLIModelList(output string) []string {
+	text := strings.ReplaceAll(stripANSI(output), "\r\n", "\n")
+	seen := map[string]bool{}
+	out := make([]string, 0, 16)
+	add := func(raw string) {
+		m := strings.TrimSpace(raw)
+		m = strings.Trim(m, "*`\"'")
+		if m == "" || len(m) > 120 || strings.HasSuffix(m, ":") || strings.HasSuffix(m, ",") {
+			return
+		}
+		if !cliModelIDRe.MatchString(m) || seen[m] {
+			return
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	// 1) 帮助文本中的 "Currently supported: (...)"
+	if matches := cliSupportedModelsRe.FindAllStringSubmatch(text, -1); len(matches) > 0 {
+		for _, match := range matches {
+			for _, part := range strings.Split(match[1], ",") {
+				add(part)
+				if len(out) >= cliMaxModels {
+					return out
+				}
+			}
+		}
+		return out
+	}
+	// 帮助文本但未列出可选模型: 不逐行解析, 避免把子命令/选项名误当模型。
+	if cliHelpTextHintRe.MatchString(text) {
+		return out
+	}
+	// 2) 逐行模型列表
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || cliModelSkipLineRe.MatchString(line) {
+			continue
+		}
+		// 去掉列表项前缀(* / -)
+		line = strings.TrimSpace(strings.TrimLeft(line, "*- "))
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		cand := fields[0]
+		if cliModelHeaderWords[strings.ToLower(cand)] {
+			continue
+		}
+		add(cand)
+		if len(out) >= cliMaxModels {
+			break
+		}
+	}
+	return out
 }
