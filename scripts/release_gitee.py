@@ -27,6 +27,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -100,7 +101,8 @@ def prepare_artifacts(version: str) -> list[Path]:
 
 
 def gitee_api(url: str, *, params: dict | None = None, data: bytes | None = None,
-              headers: dict | None = None) -> object:
+              headers: dict | None = None, timeout: int = 180,
+              method: str = "") -> object:
     """调用 Gitee OpenAPI; 失败时抛出带响应片段的异常。"""
     if params:
         sep = "&" if "?" in url else "?"
@@ -109,16 +111,16 @@ def gitee_api(url: str, *, params: dict | None = None, data: bytes | None = None
         url,
         data=data,
         headers={"User-Agent": "TermLink-release-script", **(headers or {})},
-        method="POST" if data is not None else "GET",
+        method=method or ("POST" if data is not None else "GET"),
     )
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", "replace")
             return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:500]
         raise RuntimeError(f"Gitee API 请求失败 HTTP {e.code}: {detail}") from None
-    except urllib.error.URLError as e:
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise RuntimeError(f"Gitee API 网络失败: {e}") from None
 
 
@@ -132,10 +134,27 @@ def find_release(token: str, tag: str) -> dict | None:
 
 
 def ensure_release(token: str, tag: str, name: str, body: str, target: str) -> dict:
-    """创建 Release(已存在则复用), 返回 Release 对象。"""
+    """创建 Release(已存在则复用并同步说明), 返回 Release 对象。"""
     existing = find_release(token, tag)
     if existing:
         print(f"[release] 已存在 {tag} (id={existing.get('id')}), 复用该 Release")
+        # 说明或标题有变化时同步更新, 避免 CI 里的新发布说明不生效
+        if (existing.get("body") or "").strip() != body.strip() or existing.get("name") != name:
+            payload = urllib.parse.urlencode({
+                "access_token": token,
+                "tag_name": tag,
+                "name": name,
+                "body": body,
+                "prerelease": "false",
+            }).encode("utf-8")
+            rel = gitee_api(
+                f"{API_BASE}/releases/{existing.get('id')}",
+                data=payload,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                method="PATCH",
+            )
+            print(f"[release] 已更新 {tag} 的说明与标题")
+            return rel if isinstance(rel, dict) and rel.get("id") else existing
         return existing
     payload = urllib.parse.urlencode({
         "access_token": token,
@@ -154,14 +173,44 @@ def ensure_release(token: str, tag: str, name: str, body: str, target: str) -> d
     return rel
 
 
-def upload_asset(token: str, release: dict, path: Path) -> str:
-    """上传单个附件到 Release; 同名附件已存在时跳过, 返回下载地址。"""
+def list_attachments(token: str, release_id: int) -> list[dict]:
+    """获取 Release 的完整附件列表(含附件 id), assets 摘要里没有 id。"""
+    items = gitee_api(
+        f"{API_BASE}/releases/{release_id}/attach_files",
+        params={"access_token": token, "per_page": 100, "page": 1},
+    )
+    return items if isinstance(items, list) else []
+
+
+def delete_attachment(token: str, release_id: int, attach_id: object) -> None:
+    """删除 Release 下的指定附件(Gitee 对连续删除有限流, 调用方需稍作间隔)。"""
+    gitee_api(
+        f"{API_BASE}/releases/{release_id}/attach_files/{attach_id}",
+        params={"access_token": token},
+        method="DELETE",
+    )
+
+
+def upload_asset(token: str, release: dict, path: Path, replace: bool = False) -> str:
+    """上传单个附件到 Release; 同名附件已存在时默认跳过, replace=True 时先删后传。"""
     name = path.name
+    release_id = int(release["id"])
+    existing_url = ""
     for a in release.get("assets") or []:
         if a.get("name") == name:
-            url = a.get("browser_download_url") or ""
-            print(f"[upload] 已存在附件 {name}, 跳过")
-            return url
+            existing_url = a.get("browser_download_url") or ""
+            break
+    if existing_url and not replace:
+        print(f"[upload] 已存在附件 {name}, 跳过")
+        return existing_url
+    if replace:
+        # 需要附件 id 才能删除, 故再查一次完整附件列表
+        for a in list_attachments(token, release_id):
+            if (a.get("name") or a.get("filename")) == name:
+                delete_attachment(token, release_id, a.get("id"))
+                print(f"[upload] 已删除同名旧附件 {name} (id={a.get('id')})")
+                time.sleep(1)
+                break
     boundary = "----TermLinkBoundary" + uuid.uuid4().hex
     parts: list[bytes] = []
 
@@ -177,11 +226,30 @@ def upload_asset(token: str, release: dict, path: Path) -> str:
     )
     parts.append(path.read_bytes())
     parts.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
-    resp = gitee_api(
-        f"{API_BASE}/releases/{release['id']}/attach_files",
-        data=b"".join(parts),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-    )
+    # GitHub Actions 的海外机器上传几十 MB 到 Gitee 很慢, 写超时放宽到 30 分钟并允许重试
+    body = b"".join(parts)
+    last_err: Exception | None = None
+    resp = None
+    for attempt in range(1, 3):
+        try:
+            resp = gitee_api(
+                f"{API_BASE}/releases/{release['id']}/attach_files",
+                data=body,
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+                timeout=1800,
+            )
+            last_err = None
+            break
+        except RuntimeError as e:
+            last_err = e
+            msg = str(e)
+            # 只有网络类错误才重试, 接口明确返回的 HTTP 错误(如权限不足)重试也没用
+            if "网络失败" not in msg or attempt >= 2:
+                raise
+            print(f"[upload] {name} 第 {attempt} 次上传失败({msg}), 10 秒后重试")
+            time.sleep(10)
+    if last_err is not None:
+        raise last_err
     url = (resp or {}).get("browser_download_url") if isinstance(resp, dict) else ""
     print(f"[upload] {name} -> {url or '已上传(接口未返回地址)'}")
     return url or ""
@@ -206,6 +274,7 @@ def main() -> None:
     parser.add_argument("--notes-file", default="", help="更新说明 Markdown 文件路径")
     parser.add_argument("--skip-build", action="store_true", help="跳过 wails 构建, 直接用 bin/ 现有产物打包")
     parser.add_argument("--files", default="", help="逗号分隔的现成产物路径, 指定后直接上传这些文件(CI 三端构建用), 跳过构建与打包")
+    parser.add_argument("--replace", action="store_true", help="同名附件已存在时先删除旧附件再上传(默认跳过)")
     parser.add_argument("--prepare-only", action="store_true", help="只生成 bin/release 发布包, 不上传")
     args = parser.parse_args()
 
@@ -258,7 +327,7 @@ def main() -> None:
 
     release = ensure_release(token, tag, args.name.strip() or f"TermLink v{version}", body, target)
     for p in artifacts:
-        upload_asset(token, release, p)
+        upload_asset(token, release, p, replace=args.replace)
     # 上传后重新查询一次, 打印最终下载地址。
     final = find_release(token, tag) or release
     print(f"[done] Release: https://gitee.com/{OWNER_REPO}/releases/tag/{urllib.parse.quote(tag)}")
