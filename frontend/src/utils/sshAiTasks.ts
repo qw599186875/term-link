@@ -13,9 +13,9 @@ export interface SshAiCommand {
   note?: string
 }
 
-/** 自动执行的命令步骤(建议模式只读查询 / 标准模式全部执行 / 技能加载步骤 / 插件 AI 工具调用)。 */
+/** 自动执行的命令步骤(建议模式只读查询 / 标准模式全部执行 / 技能加载步骤 / 插件 AI 工具调用 / 能力包调用)。 */
 export interface SshAiStep {
-  /** exec(shell 命令, 默认) | skill(加载技能步骤, command 为技能名称) | plugin(插件 AI 工具, command 为工具标题) */
+  /** exec(shell 命令, 默认) | skill(加载技能步骤, command 为技能名称) | plugin(插件 AI 工具, command 为工具标题) | capability(能力包发现/预览/执行, command 为能力名称) */
   kind?: string
   /** 技能步骤对应的技能 ID */
   skillId?: string
@@ -24,6 +24,11 @@ export interface SshAiStep {
   pluginName?: string
   /** 插件工具短名(不含宿主前缀) */
   toolName?: string
+  /** 能力包步骤对应的能力 ID / 名称 */
+  capabilityId?: string
+  capabilityName?: string
+  /** 能力预览步骤(只读, 不产生实际变更) */
+  preview?: boolean
   command: string
   risk?: string
   /** 建议模式下自动执行的只读查询 */
@@ -147,6 +152,9 @@ function normalizeMsg(raw: unknown, fallbackId: number): SshAiMsg | null {
         pluginId: typeof s.pluginId === 'string' ? s.pluginId : '',
         pluginName: typeof s.pluginName === 'string' ? s.pluginName : '',
         toolName: typeof s.toolName === 'string' ? s.toolName : '',
+        capabilityId: typeof s.capabilityId === 'string' ? s.capabilityId : '',
+        capabilityName: typeof s.capabilityName === 'string' ? s.capabilityName : '',
+        preview: !!s.preview,
         command: typeof s.command === 'string' ? s.command : '',
         risk: typeof s.risk === 'string' ? s.risk : '',
         readOnly: !!s.readOnly,
@@ -210,6 +218,9 @@ function taskForPersist(t: SshAiTask): SshAiTask {
         pluginId: s.pluginId || '',
         pluginName: s.pluginName || '',
         toolName: s.toolName || '',
+        capabilityId: s.capabilityId || '',
+        capabilityName: s.capabilityName || '',
+        preview: !!s.preview,
         command: clipText(s.command, PERSIST_COMMAND_LIMIT),
         risk: s.risk || '',
         readOnly: !!s.readOnly,

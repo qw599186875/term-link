@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"termlink/backend/browserx"
+	"termlink/backend/capability"
 	"termlink/backend/crypto"
 	"termlink/backend/events"
 	"termlink/backend/ftpx"
@@ -69,6 +70,8 @@ type App struct {
 	plugins *pluginx.Manager
 	// pluginWin 插件面板独立窗口(同进程原生多窗口)管理。
 	pluginWin *pluginWindowManager
+	// capabilities 能力包注册表(汇总已授权启用插件声明的能力包, 供 AI 助手发现/预览/执行)。
+	capabilities *capability.Registry
 
 	// aiSshMu/aiSshSessions SSH AI 助手会话状态(按前端窗格 key 维护多轮消息与待确认命令)。
 	aiSshMu       sync.Mutex
@@ -137,6 +140,7 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	// 插件框架: 同步内置示例插件, 扫描已安装插件(不主动拉起进程, 首次调用/重启时按需启动)。
 	a.plugins = newPluginManager(st, emit)
 	a.pluginWin = newPluginWindowManager()
+	a.capabilities = newCapabilityRegistry(a.plugins)
 	return a
 }
 

@@ -576,6 +576,7 @@ function endDrag() {
               <div>· 导入 zip 插件包时先校验并展示申请权限，确认后才安装；卸载时可选是否删除插件私有数据。</div>
               <div>· 网页面板在受控 iframe 中加载（与主界面不同源），无法直接访问 Wails 接口，只能通过消息桥调用插件后端与已授权的宿主能力；主题皮肤由宿主注入。</div>
               <div>· 插件清单 contributes.agentTools 声明的工具在插件授权并启用后会提供给 SSH AI 助手调用：建议模式仅自动执行只读（read）工具，写操作/危险操作按模式规则不执行或需二次确认；禁用或卸载插件后工具立即不可见。</div>
+              <div>· 插件清单 contributes.capabilities 声明的能力包同样随插件授权与启用提供：AI 先通过 capabilities_list / capabilities_describe 了解能力，对支持预览的能力先执行只读预览（preview=true），再按风险等级执行（建议模式仅自动执行 read 能力；标准模式直接执行 read/write 能力，destructive 能力需用户二次确认）；禁用或卸载插件后能力立即不可用。</div>
               <div>· 插件日志独立保存在数据目录 logs/plugins/&lt;插件id&gt;.log，可在插件管理中查看。</div>
             </div>
           </template>

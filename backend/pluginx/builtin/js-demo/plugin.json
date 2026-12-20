@@ -214,6 +214,69 @@
           "properties": {}
         }
       }
+    ],
+    "capabilities": [
+      {
+        "id": "notes.report",
+        "name": "便签概览",
+        "description": "只读统计插件内便签的数量、总字符数、空内容便签、重复内容组与最近更新时间，生成概览报告。",
+        "method": "cap.report",
+        "risk": "read",
+        "tags": [
+          "demo",
+          "notes",
+          "report"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "id": "notes.dedupe",
+        "name": "便签去重",
+        "description": "按内容对插件便签去重：内容相同的便签只保留一条（默认保留最近更新），删除其余重复项；空内容便签不参与去重。支持只读预览，预览会列出将删除的便签而不改动数据。",
+        "method": "cap.dedupe",
+        "previewMethod": "cap.dedupe.preview",
+        "preview": true,
+        "risk": "write",
+        "tags": [
+          "demo",
+          "notes",
+          "cleanup"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "keep": {
+              "type": "string",
+              "enum": [
+                "newest",
+                "oldest"
+              ],
+              "description": "每组重复便签保留哪一条：newest（默认，保留最近更新的）或 oldest（保留最早更新的）"
+            }
+          }
+        }
+      },
+      {
+        "id": "notes.wipe",
+        "name": "清空全部便签",
+        "description": "删除插件内保存的全部便签，操作不可撤销；支持只读预览，预览会返回将被删除的便签数量与字符数。",
+        "method": "notes.clear",
+        "previewMethod": "cap.wipe.preview",
+        "preview": true,
+        "risk": "destructive",
+        "tags": [
+          "demo",
+          "notes",
+          "destructive"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      }
     ]
   }
 }

@@ -36,6 +36,12 @@ const (
 	maxAgentTools = 20
 	// maxAgentToolSchemaBytes 单个 AI 工具 inputSchema 的最大字节数。
 	maxAgentToolSchemaBytes = 16 << 10
+	// maxCapabilities 单个插件最多声明的能力包数量。
+	maxCapabilities = 20
+	// maxCapabilitySchemaBytes 单个能力包 inputSchema 的最大字节数。
+	maxCapabilitySchemaBytes = 16 << 10
+	// maxCapabilityTags 单个能力包最多声明的标签数量。
+	maxCapabilityTags = 8
 )
 
 var (
@@ -43,8 +49,10 @@ var (
 	panelIDRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	// agentToolNameRe AI 工具短名: 小写字母开头, 2-40 位小写字母/数字/下划线/短横线。
 	agentToolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,39}$`)
-	versionRe       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
-	permissionMap   = map[string]model.PluginPermissionInfo{
+	// capabilityIDRe 能力包 id: 2-80 位小写字母/数字/点/下划线/短横线, 以字母或数字开头(如 notes.dedupe)。
+	capabilityIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,79}$`)
+	versionRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
+	permissionMap  = map[string]model.PluginPermissionInfo{
 		model.PluginPermStorage: {
 			ID:          model.PluginPermStorage,
 			Name:        "私有存储",
@@ -77,8 +85,9 @@ type manifest struct {
 	Backend         model.PluginBackend `json:"backend"`
 	Permissions     []string            `json:"permissions"`
 	Contributes     struct {
-		Panels     []model.PluginPanel     `json:"panels"`
-		AgentTools []model.PluginAgentTool `json:"agentTools,omitempty"`
+		Panels       []model.PluginPanel      `json:"panels"`
+		AgentTools   []model.PluginAgentTool  `json:"agentTools,omitempty"`
+		Capabilities []model.PluginCapability `json:"capabilities,omitempty"`
 	} `json:"contributes"`
 }
 
@@ -186,15 +195,75 @@ func parseManifest(raw []byte) (*manifest, error) {
 		t.Method = strings.TrimSpace(t.Method)
 		t.Risk = strings.ToLower(strings.TrimSpace(t.Risk))
 		// 压缩 inputSchema 里的空白(紧凑 JSON 作为工具定义直接下发给模型, 也便于比较/展示)。
-		if len(t.InputSchema) > 0 {
-			var buf bytes.Buffer
-			if err := json.Compact(&buf, t.InputSchema); err == nil {
-				t.InputSchema = json.RawMessage(buf.Bytes())
-			}
-		}
+		t.InputSchema = compactRawJSON(t.InputSchema)
 		m.Contributes.AgentTools[i] = t
 	}
+	for i, c := range m.Contributes.Capabilities {
+		c.ID = strings.TrimSpace(c.ID)
+		c.Name = strings.TrimSpace(c.Name)
+		c.Description = strings.TrimSpace(c.Description)
+		c.Method = strings.TrimSpace(c.Method)
+		c.PreviewMethod = strings.TrimSpace(c.PreviewMethod)
+		c.Risk = strings.ToLower(strings.TrimSpace(c.Risk))
+		c.InputSchema = compactRawJSON(c.InputSchema)
+		c.Tags = normalizeTags(c.Tags)
+		m.Contributes.Capabilities[i] = c
+	}
 	return &m, nil
+}
+
+// compactRawJSON 压缩 JSON 内的多余空白; 非法 JSON 原样返回(由后续校验报错)。
+func compactRawJSON(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, raw); err == nil {
+		return json.RawMessage(buf.Bytes())
+	}
+	return raw
+}
+
+// normalizeTags 去除标签首尾空白、空项并去重(保持声明顺序)。
+func normalizeTags(tags []string) []string {
+	out := make([]string, 0, len(tags))
+	seen := make(map[string]bool, len(tags))
+	for _, raw := range tags {
+		t := strings.TrimSpace(raw)
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// validateObjectInputSchema 校验 inputSchema 为非空 JSON 对象且 type=object,
+// label 用于错误信息前缀(如 "AI 工具 text_stats"、"能力 notes.dedupe")。
+func validateObjectInputSchema(label string, raw json.RawMessage, maxBytes int) error {
+	if len(raw) == 0 {
+		return fmt.Errorf("%s 缺少 inputSchema（示例: {\"type\":\"object\",\"properties\":{}}）", label)
+	}
+	if len(raw) > maxBytes {
+		return fmt.Errorf("%s 的 inputSchema 过大(上限 %dKB)", label, maxBytes/1024)
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(raw, &schema); err != nil || schema == nil {
+		return fmt.Errorf("%s 的 inputSchema 必须为 JSON 对象", label)
+	}
+	if typ, _ := schema["type"].(string); typ != "object" {
+		return fmt.Errorf("%s 的 inputSchema.type 必须为 object", label)
+	}
+	if props, ok := schema["properties"]; ok {
+		if _, ok := props.(map[string]any); !ok {
+			return fmt.Errorf("%s 的 inputSchema.properties 必须为对象", label)
+		}
+	}
+	return nil
 }
 
 // validateManifest 全面校验插件清单; exists 用于确认入口文件在插件包内实际存在。
@@ -358,22 +427,62 @@ func validateManifest(m *manifest, exists func(rel string) (bool, error)) ([]str
 		default:
 			return nil, fmt.Errorf("AI 工具 %s 的 risk 必须为 read、write 或 destructive", t.Name)
 		}
-		if len(t.InputSchema) == 0 {
-			return nil, fmt.Errorf("AI 工具 %s 缺少 inputSchema（示例: {\"type\":\"object\",\"properties\":{}}）", t.Name)
+		if err := validateObjectInputSchema("AI 工具 "+t.Name, t.InputSchema, maxAgentToolSchemaBytes); err != nil {
+			return nil, err
 		}
-		if len(t.InputSchema) > maxAgentToolSchemaBytes {
-			return nil, fmt.Errorf("AI 工具 %s 的 inputSchema 过大(上限 %dKB)", t.Name, maxAgentToolSchemaBytes/1024)
+	}
+	if len(m.Contributes.Capabilities) > maxCapabilities {
+		return nil, fmt.Errorf("能力包数量过多(上限 %d)", maxCapabilities)
+	}
+	capIDs := make(map[string]bool, len(m.Contributes.Capabilities))
+	for i := range m.Contributes.Capabilities {
+		c := &m.Contributes.Capabilities[i]
+		if !capabilityIDRe.MatchString(c.ID) {
+			return nil, fmt.Errorf("能力 id 非法: %q（需为 2-80 位小写字母/数字/点/下划线/短横线，且以字母或数字开头）", c.ID)
 		}
-		var schema map[string]any
-		if err := json.Unmarshal(t.InputSchema, &schema); err != nil || schema == nil {
-			return nil, fmt.Errorf("AI 工具 %s 的 inputSchema 必须为 JSON 对象", t.Name)
+		if capIDs[c.ID] {
+			return nil, fmt.Errorf("能力 id 重复: %s", c.ID)
 		}
-		if typ, _ := schema["type"].(string); typ != "object" {
-			return nil, fmt.Errorf("AI 工具 %s 的 inputSchema.type 必须为 object", t.Name)
+		capIDs[c.ID] = true
+		if c.Name == "" || len([]rune(c.Name)) > 80 {
+			return nil, fmt.Errorf("能力 %s 的名称不能为空且不超过 80 字", c.ID)
 		}
-		if props, ok := schema["properties"]; ok {
-			if _, ok := props.(map[string]any); !ok {
-				return nil, fmt.Errorf("AI 工具 %s 的 inputSchema.properties 必须为对象", t.Name)
+		if c.Description == "" || len([]rune(c.Description)) > 500 {
+			return nil, fmt.Errorf("能力 %s 的描述不能为空且不超过 500 字", c.ID)
+		}
+		if !pluginMethodRe.MatchString(c.Method) {
+			return nil, fmt.Errorf("能力 %s 的 method 非法: %q", c.ID, c.Method)
+		}
+		if c.PreviewMethod != "" {
+			if !pluginMethodRe.MatchString(c.PreviewMethod) {
+				return nil, fmt.Errorf("能力 %s 的 previewMethod 非法: %q", c.ID, c.PreviewMethod)
+			}
+			if c.PreviewMethod == c.Method {
+				return nil, fmt.Errorf("能力 %s 的 previewMethod 不能与 method 相同", c.ID)
+			}
+			// 声明预览方法即表示支持预览。
+			c.Preview = true
+		}
+		if c.Preview && c.PreviewMethod == "" {
+			return nil, fmt.Errorf("能力 %s 声明了 preview=true 但缺少 previewMethod", c.ID)
+		}
+		switch c.Risk {
+		case "":
+			// 缺省按写操作处理(偏保守): 建议模式不自动执行, 标准模式直接执行。
+			c.Risk = model.PluginToolRiskWrite
+		case model.PluginToolRiskRead, model.PluginToolRiskWrite, model.PluginToolRiskDestructive:
+		default:
+			return nil, fmt.Errorf("能力 %s 的 risk 必须为 read、write 或 destructive", c.ID)
+		}
+		if err := validateObjectInputSchema("能力 "+c.ID, c.InputSchema, maxCapabilitySchemaBytes); err != nil {
+			return nil, err
+		}
+		if len(c.Tags) > maxCapabilityTags {
+			return nil, fmt.Errorf("能力 %s 的标签过多(上限 %d 个)", c.ID, maxCapabilityTags)
+		}
+		for _, tag := range c.Tags {
+			if len([]rune(tag)) > 24 {
+				return nil, fmt.Errorf("能力 %s 的标签不超过 24 字: %q", c.ID, tag)
 			}
 		}
 	}
@@ -386,6 +495,8 @@ func manifestToInfo(m *manifest) model.PluginInfo {
 	copy(panels, m.Contributes.Panels)
 	agentTools := make([]model.PluginAgentTool, len(m.Contributes.AgentTools))
 	copy(agentTools, m.Contributes.AgentTools)
+	capabilities := make([]model.PluginCapability, len(m.Contributes.Capabilities))
+	copy(capabilities, m.Contributes.Capabilities)
 	perms := append([]string(nil), m.Permissions...)
 	if perms == nil {
 		perms = []string{}
@@ -403,6 +514,7 @@ func manifestToInfo(m *manifest) model.PluginInfo {
 		PermissionDetails: permissionDetails(perms),
 		Panels:            panels,
 		AgentTools:        agentTools,
+		Capabilities:      capabilities,
 	}
 }
 

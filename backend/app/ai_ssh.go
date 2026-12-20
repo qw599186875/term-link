@@ -88,7 +88,7 @@ type sshAIPending struct {
 	toolCalls []aix.ToolCall
 	command   string
 	reason    string
-	// kind 待确认操作类型: 空值/exec 为 shell 命令, plugin 为插件的危险 AI 工具。
+	// kind 待确认操作类型: 空值/exec 为 shell 命令, plugin 为插件的危险 AI 工具, capability 为能力包。
 	kind string
 }
 
@@ -203,8 +203,9 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 		Username:    metaUser,
 	}) + aix.SkillCatalogPromptFor(skills, withTools)
 	if withTools {
-		// 已启用插件声明的 AI 工具目录(仅带工具路径下发, 无连接纯文本建议路径不提示)。
+		// 已启用插件声明的 AI 工具与能力包目录(仅带工具路径下发, 无连接纯文本建议路径不提示)。
 		sysPrompt += a.pluginToolsPrompt()
+		sysPrompt += a.capabilityToolsPrompt()
 	}
 	sysMsg := aix.ChatMessage{
 		Role:    "system",
@@ -286,10 +287,14 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 	steps := make([]model.AISshStep, 0, 4)
 	tc := pending.toolCalls[0]
 	conv.pending = nil
-	if pending.kind == model.AISshStepKindPlugin {
+	switch pending.kind {
+	case model.AISshStepKindPlugin:
 		// 危险插件工具: 允许则调用插件后端方法, 拒绝则记录步骤并写回模型。
 		a.confirmPluginToolCall(runCtx, conv, tc, req.Approve, &steps)
-	} else {
+	case model.AISshStepKindCapability:
+		// 危险能力包: 允许则调用能力方法, 拒绝则记录步骤并写回模型。
+		a.confirmCapabilityCall(runCtx, conv, tc, req.Approve, &steps)
+	default:
 		command, timeout, parseErr := parseSSHExecArgs(tc)
 		switch {
 		case parseErr != nil:
@@ -624,6 +629,11 @@ func (a *App) processSSHSuggestCalls(
 			a.processSSHSkillCall(conv, skills, tc, steps)
 			continue
 		}
+		// 能力包工具: 建议模式只自动执行 read 能力, write/destructive 不执行并写回原因。
+		if isCapabilityToolName(tc.Function.Name) {
+			a.handleCapabilityToolCall(ctx, conv, tc, steps, true)
+			continue
+		}
 		// 插件 AI 工具: 建议模式只自动执行 read 工具, write/destructive 不执行并写回原因。
 		if b, ok := a.findPluginAgentTool(tc.Function.Name); ok {
 			a.processSSHPluginToolSuggest(ctx, conv, b, tc, steps)
@@ -699,6 +709,22 @@ func (a *App) processSSHExecCalls(
 		// skill_load: 加载技能步骤(本地读取, 不访问服务器), 不改变 pending 队列里的位置语义。
 		if tc.Function.Name == aix.SkillToolName {
 			a.processSSHSkillCall(conv, skills, tc, steps)
+			continue
+		}
+		// 能力包工具: read/write 直接执行; destructive 暂停等待用户二次确认(同轮剩余调用一并保存)。
+		if isCapabilityToolName(tc.Function.Name) {
+			if pause := a.handleCapabilityToolCall(ctx, conv, tc, steps, false); pause != nil {
+				conv.pending = &sshAIPending{
+					connID:     connID,
+					providerID: p.ID,
+					model:      p.Model,
+					toolCalls:  append([]aix.ToolCall(nil), calls[i:]...),
+					command:    pause.Command,
+					reason:     pause.Reason,
+					kind:       model.AISshStepKindCapability,
+				}
+				return pause
+			}
 			continue
 		}
 		// 插件 AI 工具: read/write 直接执行; destructive 暂停等待用户二次确认。

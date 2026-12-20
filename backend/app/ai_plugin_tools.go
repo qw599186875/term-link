@@ -66,7 +66,7 @@ func (a *App) findPluginAgentTool(name string) (pluginx.AgentToolBinding, bool) 
 	return a.plugins.FindAgentTool(name)
 }
 
-// sshTools 返回 SSH 助手下发给模型的工具列表: 内置 ssh_exec/skill_load + 已启用插件的 AI 工具。
+// sshTools 返回 SSH 助手下发给模型的工具列表: 内置 ssh_exec/skill_load + 已启用插件的 AI 工具 + 能力包工具。
 func (a *App) sshTools() []aix.Tool {
 	tools := aix.SSHTools()
 	for _, b := range a.pluginAgentTools() {
@@ -81,6 +81,7 @@ func (a *App) sshTools() []aix.Tool {
 			},
 		})
 	}
+	tools = append(tools, a.capabilityTools()...)
 	return tools
 }
 
@@ -142,6 +143,20 @@ func parsePluginToolArgs(raw string) (map[string]any, error) {
 // 仅保留 ok/message/error/state(以及文件名与大小); clipboard 属面板交互语义,
 // AI 调用不会自动写用户剪贴板; file 也不直接落盘。
 func formatPluginToolResult(res model.PluginCallResult) string {
+	raw, err := pluginResultPayload(res)
+	if err != nil {
+		return fmt.Sprintf("插件工具结果序列化失败: %v", err)
+	}
+	prefix := "插件工具执行成功，返回结果（JSON）：\n"
+	if !res.OK {
+		prefix = "插件工具执行失败，返回结果（JSON）：\n"
+	}
+	return prefix + string(raw)
+}
+
+// pluginResultPayload 把插件/能力统一结果对象序列化为 JSON(供插件工具与能力包共用)。
+// 仅保留 ok/message/error/state(以及文件名与大小); clipboard 不自动写系统剪贴板, file 不落盘。
+func pluginResultPayload(res model.PluginCallResult) ([]byte, error) {
 	out := map[string]any{"ok": res.OK}
 	if msg := strings.TrimSpace(res.Message); msg != "" {
 		out["message"] = msg
@@ -155,15 +170,7 @@ func formatPluginToolResult(res model.PluginCallResult) string {
 	if res.File != nil {
 		out["file"] = map[string]any{"name": res.File.Name, "size": len(res.File.Content)}
 	}
-	raw, err := json.Marshal(out)
-	if err != nil {
-		return fmt.Sprintf("插件工具结果序列化失败: %v", err)
-	}
-	prefix := "插件工具执行成功，返回结果（JSON）：\n"
-	if !res.OK {
-		prefix = "插件工具执行失败，返回结果（JSON）：\n"
-	}
-	return prefix + string(raw)
+	return json.Marshal(out)
 }
 
 // execPluginAgentTool 调用插件后端方法并构造步骤记录与回传模型的工具结果文本。

@@ -76,6 +76,21 @@ type PluginAgentTool struct {
 	Risk        string          `json:"risk"`
 }
 
+// PluginCapability 插件声明向 AI 暴露的任务能力包(contributes.capabilities)。
+// AI 通过 capabilities_list / capabilities_describe / capabilities_run 发现、预览与执行;
+// 支持预览的能力提供 previewMethod(只读检查/dry-run, 不产生实际变更)。
+type PluginCapability struct {
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Description   string          `json:"description"`
+	Method        string          `json:"method"`
+	PreviewMethod string          `json:"previewMethod,omitempty"`
+	Preview       bool            `json:"preview,omitempty"` // 是否支持预览(由 previewMethod 推导)
+	InputSchema   json.RawMessage `json:"inputSchema"`
+	Risk          string          `json:"risk"` // read | write | destructive, 缺省按 write 处理
+	Tags          []string        `json:"tags,omitempty"`
+}
+
 // PluginInfo 插件清单 + 宿主授权/运行状态(管理界面与面板打开使用)。
 type PluginInfo struct {
 	ID                 string                 `json:"id"`
@@ -96,6 +111,7 @@ type PluginInfo struct {
 	PID                int                    `json:"pid,omitempty"`
 	Panels             []PluginPanel          `json:"panels"`
 	AgentTools         []PluginAgentTool      `json:"agentTools,omitempty"`
+	Capabilities       []PluginCapability     `json:"capabilities,omitempty"`
 	Builtin            bool                   `json:"builtin,omitempty"`
 	Dir                string                 `json:"dir,omitempty"`     // 插件安装目录(只读参考)
 	DataDir            string                 `json:"dataDir,omitempty"` // 插件私有数据目录(由宿主管理)

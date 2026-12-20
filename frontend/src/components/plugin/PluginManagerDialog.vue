@@ -131,9 +131,13 @@ function approve(p: model.PluginInfo) {
   const toolNote = agentTools.length
     ? `\n\n该插件还向 AI 助手注册了 ${agentTools.length} 个工具：${agentTools.map((t) => t.title || t.name).join('、')}。启用后 AI 可在你授权的能力范围内调用这些工具，写操作/危险操作按 SSH 助手的模式规则执行（危险操作需二次确认）。`
     : ''
+  const caps = p.capabilities || []
+  const capNote = caps.length
+    ? `\n\n该插件还提供 ${caps.length} 个 AI 能力包：${caps.map((c) => c.name || c.id).join('、')}。启用后 AI 可先查看能力声明，对支持预览的能力先执行只读预览再正式执行；写操作/危险操作按 SSH 助手的模式规则执行（危险操作需二次确认）。`
+    : ''
   dialog.warning({
     title: '授权并启用插件',
-    content: `插件「${p.name}」申请以下能力：\n${permissionSummary(p)}${toolNote}\n\n授权后插件可调用这些能力，仅在信任插件来源时继续。`,
+    content: `插件「${p.name}」申请以下能力：\n${permissionSummary(p)}${toolNote}${capNote}\n\n授权后插件可调用这些能力，仅在信任插件来源时继续。`,
     positiveText: '授权并启用',
     negativeText: '取消',
     onPositiveClick: () => {
@@ -557,6 +561,39 @@ const previewPerms = computed(() => {
                     <span class="ml-auto select-text font-mono text-[9px] text-text-dim">→ {{ t.method }}</span>
                   </div>
                   <div v-if="t.description" class="mt-0.5 text-[10px] leading-4 text-text-dim">{{ t.description }}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 能力包（capabilities） -->
+            <div v-if="selected.capabilities?.length">
+              <div class="mb-1 text-[11px] font-semibold text-text-sub">能力包（capabilities）</div>
+              <div class="space-y-1 rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[11px]">
+                <div class="text-[10px] leading-4 text-text-dim">
+                  已授权并启用时，以下能力包会加入 AI 能力注册表，AI 通过 capabilities_list / capabilities_describe / capabilities_run 发现、预览与执行；支持预览的能力可先执行只读预览（不产生实际变更）。禁用或卸载插件后立即从能力列表移除。
+                </div>
+                <div
+                  v-for="c in selected.capabilities"
+                  :key="c.id"
+                  class="rounded border border-line/60 bg-panel/40 px-1.5 py-1"
+                >
+                  <div class="flex flex-wrap items-center gap-1">
+                    <span class="text-[11px] font-medium text-text-main">{{ c.name || c.id }}</span>
+                    <span class="rounded border px-1 text-[9px] leading-4" :class="toolRiskClass(c.risk)">{{ toolRiskText(c.risk) }}</span>
+                    <span
+                      v-if="c.preview"
+                      class="rounded border border-primary/40 bg-primary/10 px-1 text-[9px] leading-4 text-primary"
+                      title="支持只读预览（previewMethod）"
+                    >可预览</span>
+                    <span class="select-text font-mono text-[9px] text-text-dim">{{ c.id }}</span>
+                    <span class="ml-auto select-text font-mono text-[9px] text-text-dim">
+                      → {{ c.method }}<template v-if="c.previewMethod"> / 预览 → {{ c.previewMethod }}</template>
+                    </span>
+                  </div>
+                  <div v-if="c.description" class="mt-0.5 text-[10px] leading-4 text-text-dim">{{ c.description }}</div>
+                  <div v-if="c.tags?.length" class="mt-0.5 flex flex-wrap gap-1">
+                    <span v-for="t in c.tags" :key="t" class="rounded bg-canvas px-1 text-[9px] leading-4 text-text-dim">#{{ t }}</span>
+                  </div>
                 </div>
               </div>
             </div>

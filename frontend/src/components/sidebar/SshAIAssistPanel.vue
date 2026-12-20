@@ -14,7 +14,7 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {NInput, NSelect, useMessage} from 'naive-ui'
 import {
-  ArrowUp, BookOpen, Bot, ChevronDown, Copy, Eraser, ListTodo, LoaderCircle, Pencil, PencilLine,
+  ArrowUp, BookOpen, Bot, ChevronDown, Copy, Eraser, Layers, ListTodo, LoaderCircle, Pencil, PencilLine,
   Plus, Puzzle, ShieldAlert, Square, Terminal, Trash2
 } from 'lucide-vue-next'
 import ModalFrame from '@/components/common/ModalFrame.vue'
@@ -485,6 +485,23 @@ const confirmOpen = ref(false)
 const confirmState = ref({command: '', reason: '', kind: ''})
 let confirmResolve: ((v: 'approve' | 'reject' | 'stop') => void) | null = null
 
+/** 危险操作确认弹窗文案(按 kind 区分: 空值/exec 危险命令、plugin 插件工具、capability 能力包)。 */
+const confirmTitle = computed(() => {
+  if (confirmState.value.kind === 'plugin') return '确认执行插件工具'
+  if (confirmState.value.kind === 'capability') return '确认执行能力包'
+  return '确认执行危险命令'
+})
+const confirmDesc = computed(() => {
+  if (confirmState.value.kind === 'plugin') return '标准模式下 AI 请求调用插件声明的危险工具（在本机插件进程中执行，不会访问 SSH 服务器），请确认是否允许执行。'
+  if (confirmState.value.kind === 'capability') return '标准模式下 AI 请求执行插件声明的危险能力包（在本机插件进程中执行，不会访问 SSH 服务器），请确认是否允许执行。'
+  return '标准模式下 AI 请求在服务器上执行以下危险命令，请确认是否允许执行。'
+})
+const confirmHint = computed(() => {
+  if (confirmState.value.kind === 'plugin') return '允许：立即调用该插件工具并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。'
+  if (confirmState.value.kind === 'capability') return '允许：立即执行该能力包并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。'
+  return '允许：立即执行该命令并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。'
+})
+
 function askDangerConfirm(command: string, reason: string, kind = ''): Promise<'approve' | 'reject' | 'stop'> {
   confirmState.value = {command, reason, kind}
   confirmOpen.value = true
@@ -563,6 +580,9 @@ function mapSteps(list: model.AISshStep[] | null | undefined): UiStep[] {
     pluginId: s.pluginId || '',
     pluginName: s.pluginName || '',
     toolName: s.toolName || '',
+    capabilityId: s.capabilityId || '',
+    capabilityName: s.capabilityName || '',
+    preview: !!s.preview,
     command: s.command || '',
     risk: s.risk || '',
     readOnly: !!s.readOnly,
@@ -1004,7 +1024,7 @@ onBeforeUnmount(() => {
               v-for="(s, i) in m.steps"
               :key="i"
               class="rounded border px-1.5 py-1"
-              :class="s.kind === 'skill' || s.kind === 'plugin' ? 'border-primary/25 bg-primary/5' : 'border-line/60 bg-canvas/40'"
+              :class="s.kind === 'skill' || s.kind === 'plugin' || s.kind === 'capability' ? 'border-primary/25 bg-primary/5' : 'border-line/60 bg-canvas/40'"
             >
               <div class="flex min-w-0 items-center gap-1">
                 <span class="shrink-0 rounded border px-1 text-[9px] leading-4" :class="stepBadgeClass(s.status)">{{ stepLabel(s.status) }}</span>
@@ -1030,6 +1050,39 @@ onBeforeUnmount(() => {
                   <span
                     class="min-w-0 flex-1 truncate text-[11px] font-medium text-text-main"
                     :title="`${s.pluginName || s.pluginId || '插件'} · ${s.command}${s.toolName ? '（' + s.toolName + '）' : ''}`"
+                  >{{ s.command }}</span>
+                  <span
+                    v-if="s.pluginName"
+                    class="max-w-[88px] shrink-0 truncate text-[9px] text-text-dim"
+                    :title="`来源插件：${s.pluginName}${s.pluginId ? '（' + s.pluginId + '）' : ''}`"
+                  >{{ s.pluginName }}</span>
+                  <span v-if="s.durationMs" class="shrink-0 text-[9px] text-text-dim">{{ s.durationMs }}ms</span>
+                  <button
+                    v-if="s.output"
+                    type="button"
+                    class="shrink-0 rounded px-1 text-[9px] text-text-dim hover:bg-raised hover:text-text-main"
+                    :title="isStepOpen(m.id, i) ? '收起结果' : '展开结果'"
+                    @click="toggleStep(m.id, i)"
+                  >
+                    {{ isStepOpen(m.id, i) ? '收起' : '结果' }}
+                  </button>
+                </template>
+                <!-- 能力包步骤(本机插件进程执行, 不访问 SSH 服务器) -->
+                <template v-else-if="s.kind === 'capability'">
+                  <span
+                    class="flex shrink-0 items-center gap-0.5 rounded border border-primary/40 bg-primary/10 px-1 text-[9px] leading-4 text-primary"
+                    title="本机插件提供的能力包（在插件进程中执行，不访问 SSH 服务器）"
+                  >
+                    <Layers :size="9"/>能力
+                  </span>
+                  <span
+                    v-if="s.preview"
+                    class="shrink-0 rounded border border-primary/40 bg-primary/10 px-1 text-[9px] leading-4 text-primary"
+                    title="能力预览步骤（只读，不产生实际变更）"
+                  >预览</span>
+                  <span
+                    class="min-w-0 flex-1 truncate text-[11px] font-medium text-text-main"
+                    :title="`${s.pluginName || s.pluginId || '插件'} · ${s.command}${s.capabilityId ? '（' + s.capabilityId + '）' : ''}`"
                   >{{ s.command }}</span>
                   <span
                     v-if="s.pluginName"
@@ -1336,15 +1389,13 @@ onBeforeUnmount(() => {
     <!-- 标准模式: 危险命令二次确认弹窗(可拖动) -->
     <ModalFrame
       :show="confirmOpen"
-      :title="confirmState.kind === 'plugin' ? '确认执行插件工具' : '确认执行危险命令'"
+      :title="confirmTitle"
       :width="440"
       @update:show="onConfirmShowChange"
     >
       <div class="flex flex-col gap-2">
         <div class="text-[12px] leading-5 text-text-sub">
-          {{ confirmState.kind === 'plugin'
-            ? '标准模式下 AI 请求调用插件声明的危险工具（在本机插件进程中执行，不会访问 SSH 服务器），请确认是否允许执行。'
-            : '标准模式下 AI 请求在服务器上执行以下危险命令，请确认是否允许执行。' }}
+          {{ confirmDesc }}
         </div>
         <pre class="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded border border-danger/40 bg-danger/10 p-2 font-mono text-[11px] leading-4 text-danger select-text">{{ confirmState.command }}</pre>
         <div v-if="confirmState.reason" class="flex items-start gap-1 text-[11px] leading-4 text-warn">
@@ -1352,9 +1403,7 @@ onBeforeUnmount(() => {
           <span>风险提示：{{ confirmState.reason }}</span>
         </div>
         <div class="text-[10px] leading-4 text-text-dim">
-          {{ confirmState.kind === 'plugin'
-            ? '允许：立即调用该插件工具并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。'
-            : '允许：立即执行该命令并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。' }}
+          {{ confirmHint }}
         </div>
       </div>
       <template #footer>

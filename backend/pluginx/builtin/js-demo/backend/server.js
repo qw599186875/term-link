@@ -274,6 +274,160 @@ tl.register("notes.clear", function (_params) {
   };
 });
 
+// ---------- 能力包（capabilities）方法 ----------
+// 供 AI 通过 capabilities_run 调用: 与面板方法共用同一份便签数据(storage)。
+// 约定: 带 preview 的能力拆成只读预览方法(不改数据)与执行方法两个插件方法。
+
+/** 去掉便签内容首尾空白(用于判断重复内容; 空内容不参与去重)。 */
+function dedupeKey(content) {
+  return (content || "").replace(/^\s+|\s+$/g, "");
+}
+
+/**
+ * 计算去重方案(不修改数据):
+ *   keep=newest(默认, 保留最近更新的一条) | oldest(保留最早更新的一条);
+ *   空内容便签不参与去重。
+ */
+function dedupePlan(params) {
+  var keep = params && typeof params.keep === "string" ? params.keep : "newest";
+  if (keep !== "oldest") keep = "newest";
+  var notes = loadNotes();
+  var groups = Object.create(null);
+  var order = [];
+  for (var i = 0; i < notes.length; i++) {
+    var n = notes[i];
+    var key = dedupeKey(n.content);
+    if (!key) continue;
+    if (!groups[key]) {
+      groups[key] = [];
+      order.push(key);
+    }
+    groups[key].push(n);
+  }
+  var removeIds = Object.create(null);
+  var removed = [];
+  var groupCount = 0;
+  for (var g = 0; g < order.length; g++) {
+    var list = groups[order[g]];
+    if (list.length < 2) continue;
+    groupCount++;
+    var keepNote = list[0];
+    // notes 列表新保存的在前: 更新时间相同时, 靠前的视为更新, 靠后的视为更早。
+    for (var j = 1; j < list.length; j++) {
+      var cand = list[j];
+      if (keep === "oldest") {
+        if ((cand.updatedAt || "") <= (keepNote.updatedAt || "")) keepNote = cand;
+      } else if ((cand.updatedAt || "") > (keepNote.updatedAt || "")) {
+        keepNote = cand;
+      }
+    }
+    for (var x = 0; x < list.length; x++) {
+      if (list[x].id === keepNote.id) continue;
+      removeIds[list[x].id] = true;
+      removed.push(list[x]);
+    }
+  }
+  return { keep: keep, notes: notes, removeIds: removeIds, removed: removed, groupCount: groupCount };
+}
+
+// 能力 notes.report(read): 便签概览报告(只读)。
+tl.register("cap.report", function (_params) {
+  var notes = loadNotes();
+  if (!notes.length) {
+    return { ok: true, message: "便签概览：当前没有便签。" };
+  }
+  var totalChars = 0;
+  var emptyCount = 0;
+  var groups = Object.create(null);
+  var latest = "";
+  for (var i = 0; i < notes.length; i++) {
+    var n = notes[i];
+    var content = n.content || "";
+    totalChars += charsOf(content).length;
+    if (!dedupeKey(content)) emptyCount++;
+    var key = dedupeKey(content);
+    if (key) groups[key] = (groups[key] || 0) + 1;
+    if ((n.updatedAt || "") > latest) latest = n.updatedAt || "";
+  }
+  var dupGroups = 0;
+  var dupExtra = 0;
+  for (var k in groups) {
+    if (groups[k] > 1) {
+      dupGroups++;
+      dupExtra += groups[k] - 1;
+    }
+  }
+  return {
+    ok: true,
+    message: [
+      "便签概览：",
+      "- 便签总数：" + notes.length,
+      "- 总字符数：" + totalChars,
+      "- 空内容便签：" + emptyCount,
+      "- 重复内容组数：" + dupGroups + "（可删除重复项 " + dupExtra + " 条）",
+      "- 最近更新时间：" + (latest || "未知"),
+    ].join("\n"),
+  };
+});
+
+// 能力 notes.dedupe 的预览方法(只读): 列出将删除的重复便签, 不修改数据。
+tl.register("cap.dedupe.preview", function (params) {
+  var plan = dedupePlan(params);
+  if (!plan.removed.length) {
+    return {
+      ok: true,
+      message: "预览：当前共 " + plan.notes.length + " 条便签，没有发现可去重的重复内容。",
+    };
+  }
+  var lines = [
+    "预览：当前共 " + plan.notes.length + " 条便签，发现 " + plan.groupCount +
+      " 组重复内容，将删除 " + plan.removed.length + " 条重复便签（保留" +
+      (plan.keep === "oldest" ? "最早更新" : "最近更新") + "的一条）。",
+  ];
+  for (var i = 0; i < plan.removed.length; i++) {
+    lines.push("- 将删除：「" + plan.removed[i].name + "」（" + charsOf(plan.removed[i].content || "").length + " 字）");
+  }
+  lines.push("本次为预览，未修改任何便签；确认后以 preview=false 执行。");
+  return { ok: true, message: lines.join("\n") };
+});
+
+// 能力 notes.dedupe 的执行方法(write): 按内容去重, 内容相同的便签只保留一条。
+tl.register("cap.dedupe", function (params) {
+  var plan = dedupePlan(params);
+  if (!plan.removed.length) {
+    return {
+      ok: true,
+      message: "当前没有需要去重的便签",
+      state: { notes: noteItems(plan.notes), selectedNote: resolveSelected(plan.notes, "") },
+    };
+  }
+  var kept = [];
+  for (var i = 0; i < plan.notes.length; i++) {
+    if (!plan.removeIds[plan.notes[i].id]) kept.push(plan.notes[i]);
+  }
+  tl.storage.set(NOTES_KEY, kept);
+  return {
+    ok: true,
+    message: "已删除 " + plan.removed.length + " 条重复便签，剩余 " + kept.length + " 条",
+    state: { notes: noteItems(kept), selectedNote: resolveSelected(kept, "") },
+  };
+});
+
+// 能力 notes.wipe 的预览方法(只读): 统计将清空的便签数量, 不修改数据。
+tl.register("cap.wipe.preview", function (_params) {
+  var notes = loadNotes();
+  if (!notes.length) {
+    return { ok: true, message: "预览：当前没有便签，无需清空。" };
+  }
+  var chars = 0;
+  for (var i = 0; i < notes.length; i++) chars += charsOf(notes[i].content || "").length;
+  return {
+    ok: true,
+    message: "预览：当前共 " + notes.length + " 条便签（合计 " + chars +
+      " 字），执行清空后将被全部删除且不可恢复。本次为预览，未修改任何便签。",
+  };
+});
+
 tl.register("notes.delete", function (params) {
   var st = params && params.state;
   var notes = loadNotes();

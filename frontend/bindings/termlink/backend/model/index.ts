@@ -88,6 +88,7 @@ export {
     PluginAgentTool,
     PluginBackend,
     PluginCallResult,
+    PluginCapability,
     PluginFile,
     PluginImportPreview,
     PluginInfo,

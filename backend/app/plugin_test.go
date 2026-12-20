@@ -25,6 +25,7 @@ func newPluginApp(t *testing.T) (*App, *store.Store) {
 	a := &App{store: st, crypto: crypto.NewManager()}
 	a.plugins = newPluginManager(st, nil)
 	a.pluginWin = newPluginWindowManager()
+	a.capabilities = newCapabilityRegistry(a.plugins)
 	t.Cleanup(func() {
 		a.plugins.Shutdown()
 	})

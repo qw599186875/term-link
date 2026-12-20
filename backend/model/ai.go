@@ -157,9 +157,10 @@ type AISshCommand struct {
 
 // SSH 执行步骤类型。
 const (
-	AISshStepKindExec   = "exec"   // shell 命令(默认, 空值同此)
-	AISshStepKindSkill  = "skill"  // 加载技能步骤说明(本地工具, 不访问服务器)
-	AISshStepKindPlugin = "plugin" // 调用已启用插件的 AI 工具(本机插件, 不访问服务器)
+	AISshStepKindExec       = "exec"       // shell 命令(默认, 空值同此)
+	AISshStepKindSkill      = "skill"      // 加载技能步骤说明(本地工具, 不访问服务器)
+	AISshStepKindPlugin     = "plugin"     // 调用已启用插件的 AI 工具(本机插件, 不访问服务器)
+	AISshStepKindCapability = "capability" // 发现/预览/执行已启用插件的能力包(本机插件, 不访问服务器)
 )
 
 // AISkillInfo 技能目录项(供前端选择; 不含完整步骤文本)。
@@ -171,27 +172,31 @@ type AISkillInfo struct {
 	Source      string   `json:"source,omitempty"` // builtin | user
 }
 
-// AISshStep 执行的一步命令及其结果(建议模式的只读查询 / 标准模式的执行步骤 / 技能加载步骤 / 插件工具调用)。
+// AISshStep 执行的一步命令及其结果(建议模式的只读查询 / 标准模式的执行步骤 / 技能加载步骤 / 插件工具调用 / 能力包调用)。
 type AISshStep struct {
 	// Kind 步骤类型: exec(默认, shell 命令) | skill(加载技能, Command 为技能名称, SkillID 为技能 ID)
-	// | plugin(调用插件 AI 工具, Command 为工具标题, PluginID/PluginName/ToolName 为来源信息)。
-	Kind       string `json:"kind,omitempty"`
-	SkillID    string `json:"skillId,omitempty"`
-	PluginID   string `json:"pluginId,omitempty"`
-	PluginName string `json:"pluginName,omitempty"`
-	ToolName   string `json:"toolName,omitempty"`
-	Command    string `json:"command"`
-	Risk       string `json:"risk,omitempty"`
-	ReadOnly   bool   `json:"readOnly,omitempty"` // 建议模式下自动执行的只读查询
-	Status     string `json:"status"`             // done | failed | denied | rejected | blocked
-	Output     string `json:"output,omitempty"`
-	Error      string `json:"error,omitempty"`
-	DurationMs int64  `json:"durationMs,omitempty"`
+	// | plugin(调用插件 AI 工具, Command 为工具标题, PluginID/PluginName/ToolName 为来源信息)
+	// | capability(能力包发现/预览/执行, Command 为能力名称, CapabilityID/CapabilityName 为能力信息)。
+	Kind           string `json:"kind,omitempty"`
+	SkillID        string `json:"skillId,omitempty"`
+	PluginID       string `json:"pluginId,omitempty"`
+	PluginName     string `json:"pluginName,omitempty"`
+	ToolName       string `json:"toolName,omitempty"`
+	CapabilityID   string `json:"capabilityId,omitempty"`
+	CapabilityName string `json:"capabilityName,omitempty"`
+	Preview        bool   `json:"preview,omitempty"` // 能力预览步骤(只读, 不产生实际变更)
+	Command        string `json:"command"`
+	Risk           string `json:"risk,omitempty"`
+	ReadOnly       bool   `json:"readOnly,omitempty"` // 建议模式下自动执行的只读查询/能力
+	Status         string `json:"status"`             // done | failed | denied | rejected | blocked
+	Output         string `json:"output,omitempty"`
+	Error          string `json:"error,omitempty"`
+	DurationMs     int64  `json:"durationMs,omitempty"`
 }
 
-// AISshPending 等待用户二次确认的危险操作(危险 shell 命令或标记为 destructive 的插件工具)。
+// AISshPending 等待用户二次确认的危险操作(危险 shell 命令、标记为 destructive 的插件工具或能力包)。
 type AISshPending struct {
-	// Kind 待确认操作类型: exec(空值同此, shell 命令) | plugin(插件 AI 工具)。
+	// Kind 待确认操作类型: exec(空值同此, shell 命令) | plugin(插件 AI 工具) | capability(插件能力包)。
 	Kind    string `json:"kind,omitempty"`
 	Command string `json:"command"`
 	Reason  string `json:"reason,omitempty"`
