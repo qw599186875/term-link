@@ -23,7 +23,7 @@ interface HelpSection {
 const shortcutDesc: Record<string, string> = {
   'terminal-new-ssh': '新建 SSH 会话',
   'terminal-close-tab': '关闭当前标签(活动连接需确认)',
-  'terminal-multiexec': '多窗口批量执行',
+  'terminal-multiexec': '批量执行模式',
   'terminal-multi-paste': '多窗口模式下同步粘贴到同组窗口',
   'session-new': '新建会话',
   'session-quick': '快速连接(不保存会话)',
@@ -64,7 +64,7 @@ const sectionDefs: HelpSection[] = [
     keywords: '批量 多窗口 同步输入 多重粘贴',
     paragraphs: [
       '「终端 → 批量执行」可向多台会话下发同一批命令并汇总结果。',
-      '「多窗口批量执行」可将多个已打开终端编组, 在一个窗口输入时同步发送到同组窗口; 支持多重粘贴到同组窗口, 退出前请确认。'
+      '「批量执行模式」可将多个已打开终端编组, 在一个窗口输入时同步发送到同组窗口; 支持多重粘贴到同组窗口, 退出前请确认。'
     ]
   },
   {

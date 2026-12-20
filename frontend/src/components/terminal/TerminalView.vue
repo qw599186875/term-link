@@ -759,7 +759,7 @@ function openTermMenu(ev: MouseEvent) {
           void pasteToMultiGroup()
         }
       },
-      {label: '退出多窗口批量执行', icon: X, onClick: () => multi.exit()}
+      {label: '退出批量执行模式', icon: X, onClick: () => multi.exit()}
     )
   }
   if (stopped) {

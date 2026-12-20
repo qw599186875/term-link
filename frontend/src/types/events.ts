@@ -25,7 +25,8 @@ export const EVT = {
   vncFrame: 'vnc-frame',
   vncClipboard: 'vnc-clipboard',
   vncBell: 'vnc-bell',
-  pluginStatus: 'plugin-status'
+  pluginStatus: 'plugin-status',
+  updateProgress: 'update-progress'
 } as const
 
 export interface AuthPromptItem {
@@ -228,4 +229,13 @@ export interface PluginStatusPayload {
   id: string
   status: 'stopped' | 'running' | 'pending' | 'error' | string
   error?: string
+}
+
+/** 更新包下载进度负载(与后端 events.UpdateProgressPayload 对应)。 */
+export interface UpdateProgressPayload {
+  downloaded: number
+  /** 服务端未返回 Content-Length 时为 -1。 */
+  total: number
+  /** 0-100, 总大小未知时为 0。 */
+  percent: number
 }

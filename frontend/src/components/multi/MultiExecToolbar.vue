@@ -58,11 +58,11 @@ const COLUMN_OPTIONS: {value: ColumnPref; label: string; title: string}[] = [
       <button
         type="button"
         class="flex h-6 items-center gap-1 rounded border border-line px-2 text-[11px] text-text-sub transition-colors hover:border-danger/50 hover:bg-danger/15 hover:text-danger"
-        title="退出多执行模式(窗口与连接保留)"
+        title="退出批量执行模式(窗口与连接保留)"
         @click="multi.exit()"
       >
         <X :size="12"/>
-        退出多执行模式
+        退出批量执行模式
       </button>
     </div>
   </div>

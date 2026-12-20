@@ -15,6 +15,7 @@ import type {
   TerminalDataPayload,
   TelnetStatusPayload,
   TransferProgressPayload,
+  UpdateProgressPayload,
   VncBellPayload,
   VncClipboardPayload,
   VncFramePayload,
@@ -64,3 +65,5 @@ export const onVncFrame = (cb: (p: VncFramePayload) => void) => on(EVT.vncFrame,
 export const onVncClipboard = (cb: (p: VncClipboardPayload) => void) => on(EVT.vncClipboard, cb)
 export const onVncBell = (cb: (p: VncBellPayload) => void) => on(EVT.vncBell, cb)
 export const onPluginStatus = (cb: (p: PluginStatusPayload) => void) => on(EVT.pluginStatus, cb)
+export const onUpdateProgress = (cb: (p: UpdateProgressPayload) => void) =>
+  on(EVT.updateProgress, cb)

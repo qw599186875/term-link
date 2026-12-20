@@ -50,7 +50,18 @@ const (
 
 	// PluginStatus 插件状态变化(启动/停止/崩溃/安装/卸载), 负载 model.PluginStatusPayload。
 	PluginStatus = "plugin-status"
+
+	// UpdateProgress 在线更新包下载进度, 负载 UpdateProgressPayload。
+	UpdateProgress = "update-progress"
 )
+
+// UpdateProgressPayload 更新包下载进度负载。
+// Total 未知时(服务端未返回 Content-Length)为 -1; Percent 0-100(未知时按已下载字节估算前为 0)。
+type UpdateProgressPayload struct {
+	Downloaded int64 `json:"downloaded"`
+	Total      int64 `json:"total"`
+	Percent    int   `json:"percent"`
+}
 
 // DockerStreamDataPayload docker exec/logs 流式输出负载(Data 序列化为 base64)。
 type DockerStreamDataPayload struct {

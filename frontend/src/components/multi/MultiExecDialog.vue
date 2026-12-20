@@ -107,14 +107,14 @@ function confirm() {
     return
   }
   emit('update:show', false)
-  message.success(`已进入多窗口批量执行模式(${multi.selectedCount} 个窗口)`)
+  message.success(`已进入批量执行模式(${multi.selectedCount} 个窗口)`)
 }
 </script>
 
 <template>
   <ModalFrame
     :show="show"
-    title="多窗口批量执行"
+    title="批量执行模式"
     :width="580"
     max-height="70vh"
     @update:show="emit('update:show', $event)"
@@ -159,7 +159,7 @@ function confirm() {
 
       <div class="text-[11px] leading-5 text-text-dim">
         进入后所有选中窗口平铺显示: 默认都在 A 组并同步键盘输入; 每个窗口底部可切换 A/B/C/D 分组或勾选「排除」独立。
-        原标签与连接保持不变, 退出多执行模式即可恢复。
+        原标签与连接保持不变, 退出批量执行模式即可恢复。
       </div>
     </div>
 

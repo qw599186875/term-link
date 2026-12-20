@@ -17,7 +17,7 @@
       </a>
       <nav class="nav" aria-label="页面导航">
         <a href="#features">核心能力</a>
-        <a href="#multiexec">分屏执行</a>
+        <a href="#multiexec">批量执行模式</a>
         <a href="#monitor">监控中心</a>
         <a href="#ops">运维增强</a>
         <a href="#gallery">界面实拍</a>
@@ -33,7 +33,7 @@
         <p class="eyebrow">Windows 桌面运维终端 · 本地优先</p>
         <h1>把服务器运维<br>装进一个窗口</h1>
         <p class="hero-desc">
-          TermLink 把日常运维的高频动作串成一条线：SSH 终端、分组同步的分屏批量执行、SFTP 文件传输、Docker 与防火墙管理、性能监控、公钥一键部署，以及直接穿透到服务器网络的代理浏览器。
+          TermLink 把日常运维的高频动作串成一条线：SSH 终端、按组同步的批量执行模式、SFTP 文件传输、Docker 与防火墙管理、性能监控、公钥一键部署，以及直接穿透到服务器网络的代理浏览器。
         </p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#download">下载 Windows 版</a>
@@ -77,7 +77,7 @@
       </div>
       <div class="cards">
         <article class="card">
-          <h3>SSH 终端与分组分屏</h3>
+          <h3>SSH 终端与批量执行模式</h3>
           <p>密码、私钥、键盘交互认证；登录脚本、断线重连、终端自适应；多标签与分屏之外，支持批量执行模式：A / B / C / D 分组，同组输入同步、多组独立。</p>
         </article>
         <article class="card">
@@ -106,7 +106,7 @@
     <section id="multiexec" class="section wrap">
       <div class="multiexec-layout">
         <div class="multiexec-copy">
-          <p class="section-kicker">分屏批量执行</p>
+          <p class="section-kicker">批量执行模式</p>
           <h2>几台机器一起敲，<br>但各组互不干扰</h2>
           <p class="multiexec-desc">
             分屏不只是把终端摆在一起。进入批量执行模式后，每个窗口可以标记 A / B / C / D 组：同组窗口输入同步，组内所有机器一起执行；不同组各干各的，互不影响。
@@ -124,7 +124,7 @@
           type="button"
           data-src="assets/screenshots/ssh-multi-exec.png"
           data-cap="批量执行模式：3 个窗口同属 A 组，输入同步到同组窗口，各组独立"
-          aria-label="放大查看分屏批量执行截图"
+          aria-label="放大查看批量执行模式截图"
         >
           <img src="assets/screenshots/ssh-multi-exec.png" alt="SSH 批量执行模式：三个分屏窗口都标记为 A 组，顶部显示输入同步到同组窗口、各组独立" loading="lazy">
           <span class="shot-cap">3 窗口同属 A 组：输入同步到同组窗口，各组独立（A / B / C / D）</span>
@@ -304,9 +304,9 @@
           <img src="assets/screenshots/ssh-split-sftp.png" alt="SSH 终端与右侧 SFTP 面板" loading="lazy">
           <span>SSH + SFTP 同屏</span>
         </button>
-        <button class="gallery-item" type="button" data-category="connect" data-src="assets/screenshots/ssh-multi-exec.png" data-cap="分屏批量执行：A / B / C / D 分组，同组输入同步，各组独立">
-          <img src="assets/screenshots/ssh-multi-exec.png" alt="分屏批量执行：多个窗口按 A、B、C、D 分组并同步输入" loading="lazy">
-          <span>分屏 · 分组同步</span>
+        <button class="gallery-item" type="button" data-category="connect" data-src="assets/screenshots/ssh-multi-exec.png" data-cap="批量执行模式：A / B / C / D 分组，同组输入同步，各组独立">
+          <img src="assets/screenshots/ssh-multi-exec.png" alt="批量执行模式：多个窗口按 A、B、C、D 分组并同步输入" loading="lazy">
+          <span>批量执行模式</span>
         </button>
         <button class="gallery-item" type="button" data-category="connect" data-src="assets/screenshots/credentials.png" data-cap="凭据管理：按类型筛选，保存后本地加密存储">
           <img src="assets/screenshots/credentials.png" alt="凭据管理弹窗：凭据列表与密码输入框" loading="lazy">
@@ -398,8 +398,17 @@
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span>TermLink · 作者 觉得烦死 · 微信公众号 觉得烦死</span>
-      <span>凭据本地加密保存，不上传 · 0.1.0</span>
+      <div class="footer-meta">
+        <span>TermLink · 作者 觉得烦死 · 微信公众号 觉得烦死</span>
+        <span>凭据本地加密保存，不上传 · 0.1.0</span>
+      </div>
+      <div class="footer-qr">
+        <img src="assets/official-account-qr.jpg" alt="微信公众号「觉得烦死」二维码" loading="lazy">
+        <div class="footer-qr-text">
+          <strong>扫码关注公众号「觉得烦死」</strong>
+          <span>版本更新 · 使用说明 · 运维实践</span>
+        </div>
+      </div>
     </div>
   </footer>
 

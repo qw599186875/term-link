@@ -15,13 +15,11 @@ import (
 	"termlink/backend/events"
 	"termlink/backend/logx"
 	"termlink/backend/store"
+	"termlink/backend/update"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
-
-// appVersion 与前端「关于」保持一致, 仅用于日志标识。
-const appVersion = "0.1.0-dev"
 
 const maxDroppedFiles = 200
 
@@ -78,7 +76,7 @@ func main() {
 		slog.Info("app: 退出")
 		closeLogs()
 	}()
-	slog.Info("app: 启动", "version", appVersion, "dataDir", st.DataDir(), "logDir", logsDir)
+	slog.Info("app: 启动", "version", update.Version, "dataDir", st.DataDir(), "logDir", logsDir)
 
 	core := app.New(st, crypto.NewManager())
 

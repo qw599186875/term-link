@@ -25,7 +25,7 @@ const {replayMacro} = useMacroReplay()
 /** 快捷区入口: 复用 AppShell 的菜单 action 分发, 避免重复实现弹窗开关。 */
 const emit = defineEmits<{action: [key: string]}>()
 const quickActions = [
-  {key: 'terminal-multiexec', label: '多窗口批量执行', icon: Layers3},
+  {key: 'terminal-multiexec', label: '批量执行模式', icon: Layers3},
   {key: 'tools-tunnel', label: 'SSH 隧道', icon: Globe},
   {key: 'tools-credential', label: '凭证管理', icon: KeyRound}
 ] as const

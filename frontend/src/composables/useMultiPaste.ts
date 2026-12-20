@@ -15,7 +15,7 @@ export function useMultiPaste() {
   async function pasteToGroup() {
     if (pasting.value) return
     if (!multi.active) {
-      message.info('请先进入多窗口批量执行模式')
+      message.info('请先进入批量执行模式')
       return
     }
     pasting.value = true

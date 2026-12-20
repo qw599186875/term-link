@@ -26,6 +26,7 @@ import KeyManagerDialog from '@/components/settings/KeyManagerDialog.vue'
 import HelpDialog from '@/components/settings/HelpDialog.vue'
 import DataDirDialog from '@/components/settings/DataDirDialog.vue'
 import AboutDialog from '@/components/settings/AboutDialog.vue'
+import UpdateDialog from '@/components/settings/UpdateDialog.vue'
 import {useUiStore} from '@/stores/ui'
 import {useCredentialStore} from '@/stores/credential'
 import {useSessionStore} from '@/stores/session'
@@ -77,6 +78,7 @@ const settingsTab = ref<'ssh' | 'terminal' | 'monitor'>('ssh')
 const keysOpen = ref(false)
 const dataDirOpen = ref(false)
 const aboutOpen = ref(false)
+const updateOpen = ref(false)
 const helpOpen = ref(false)
 
 function openNewSession() {
@@ -221,7 +223,7 @@ function onDataDirChanged() {
 /** 关闭当前标签: 走统一入口, 有活动连接时二次确认, 避免误断会话。 */
 function closeActiveTab() {
   if (multi.active) {
-    message.info('当前处于多窗口批量执行模式, 请先退出多窗口批量执行模式再关闭标签')
+    message.info('当前处于批量执行模式, 请先退出批量执行模式再关闭标签')
     return
   }
   const key = tabStore.activeKey
@@ -231,7 +233,7 @@ function closeActiveTab() {
 
 function openMultiExecDialog() {
   if (multi.active) {
-    message.info('已在多窗口批量执行模式, 请先退出多窗口批量执行模式再重新选择窗口')
+    message.info('已在批量执行模式, 请先退出批量执行模式再重新选择窗口')
     return
   }
   multiDialogOpen.value = true
@@ -265,9 +267,8 @@ function onMenuAction(action: string) {
   else if (action === 'crypto-setup') cryptoSetupOpen.value = true
   else if (action === 'help-about') aboutOpen.value = true
   else if (action === 'help-guide') helpOpen.value = true
-  else if (action === 'help-update') {
-    message.info('当前版本 0.1.0-dev, 暂未配置更新源, 请手动检查发布页')
-  } else if (action === 'app-quit') requestQuit()
+  else if (action === 'help-update') updateOpen.value = true
+  else if (action === 'app-quit') requestQuit()
 }
 
 function requestQuit() {
@@ -310,7 +311,7 @@ function onGlobalKey(ev: KeyboardEvent) {
   // 多窗口模式下标签栏已隐藏, 拦截关闭标签快捷键避免误关隐藏标签。
   if (multi.active && action === 'terminal-close-tab') {
     ev.preventDefault()
-    message.info('当前处于多窗口批量执行模式, 请先退出多窗口批量执行模式再关闭标签')
+    message.info('当前处于批量执行模式, 请先退出批量执行模式再关闭标签')
     return
   }
   if (isEditingFocus(ev.target) || hasOpenModal()) return
@@ -380,6 +381,7 @@ onBeforeUnmount(() => {
     <KeyManagerDialog v-model:show="keysOpen"/>
     <DataDirDialog v-model:show="dataDirOpen" @changed="onDataDirChanged"/>
     <AboutDialog v-model:show="aboutOpen"/>
+    <UpdateDialog v-model:show="updateOpen"/>
     <HelpDialog v-model:show="helpOpen"/>
 
     <SessionEditDialog

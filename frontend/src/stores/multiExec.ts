@@ -173,7 +173,7 @@ export const useMultiExecStore = defineStore('multiExec', () => {
    * 焦点窗口被排除时只粘贴到自身, 不向任何其他窗口发送。
    */
   async function pasteToFocusedGroup(text: string): Promise<PasteResult> {
-    if (!active.value) return {sent: 0, group: null, selfOnly: false, reason: '未处于多窗口批量执行模式'}
+    if (!active.value) return {sent: 0, group: null, selfOnly: false, reason: '未处于批量执行模式'}
     if (!text) return {sent: 0, group: focusedConfigGroup(), selfOnly: false, reason: '剪贴板为空'}
     const focusId = focusedPaneId.value || selectedPanes.value.find((p) => paneLive(p))?.id || ''
     const source = selectedPanes.value.find((p) => p.id === focusId)

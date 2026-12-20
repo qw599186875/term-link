@@ -20,7 +20,7 @@ const ui = useUiStore()
 const actionMap: Record<string, string> = {
   '新建 SSH 会话': 'terminal-new-ssh',
   '批量执行': 'terminal-batch',
-  '多窗口批量执行…': 'terminal-multiexec',
+  '批量执行模式…': 'terminal-multiexec',
   '关闭当前标签': 'terminal-close-tab',
   '新建会话…': 'session-new',
   '新建文件夹…': 'session-new-folder',
@@ -83,7 +83,7 @@ const menus: Menu[] = [
       {label: '新建 SSH 会话', hint: shortcutHint('terminal-new-ssh')},
       {label: '本地终端', localSub: true},
       {label: '批量执行'},
-      {label: '多窗口批量执行…', hint: shortcutHint('terminal-multiexec')},
+      {label: '批量执行模式…', hint: shortcutHint('terminal-multiexec')},
       {divider: true},
       {label: '关闭当前标签', hint: shortcutHint('terminal-close-tab')},
       {label: '退出', hint: shortcutHint('app-quit')}
