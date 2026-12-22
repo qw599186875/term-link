@@ -65,8 +65,23 @@ export const usePluginStore = defineStore('plugin', () => {
     return out
   })
 
-  /** 在主窗口标签区打开插件面板(同一插件面板已打开时聚焦已有标签)。 */
-  function openPanel(pluginID: string, panelID: string): string {
+  /** 计算面板最终生效的打开位置: 用户覆盖 > 清单声明 > tab。 */
+  function openLocationOf(pluginID: string, panelID: string): 'tab' | 'window' {
+    const panel = byId(pluginID)?.panels?.find((x) => x.id === panelID)
+    if (!panel) return 'tab'
+    const override = panel.openLocationOverride
+    if (override === 'tab' || override === 'window') return override
+    return panel.openLocation === 'window' ? 'window' : 'tab'
+  }
+
+  /**
+   * 打开插件面板: 按「用户覆盖 > 清单声明 > tab」决定打开位置。
+   * 标签页打开返回标签 id; 独立窗口打开返回窗口名(已打开时聚焦已有窗口)。
+   */
+  async function openPanel(pluginID: string, panelID: string): Promise<string> {
+    if (openLocationOf(pluginID, panelID) === 'window') {
+      return PluginWindowOpen(pluginID, panelID)
+    }
     const p = byId(pluginID)
     const panel = p?.panels?.find((x) => x.id === panelID)
     const title = panel?.title || p?.name || '插件面板'
@@ -74,7 +89,7 @@ export const usePluginStore = defineStore('plugin', () => {
     return tabStore.openTab({kind: 'plugin', title, pluginId: pluginID, panelId: panelID})
   }
 
-  /** 以独立原生窗口打开插件面板, 返回窗口名(已打开时聚焦已有窗口)。 */
+  /** 以独立原生窗口打开插件面板(手动提升), 返回窗口名(已打开时聚焦已有窗口)。 */
   async function openWindow(pluginID: string, panelID: string): Promise<string> {
     return PluginWindowOpen(pluginID, panelID)
   }

@@ -43,6 +43,9 @@ type pluginState struct {
 	Approved    bool     `json:"approved"`
 	Granted     []string `json:"granted,omitempty"`
 	InstalledAt string   `json:"installedAt,omitempty"`
+	// OpenLocations 用户对面板打开位置的覆盖设置: key 为 "插件id:面板id", value 为 tab 或 window。
+	// 缺失或键不存在表示跟随插件清单声明(旧状态文件无此字段时自动为空, 完全兼容)。
+	OpenLocations map[string]string `json:"openLocations,omitempty"`
 }
 
 // pluginStateFile plugins-state.json 结构。
@@ -301,6 +304,14 @@ func (m *Manager) infoLocked(rec *pluginRecord) model.PluginInfo {
 	if info.InstalledAt == "" {
 		info.InstalledAt = rec.installedAt
 	}
+	// 为每个面板填充用户覆盖值与最终生效的打开位置(覆盖 > 清单声明 > tab)。
+	for i := range info.Panels {
+		p := &info.Panels[i]
+		override := st.OpenLocations[openLocationStateKey(mf.ID, p.ID)]
+		effective, clean := resolveOpenLocation(p.OpenLocation, override)
+		p.OpenLocationOverride = clean
+		p.EffectiveOpenLocation = effective
+	}
 	if proc, ok := m.procs[mf.ID]; ok && proc != nil && proc.alive() {
 		info.Status = model.PluginStatusRunning
 		info.PID = proc.pid()
@@ -358,8 +369,13 @@ func (m *Manager) PanelGet(pluginID, panelID string) (model.PluginPanelInfo, err
 	if !info.Approved || !info.Enabled {
 		return model.PluginPanelInfo{}, errors.New("插件未启用，请先在插件管理中授权并启用")
 	}
+	st := m.state.Plugins[pluginID]
 	for _, p := range rec.manifest.Contributes.Panels {
 		if p.ID == panelID {
+			// 面板上下文同样附带覆盖值与生效位置, 前端据此展示/切换打开方式。
+			effective, clean := resolveOpenLocation(p.OpenLocation, st.OpenLocations[openLocationStateKey(pluginID, p.ID)])
+			p.OpenLocationOverride = clean
+			p.EffectiveOpenLocation = effective
 			return model.PluginPanelInfo{
 				PluginID:      pluginID,
 				PluginName:    rec.manifest.Name,
@@ -369,6 +385,82 @@ func (m *Manager) PanelGet(pluginID, panelID string) (model.PluginPanelInfo, err
 		}
 	}
 	return model.PluginPanelInfo{}, fmt.Errorf("插件面板不存在: %s/%s", pluginID, panelID)
+}
+
+// openLocationStateKey 面板打开位置覆盖在插件状态中的存储键(按插件+面板区分)。
+func openLocationStateKey(pluginID, panelID string) string {
+	return pluginID + ":" + panelID
+}
+
+// resolveOpenLocation 计算面板最终生效的打开位置(用户覆盖 > 清单声明 > tab)。
+// 返回生效位置与规范化后的覆盖值(未覆盖或覆盖值非法时为空串)。
+func resolveOpenLocation(declared, override string) (effective, cleanOverride string) {
+	switch override {
+	case model.PluginOpenLocationTab, model.PluginOpenLocationWindow:
+		return override, override
+	}
+	if declared == model.PluginOpenLocationWindow {
+		return model.PluginOpenLocationWindow, ""
+	}
+	return model.PluginOpenLocationTab, ""
+}
+
+// SetOpenLocation 设置插件面板的打开位置覆盖:
+// location 为空串表示清除覆盖、恢复跟随清单声明; 仅支持 tab(标签页) 与 window(独立窗口)。
+func (m *Manager) SetOpenLocation(pluginID, panelID, location string) error {
+	if m.initErr != nil {
+		return m.initErr
+	}
+	loc := strings.ToLower(strings.TrimSpace(location))
+	switch loc {
+	case "", model.PluginOpenLocationTab, model.PluginOpenLocationWindow:
+	default:
+		return fmt.Errorf("不支持的打开位置: %q（仅支持 tab 或 window，留空恢复跟随插件声明）", location)
+	}
+	m.mu.Lock()
+	rec, ok := m.records[pluginID]
+	if !ok {
+		m.mu.Unlock()
+		return fmt.Errorf("插件不存在: %s", pluginID)
+	}
+	found := false
+	for _, p := range rec.manifest.Contributes.Panels {
+		if p.ID == panelID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		m.mu.Unlock()
+		return fmt.Errorf("插件面板不存在: %s/%s", pluginID, panelID)
+	}
+	_, existed := m.state.Plugins[pluginID]
+	st := m.state.Plugins[pluginID]
+	key := openLocationStateKey(pluginID, panelID)
+	if loc == "" {
+		if !existed {
+			m.mu.Unlock()
+			slog.Info("pluginx: 面板打开位置已恢复跟随声明", "plugin", pluginID, "panel", panelID)
+			return nil
+		}
+		delete(st.OpenLocations, key)
+		if len(st.OpenLocations) == 0 {
+			st.OpenLocations = nil
+		}
+	} else {
+		if st.OpenLocations == nil {
+			st.OpenLocations = make(map[string]string)
+		}
+		st.OpenLocations[key] = loc
+	}
+	m.state.Plugins[pluginID] = st
+	err := m.saveStateLocked()
+	m.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("保存插件状态失败: %w", err)
+	}
+	slog.Info("pluginx: 设置面板打开位置", "plugin", pluginID, "panel", panelID, "location", loc)
+	return nil
 }
 
 // emitStatus 推送插件状态变化事件(不持有管理器锁)。

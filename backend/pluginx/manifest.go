@@ -49,7 +49,7 @@ var (
 	pluginIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
 	// nativeEntryRe 原生插件处理器标识: 字母/数字开头, 后接字母/数字/点/下划线/短横线。
 	nativeEntryRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$`)
-	panelIDRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	panelIDRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	// agentToolNameRe AI 工具短名: 小写字母开头, 2-40 位小写字母/数字/下划线/短横线。
 	agentToolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,39}$`)
 	// capabilityIDRe 能力包 id: 2-80 位小写字母/数字/点/下划线/短横线, 以字母或数字开头(如 notes.dedupe)。
@@ -189,6 +189,10 @@ func parseManifest(raw []byte) (*manifest, error) {
 		p.Description = strings.TrimSpace(p.Description)
 		p.UI.Type = strings.ToLower(strings.TrimSpace(p.UI.Type))
 		p.UI.Entry = strings.TrimSpace(p.UI.Entry)
+		p.OpenLocation = strings.ToLower(strings.TrimSpace(p.OpenLocation))
+		// 覆盖设置与生效位置仅由宿主计算填充, 忽略清单中的同名字段。
+		p.OpenLocationOverride = ""
+		p.EffectiveOpenLocation = ""
 		m.Contributes.Panels[i] = p
 	}
 	for i, t := range m.Contributes.AgentTools {
@@ -372,6 +376,11 @@ func validateManifest(m *manifest, exists func(rel string) (bool, error)) ([]str
 		}
 		if p.UI.Type != "schema" && p.UI.Type != "web" {
 			return nil, fmt.Errorf("面板 %s 的界面类型不支持: %q（支持 schema 声明式面板与 web 网页面板）", p.ID, p.UI.Type)
+		}
+		switch p.OpenLocation {
+		case "", model.PluginOpenLocationTab, model.PluginOpenLocationWindow:
+		default:
+			return nil, fmt.Errorf("面板 %s 的 openLocation 仅支持 tab（标签页）或 window（独立窗口），留空等价 tab: %q", p.ID, p.OpenLocation)
 		}
 		if p.UI.Type == "web" {
 			// web 面板: 入口页必须位于 ui/ 目录下且为 html 页面, 防止把后端脚本/清单暴露为网页资源。

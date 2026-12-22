@@ -5,7 +5,7 @@
  * 所有破坏性/敏感操作(授权、禁用、卸载、导入确认)均先二次确认。
  */
 import {computed, ref, watch} from 'vue'
-import {NButton, useDialog, useMessage} from 'naive-ui'
+import {NButton, NSelect, useDialog, useMessage} from 'naive-ui'
 import {
   Check, Puzzle, RefreshCw, ScrollText, ShieldAlert, Trash2, Upload, X
 } from 'lucide-vue-next'
@@ -14,7 +14,7 @@ import ConfirmDialog from '@/components/data/common/ConfirmDialog.vue'
 import {
   ClipboardSetText, PluginApproveEnable, PluginCancelImport, PluginConfirmImport, PluginLogs,
   PluginPermissionCatalog, PluginPickZip, PluginPrepareImport, PluginRestart, PluginSetEnabled,
-  PluginUninstall
+  PluginSetOpenLocation, PluginUninstall
 } from '@/bridge'
 import {model} from '@/bridge/models'
 import {usePluginStore} from '@/stores/plugin'
@@ -31,6 +31,8 @@ const plugin = usePluginStore()
 
 /** 正在执行的异步操作标识(用于按钮 loading 与防重复点击)。 */
 const opBusy = ref('')
+/** 正在保存打开位置设置的面板键(插件id:面板id)。 */
+const locBusy = ref('')
 /** 权限目录(名称/说明)。 */
 const catalog = ref<model.PluginPermissionInfo[]>([])
 
@@ -157,6 +159,46 @@ async function doApprove(p: model.PluginInfo, granted: string[]) {
     message.error(extractErr(e))
   } finally {
     opBusy.value = ''
+  }
+}
+
+/** 面板打开位置选项: default 表示跟随插件声明的默认位置(提交给后端时转为空串恢复跟随)。 */
+function openLocationOptionsFor(panel: model.PluginPanel) {
+  const declared = panel.openLocation === 'window' ? '独立窗口' : '标签页'
+  return [
+    {label: `跟随插件声明（${declared}）`, value: 'default'},
+    {label: '标签页', value: 'tab'},
+    {label: '独立窗口', value: 'window'}
+  ]
+}
+
+/** 设置面板打开位置覆盖('' 跟随插件声明, tab 标签页, window 独立窗口)。 */
+async function setOpenLocation(p: model.PluginInfo | null, panel: model.PluginPanel, location: string) {
+  if (!p) return
+  const key = `${p.id}:${panel.id}`
+  if (locBusy.value) return
+  const next = location === 'default' ? '' : location
+  if (next === (panel.openLocationOverride || '')) return
+  locBusy.value = key
+  try {
+    await PluginSetOpenLocation(p.id, panel.id, next)
+    await plugin.refresh()
+    const label = next === 'tab' ? '标签页' : next === 'window' ? '独立窗口' : '跟随插件声明'
+    message.success(`面板「${panel.title}」打开位置已设为${label}`)
+  } catch (e) {
+    message.error(extractErr(e))
+  } finally {
+    locBusy.value = ''
+  }
+}
+
+/** 按面板生效的打开位置打开面板(标签页或独立窗口)。 */
+async function openPanelOf(p: model.PluginInfo | null, panel: model.PluginPanel) {
+  if (!p || !p.approved || !p.enabled) return
+  try {
+    await plugin.openPanel(p.id, panel.id)
+  } catch (e) {
+    message.error(extractErr(e))
   }
 }
 
@@ -519,27 +561,52 @@ const previewPerms = computed(() => {
             <!-- 插件面板 -->
             <div>
               <div class="mb-1 text-[11px] font-semibold text-text-sub">提供的面板</div>
-              <div class="flex flex-wrap gap-1.5">
-                <button
+              <div class="space-y-1">
+                <div
                   v-for="panel in selected.panels || []"
                   :key="panel.id"
-                  class="flex items-center gap-1 rounded border border-line bg-canvas/40 px-2 py-1 text-[11px] text-text-sub transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-50"
-                  :disabled="!selected.approved || !selected.enabled"
-                  :title="selected.approved && selected.enabled ? '在标签页打开' : '需先授权并启用插件'"
-                  @click="plugin.openPanel(selected.id, panel.id)"
+                  class="flex items-center gap-1.5 rounded border border-line bg-canvas/40 px-2 py-1"
                 >
-                  <Puzzle :size="12"/>
-                  <span>{{ panel.title }}</span>
-                  <span
-                    v-if="panel.ui?.type === 'web'"
-                    class="rounded bg-primary/10 px-1 text-[9px] leading-4 text-primary"
-                    title="内嵌网页面板(iframe)"
-                  >网页</span>
-                </button>
+                  <button
+                    class="flex min-w-0 flex-1 items-center gap-1 rounded text-left text-[11px] text-text-sub transition-colors hover:text-primary disabled:opacity-50"
+                    :disabled="!selected.approved || !selected.enabled"
+                    :title="selected.approved && selected.enabled
+                      ? (panel.effectiveOpenLocation === 'window' ? '在独立窗口打开' : '在标签页打开')
+                      : '需先授权并启用插件'"
+                    @click="openPanelOf(selected, panel)"
+                  >
+                    <Puzzle :size="12" class="shrink-0"/>
+                    <span class="min-w-0 truncate">{{ panel.title }}</span>
+                    <span
+                      v-if="panel.ui?.type === 'web'"
+                      class="shrink-0 rounded bg-primary/10 px-1 text-[9px] leading-4 text-primary"
+                      title="内嵌网页面板(iframe)"
+                    >网页</span>
+                    <span
+                      v-if="panel.effectiveOpenLocation === 'window'"
+                      class="shrink-0 rounded bg-warn/10 px-1 text-[9px] leading-4 text-warn"
+                      title="当前生效的打开位置为独立窗口"
+                    >窗口</span>
+                  </button>
+                  <span class="shrink-0 text-[10px] text-text-dim">打开位置</span>
+                  <NSelect
+                    class="w-[172px] shrink-0"
+                    size="tiny"
+                    :value="panel.openLocationOverride || 'default'"
+                    :options="openLocationOptionsFor(panel)"
+                    :disabled="!!locBusy"
+                    :loading="locBusy === `${selected.id}:${panel.id}`"
+                    :title="`插件声明: ${panel.openLocation || 'tab（默认）'}，当前生效: ${panel.effectiveOpenLocation || 'tab'}`"
+                    @update:value="(v: string) => setOpenLocation(selected, panel, v)"
+                  />
+                </div>
                 <span
                   v-if="!selected.panels?.length"
                   class="text-[11px] text-text-dim"
                 >该插件未提供面板</span>
+              </div>
+              <div class="mt-1 text-[10px] leading-4 text-text-dim">
+                打开位置决定点击面板时默认在主窗口标签页还是独立原生窗口打开；「跟随插件声明」使用插件清单中的默认值。
               </div>
             </div>
 

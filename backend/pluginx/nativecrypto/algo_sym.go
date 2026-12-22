@@ -282,12 +282,18 @@ func newGCM(block cipher.Block, ivLen int) (cipher.AEAD, error) {
 	return gcm, nil
 }
 
-// normalizePadding 规范化填充方式。
+// normalizePadding 规范化填充方式(PKCS7/PKCS5/Zero/ISO10126/ISO7816/None)。
 func normalizePadding(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "zero":
+	case "pkcs5":
+		return "PKCS5"
+	case "zero", "zeropadding":
 		return "Zero"
-	case "none":
+	case "iso10126":
+		return "ISO10126"
+	case "iso7816", "iso7816-4":
+		return "ISO7816"
+	case "none", "nopadding":
 		return "None"
 	default:
 		return "PKCS7"
@@ -297,8 +303,13 @@ func normalizePadding(raw string) string {
 // padForMode 按填充方式补齐到分组长度的整数倍(仅 ECB/CBC 使用)。
 func padForMode(data []byte, blockSize int, padding string) ([]byte, error) {
 	switch padding {
-	case "PKCS7":
+	case "PKCS7", "PKCS5":
+		// 分组密码下 PKCS5 与 PKCS7 填充规则一致(填充字节数 1..blockSize)。
 		return pkcs7Pad(data, blockSize)
+	case "ISO10126":
+		return iso10126Pad(data, blockSize)
+	case "ISO7816":
+		return iso7816Pad(data, blockSize)
 	case "Zero":
 		return zeroPad(data, blockSize), nil
 	default:
@@ -312,8 +323,12 @@ func padForMode(data []byte, blockSize int, padding string) ([]byte, error) {
 // unpadForMode 按填充方式去除填充。
 func unpadForMode(data []byte, blockSize int, padding string) ([]byte, error) {
 	switch padding {
-	case "PKCS7":
+	case "PKCS7", "PKCS5":
 		return pkcs7Unpad(data, blockSize)
+	case "ISO10126":
+		return iso10126Unpad(data, blockSize)
+	case "ISO7816":
+		return iso7816Unpad(data, blockSize)
 	case "Zero":
 		return zeroUnpad(data), nil
 	default:

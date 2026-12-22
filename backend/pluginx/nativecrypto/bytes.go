@@ -10,13 +10,15 @@ import (
 	"unicode/utf8"
 )
 
-// normalizeFormat 规范化编码格式名称: hex / base64 / utf8。
+// normalizeFormat 规范化编码格式名称: hex / base64 / base64url / utf8。
 func normalizeFormat(raw, def string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "hex":
 		return "hex"
 	case "base64", "b64":
 		return "base64"
+	case "base64url", "base64-url", "b64url", "urlsafe":
+		return "base64url"
 	case "utf8", "utf-8", "text":
 		return "utf8"
 	}
@@ -60,7 +62,22 @@ func decodeBase64Loose(s string) ([]byte, error) {
 	return nil, errors.New("Base64 文本格式不正确")
 }
 
-// decodeData 按格式解析输入数据(hex / base64 / utf8)。
+// decodeBase64URLLoose 宽松解析 URL-safe Base64(允许空白、缺少末尾填充)。
+func decodeBase64URLLoose(s string) ([]byte, error) {
+	cleaned := strings.Join(strings.Fields(s), "")
+	if cleaned == "" {
+		return []byte{}, nil
+	}
+	if data, err := base64.URLEncoding.DecodeString(cleaned); err == nil {
+		return data, nil
+	}
+	if data, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(cleaned, "=")); err == nil {
+		return data, nil
+	}
+	return nil, errors.New("Base64 URL-safe 文本格式不正确")
+}
+
+// decodeData 按格式解析输入数据(hex / base64 / base64url / utf8)。
 func decodeData(text, format, label string) ([]byte, error) {
 	switch normalizeFormat(format, "utf8") {
 	case "hex":
@@ -82,18 +99,26 @@ func decodeData(text, format, label string) ([]byte, error) {
 			return nil, fmt.Errorf("%s %v", label, err)
 		}
 		return data, nil
+	case "base64url":
+		data, err := decodeBase64URLLoose(text)
+		if err != nil {
+			return nil, fmt.Errorf("%s %v", label, err)
+		}
+		return data, nil
 	default:
 		return []byte(text), nil
 	}
 }
 
-// encodeData 按格式输出数据(hex / base64 / utf8)。
+// encodeData 按格式输出数据(hex / base64 / base64url / utf8)。
 func encodeData(data []byte, format string) (string, error) {
 	switch normalizeFormat(format, "hex") {
 	case "hex":
 		return hex.EncodeToString(data), nil
 	case "base64":
 		return base64.StdEncoding.EncodeToString(data), nil
+	case "base64url":
+		return base64.URLEncoding.EncodeToString(data), nil
 	default:
 		if !utf8.Valid(data) {
 			return "", errors.New("结果是二进制数据，不是合法 UTF-8 文本，请选择 Hex 或 Base64 输出")
@@ -223,4 +248,63 @@ func zeroUnpad(data []byte) []byte {
 		end--
 	}
 	return data[:end]
+}
+
+// iso10126Pad ISO10126 填充: 除最后 1 字节记录填充长度外, 其余填充字节为随机数据。
+func iso10126Pad(data []byte, blockSize int) ([]byte, error) {
+	if blockSize <= 0 || blockSize > 255 {
+		return nil, errors.New("分组长度异常")
+	}
+	pad := blockSize - len(data)%blockSize
+	out := make([]byte, len(data)+pad)
+	copy(out, data)
+	if pad > 1 {
+		if _, err := rand.Read(out[len(data) : len(out)-1]); err != nil {
+			return nil, fmt.Errorf("生成 ISO10126 随机填充失败: %w", err)
+		}
+	}
+	out[len(out)-1] = byte(pad)
+	return out, nil
+}
+
+// iso10126Unpad 去除 ISO10126 填充(仅依据最后 1 字节的长度值校验)。
+func iso10126Unpad(data []byte, blockSize int) ([]byte, error) {
+	if len(data) == 0 || len(data)%blockSize != 0 {
+		return nil, errors.New("密文长度不是分组长度的整数倍，无法按 ISO10126 去填充")
+	}
+	pad := int(data[len(data)-1])
+	if pad <= 0 || pad > blockSize || pad > len(data) {
+		return nil, errors.New("ISO10126 填充无效(密钥/模式/IV 可能不匹配)")
+	}
+	return data[:len(data)-pad], nil
+}
+
+// iso7816Pad ISO/IEC 7816-4 填充: 首字节 0x80, 其后全部填 0x00(至少填充 1 字节)。
+func iso7816Pad(data []byte, blockSize int) ([]byte, error) {
+	if blockSize <= 0 || blockSize > 255 {
+		return nil, errors.New("分组长度异常")
+	}
+	pad := blockSize - len(data)%blockSize
+	out := make([]byte, len(data)+pad)
+	copy(out, data)
+	out[len(data)] = 0x80
+	return out, nil
+}
+
+// iso7816Unpad 去除 ISO/IEC 7816-4 填充: 末尾向前跳过 0x00, 必须遇到 0x80。
+func iso7816Unpad(data []byte, blockSize int) ([]byte, error) {
+	if len(data) == 0 || len(data)%blockSize != 0 {
+		return nil, errors.New("密文长度不是分组长度的整数倍，无法按 ISO7816 去填充")
+	}
+	i := len(data) - 1
+	for i >= 0 && data[i] == 0x00 {
+		i--
+	}
+	if i < 0 || data[i] != 0x80 {
+		return nil, errors.New("ISO7816 填充无效(密钥/模式/IV 可能不匹配)")
+	}
+	if len(data)-i > blockSize {
+		return nil, errors.New("ISO7816 填充无效(填充长度超过分组长度)")
+	}
+	return data[:i], nil
 }

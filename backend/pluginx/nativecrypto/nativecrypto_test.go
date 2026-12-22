@@ -164,6 +164,114 @@ func mustHex(t *testing.T, s string) []byte {
 	return b
 }
 
+func TestExtendedPaddingHashAndBase64URL(t *testing.T) {
+	h := NewHandler()
+	host := newFakeHost()
+
+	// SHA-224 标准向量
+	st := runCrypto(t, h, host, "hash", "sha224", nil, "abc", "utf8", "hex")
+	if st["output"] != "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7" {
+		t.Fatalf("SHA224(abc) 不匹配: %v", st["output"])
+	}
+	// HMAC-SHA224 应可用
+	hm := runCrypto(t, h, host, "hash", "hmac", map[string]any{
+		"key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b", "keyFormat": "hex", "hashAlg": "SHA224",
+	}, "Hi There", "utf8", "hex")
+	if out, _ := hm["output"].(string); len(out) != 56 {
+		t.Fatalf("HMAC-SHA224 输出长度应为 28 字节(56 hex), 实际 %q", out)
+	}
+
+	// 填充模式实现校验
+	isoPad, err := iso7816Pad([]byte("abc"), 8)
+	if err != nil || len(isoPad) != 8 || string(isoPad) != "abc\x80\x00\x00\x00\x00" {
+		t.Fatalf("ISO7816 填充异常: %x err=%v", isoPad, err)
+	}
+	if out, err := iso7816Unpad(isoPad, 8); err != nil || string(out) != "abc" {
+		t.Fatalf("ISO7816 去填充异常: %q err=%v", out, err)
+	}
+	if _, err := iso7816Unpad([]byte{1, 2, 3, 4, 5, 6, 7, 8}, 8); err == nil {
+		t.Fatal("无 0x80 标记的 ISO7816 填充应报错")
+	}
+	iso10126, err := iso10126Pad([]byte("abc"), 8)
+	if err != nil || len(iso10126) != 8 || iso10126[7] != 5 {
+		t.Fatalf("ISO10126 填充异常: %x err=%v", iso10126, err)
+	}
+	if out, err := iso10126Unpad(iso10126, 8); err != nil || string(out) != "abc" {
+		t.Fatalf("ISO10126 去填充异常: %q err=%v", out, err)
+	}
+	if _, err := iso10126Unpad([]byte{1, 2, 3, 4, 5, 6, 7, 0}, 8); err == nil {
+		t.Fatal("填充长度非法时应报错")
+	}
+	for in, want := range map[string]string{
+		"pkcs7": "PKCS7", "pkcs5": "PKCS5", "zero": "Zero", "zeropadding": "Zero",
+		"iso10126": "ISO10126", "iso7816": "ISO7816", "iso7816-4": "ISO7816", "none": "None",
+	} {
+		if got := normalizePadding(in); got != want {
+			t.Fatalf("normalizePadding(%q)=%q, 期望 %q", in, got, want)
+		}
+	}
+
+	// 各填充模式加解密往返(SM4 CBC/ECB 与 3DES CBC); None 需输入长度为分组整数倍
+	key16 := strings.Repeat("11", 16)
+	iv16 := strings.Repeat("01", 16)
+	iv8 := strings.Repeat("02", 8)
+	key24 := strings.Repeat("22", 24)
+	plain := "padding test 12345"      // 18 字节, 非分组整数倍
+	plainAligned := "padding aligned!" // 16 字节
+	for _, pad := range []string{"PKCS7", "PKCS5", "ISO10126", "ISO7816"} {
+		for _, mode := range []string{"CBC", "ECB"} {
+			p := map[string]any{"key": key16, "keyFormat": "hex", "mode": mode, "padding": pad}
+			if mode == "CBC" {
+				p["iv"], p["ivFormat"] = iv16, "hex"
+			}
+			enc := runCrypto(t, h, host, "encrypt", "sm4", p, plain, "utf8", "hex")
+			dec := runCrypto(t, h, host, "decrypt", "sm4", p, enc["output"].(string), "hex", "utf8")
+			if dec["output"] != plain {
+				t.Fatalf("SM4 %s/%s 加解密不匹配: %q", mode, pad, dec["output"])
+			}
+		}
+	}
+	for _, pad := range []string{"PKCS7", "PKCS5", "ISO10126", "ISO7816", "Zero", "None"} {
+		text := plain
+		if pad == "None" {
+			text = plainAligned
+		}
+		p := map[string]any{"key": key24, "keyFormat": "hex", "mode": "CBC", "padding": pad, "iv": iv8, "ivFormat": "hex"}
+		enc := runCrypto(t, h, host, "encrypt", "3des", p, text, "utf8", "base64url")
+		dec := runCrypto(t, h, host, "decrypt", "3des", p, enc["output"].(string), "base64url", "utf8")
+		if dec["output"] != text {
+			t.Fatalf("3DES CBC/%s(base64url) 加解密不匹配: %q", pad, dec["output"])
+		}
+	}
+	// None 填充对非对齐输入应报错
+	bad := callRaw(t, h, host, "crypto.run", map[string]any{
+		"action": "encrypt", "algorithm": "sm4",
+		"params": map[string]any{"key": key16, "keyFormat": "hex", "mode": "CBC", "padding": "None", "iv": iv16, "ivFormat": "hex"},
+		"input":  "abc", "inputFormat": "utf8", "outputFormat": "hex",
+	})
+	if !strings.Contains(mustFail(t, bad, "None 填充未对齐"), "整数倍") {
+		t.Fatal("None 填充未对齐的提示应包含整数倍")
+	}
+
+	// Base64 URL-safe: 编解码往返与加密输出互认
+	raw := []byte{0xfb, 0xff, 0xfe, 0xfd, 0x3e, 0x3f}
+	wantURL := base64.URLEncoding.EncodeToString(raw)
+	encRes := runCrypto(t, h, host, "encode", "codec", nil, string(raw), "utf8", "base64url")
+	if encRes["output"] != wantURL {
+		t.Fatalf("base64url 编码不匹配: %q, 期望 %q", encRes["output"], wantURL)
+	}
+	decRes := runCrypto(t, h, host, "decode", "codec", nil, wantURL, "base64url", "base64")
+	if decRes["output"] != base64.StdEncoding.EncodeToString(raw) {
+		t.Fatalf("base64url 解码结果不匹配: %v", decRes["output"])
+	}
+	// 缺少末尾填充的 URL-safe Base64 也应可解析
+	trimmedURL := strings.TrimRight(wantURL, "=")
+	decRes = runCrypto(t, h, host, "decode", "codec", nil, trimmedURL, "base64url", "base64")
+	if decRes["output"] != base64.StdEncoding.EncodeToString(raw) {
+		t.Fatalf("无填充 base64url 解码结果不匹配: %v", decRes["output"])
+	}
+}
+
 func TestSymmetricRoundTrips(t *testing.T) {
 	h := NewHandler()
 	host := newFakeHost()
@@ -362,7 +470,7 @@ func TestConfigTreeCRUDAndShareImport(t *testing.T) {
 	host.storage[configStorageKey] = []any{
 		map[string]any{
 			"id": "cfg_old1", "name": "旧SM4配置", "algorithm": "sm4",
-			"params": map[string]any{"sm4Key": strings.Repeat("ab", 16), "sm4Iv": strings.Repeat("cd", 16), "sm4Mode": "CBC"},
+			"params":    map[string]any{"sm4Key": strings.Repeat("ab", 16), "sm4Iv": strings.Repeat("cd", 16), "sm4Mode": "CBC"},
 			"createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
 		},
 	}
@@ -554,7 +662,7 @@ func TestLegacyStateMethods(t *testing.T) {
 
 	// 旧版保存/导出/分享调用(state+prompt)
 	save := mustState(t, callRaw(t, h, host, "configs.save", map[string]any{
-		"state": map[string]any{"algorithm": "sm4", "sm4Key": key, "sm4Iv": iv, "sm4Mode": "CBC"},
+		"state":  map[string]any{"algorithm": "sm4", "sm4Key": key, "sm4Iv": iv, "sm4Mode": "CBC"},
 		"prompt": "旧版保存配置",
 	}), "legacy configs.save")
 	savedCfg := save["config"].(map[string]any)

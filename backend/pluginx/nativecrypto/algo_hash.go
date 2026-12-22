@@ -24,6 +24,8 @@ func hashFactory(name string) (func() hash.Hash, error) {
 		return md5.New, nil
 	case "SHA1", "SHA-1":
 		return sha1.New, nil
+	case "SHA224", "SHA-224":
+		return sha256.New224, nil
 	case "SHA256", "SHA-256":
 		return sha256.New, nil
 	case "SHA384", "SHA-384":

@@ -1723,6 +1723,13 @@ export function PluginSetEnabled(id: string, enabled: boolean): $CancellableProm
 }
 
 /**
+ * PluginSetOpenLocation 设置插件面板的打开位置覆盖(空串恢复跟随清单声明, tab=标签页, window=独立窗口)。
+ */
+export function PluginSetOpenLocation(pluginID: string, panelID: string, location: string): $CancellablePromise<void> {
+    return $Call.ByID(1537190545, pluginID, panelID, location);
+}
+
+/**
  * PluginUninstall 卸载插件(内置示例插件不允许卸载); deleteData 为 true 时同时删除插件私有数据。
  */
 export function PluginUninstall(id: string, deleteData: boolean): $CancellablePromise<void> {

@@ -1210,6 +1210,11 @@
         $('output-format').value = 'hex';
       }
     }
+    // 密钥生成: 密钥参数格式仅支持 hex/base64, 输出格式为 Base64 URL-safe 时按标准 Base64 处理
+    if (isGen && outputFmt === 'base64url') {
+      outputFmt = 'base64';
+      $('output-format').value = 'base64';
+    }
     // SM2 生成密钥: 输出格式(Hex/Base64)同步为密钥格式
     if (isGen && alg.id === 'sm2' && (outputFmt === 'hex' || outputFmt === 'base64')) {
       params.keyFormat = outputFmt;
@@ -1403,7 +1408,7 @@
       if (!out) { setStatus('输出区为空', 'warn'); return; }
       $('input-text').value = out;
       var fmt = $('output-format').value;
-      if (fmt === 'utf8' || fmt === 'hex' || fmt === 'base64') $('input-format').value = fmt;
+      if (fmt === 'utf8' || fmt === 'hex' || fmt === 'base64' || fmt === 'base64url') $('input-format').value = fmt;
       setStatus('已把输出作为下一次输入', 'ok');
     });
     $('btn-use-output-sig').addEventListener('click', function () {

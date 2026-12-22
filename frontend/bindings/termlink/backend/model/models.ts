@@ -4630,6 +4630,22 @@ export class PluginPanel {
     "id": string;
     "title": string;
     "description"?: string;
+
+    /**
+     * OpenLocation 插件清单声明的默认打开位置: tab=标签页 | window=独立窗口; 留空等价 tab。
+     */
+    "openLocation"?: string;
+
+    /**
+     * OpenLocationOverride 用户在插件管理中的覆盖设置: 空串表示未覆盖(跟随清单声明), 否则为 tab/window。
+     * 该字段由宿主填充, 不来自插件清单。
+     */
+    "openLocationOverride"?: string;
+
+    /**
+     * EffectiveOpenLocation 最终生效的打开位置(用户覆盖 > 清单声明 > tab), 由宿主计算填充。
+     */
+    "effectiveOpenLocation"?: string;
     "ui": PluginPanelUI;
 
     /** Creates a new PluginPanel instance. */
@@ -4651,10 +4667,10 @@ export class PluginPanel {
      * Creates a new PluginPanel instance from a string or object.
      */
     static createFrom($$source: any = {}): PluginPanel {
-        const $$createField3_0 = $$createType64;
+        const $$createField6_0 = $$createType64;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ui" in $$parsedSource) {
-            $$parsedSource["ui"] = $$createField3_0($$parsedSource["ui"]);
+            $$parsedSource["ui"] = $$createField6_0($$parsedSource["ui"]);
         }
         return new PluginPanel($$parsedSource as Partial<PluginPanel>);
     }

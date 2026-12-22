@@ -57,12 +57,25 @@ type PluginPanelUI struct {
 	Entry string `json:"entry,omitempty"`
 }
 
+// 插件面板打开位置常量。
+const (
+	PluginOpenLocationTab    = "tab"    // 在主窗口标签页打开
+	PluginOpenLocationWindow = "window" // 在独立原生窗口打开
+)
+
 // PluginPanel 插件贡献的功能面板(可在标签页或独立窗口打开)。
 type PluginPanel struct {
-	ID          string        `json:"id"`
-	Title       string        `json:"title"`
-	Description string        `json:"description,omitempty"`
-	UI          PluginPanelUI `json:"ui"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	// OpenLocation 插件清单声明的默认打开位置: tab=标签页 | window=独立窗口; 留空等价 tab。
+	OpenLocation string `json:"openLocation,omitempty"`
+	// OpenLocationOverride 用户在插件管理中的覆盖设置: 空串表示未覆盖(跟随清单声明), 否则为 tab/window。
+	// 该字段由宿主填充, 不来自插件清单。
+	OpenLocationOverride string `json:"openLocationOverride,omitempty"`
+	// EffectiveOpenLocation 最终生效的打开位置(用户覆盖 > 清单声明 > tab), 由宿主计算填充。
+	EffectiveOpenLocation string        `json:"effectiveOpenLocation,omitempty"`
+	UI                    PluginPanelUI `json:"ui"`
 }
 
 // PluginAgentTool 插件声明向 AI 助手注册的工具(contributes.agentTools)。

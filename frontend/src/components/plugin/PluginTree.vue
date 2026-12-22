@@ -12,13 +12,14 @@ import {pluginStatusDotClass, pluginStatusText, pluginStatusTextClass} from '@/u
 const plugin = usePluginStore()
 const message = useMessage()
 
-function openPanel(pluginID: string, panelID: string, approved: boolean, enabled: boolean) {
+async function openPanel(pluginID: string, panelID: string, approved: boolean, enabled: boolean) {
   if (!approved || !enabled) {
     plugin.openManager(pluginID)
     return
   }
   try {
-    plugin.openPanel(pluginID, panelID)
+    // 按「用户覆盖 > 清单声明 > tab」打开标签页或独立窗口, 打开窗口失败时提示。
+    await plugin.openPanel(pluginID, panelID)
   } catch (e) {
     message.error(String(e))
   }
@@ -104,7 +105,7 @@ onMounted(() => {
             v-for="panel in p.panels"
             :key="panel.id"
             class="flex w-full items-center gap-1 rounded px-1 py-1 text-left text-[11px] text-text-sub transition-colors hover:bg-primary/10 hover:text-primary"
-            :title="`打开面板: ${panel.title}`"
+            :title="`打开面板: ${panel.title}（${panel.effectiveOpenLocation === 'window' ? '独立窗口' : '标签页'}）`"
             @click="openPanel(p.id, panel.id, p.approved, p.enabled)"
           >
             <Puzzle :size="12" class="shrink-0"/>

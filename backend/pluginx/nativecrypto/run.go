@@ -28,7 +28,7 @@ func isSymAlgo(id string) bool {
 // isDigestAlgo 判断是否为纯摘要算法。
 func isDigestAlgo(id string) bool {
 	switch id {
-	case "sm3", "md5", "sha1", "sha256", "sha384", "sha512":
+	case "sm3", "md5", "sha1", "sha224", "sha256", "sha384", "sha512":
 		return true
 	}
 	return false

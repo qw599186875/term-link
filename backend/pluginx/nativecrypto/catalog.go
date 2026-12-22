@@ -23,19 +23,19 @@ type Field struct {
 	Min         int           `json:"min,omitempty"`
 	Max         int           `json:"max,omitempty"`
 	// WhenKey 条件显示: 仅当参数 WhenKey 的取值属于 WhenIn(非空时)/不属于 WhenNotIn(非空时)才显示。
-	WhenKey    string   `json:"whenKey,omitempty"`
-	WhenIn     []string `json:"whenIn,omitempty"`
-	WhenNotIn  []string `json:"whenNotIn,omitempty"`
+	WhenKey   string   `json:"whenKey,omitempty"`
+	WhenIn    []string `json:"whenIn,omitempty"`
+	WhenNotIn []string `json:"whenNotIn,omitempty"`
 }
 
 // Algorithm 算法定义。
 type Algorithm struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	Family      string  `json:"family"` // symmetric | asymmetric | kdf | digest | codec
-	Description string  `json:"description,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Family      string   `json:"family"` // symmetric | asymmetric | kdf | digest | codec
+	Description string   `json:"description,omitempty"`
 	Actions     []string `json:"actions"`
-	Fields      []Field `json:"fields"`
+	Fields      []Field  `json:"fields"`
 }
 
 func opts(pairs ...string) []FieldOption {
@@ -67,7 +67,8 @@ func symModeField() Field {
 
 func paddingField() Field {
 	return selectField("padding", "填充方式", "PKCS7", opts(
-		"PKCS7", "PKCS7", "Zero 零填充", "Zero", "None 不填充", "None",
+		"PKCS7", "PKCS7", "PKCS5", "PKCS5", "Zero 零填充", "Zero",
+		"ISO10126", "ISO10126", "ISO7816", "ISO7816", "None 不填充", "None",
 	)).withWhen("mode", []string{"CBC", "ECB"}, nil)
 }
 
@@ -211,6 +212,11 @@ func catalog() []Algorithm {
 			Actions:     []string{"hash"},
 		},
 		{
+			ID: "sha224", Name: "SHA-224", Family: "digest",
+			Description: "SHA-224 摘要",
+			Actions:     []string{"hash"},
+		},
+		{
 			ID: "sha256", Name: "SHA-256", Family: "digest",
 			Description: "SHA-256 摘要",
 			Actions:     []string{"hash"},
@@ -232,7 +238,7 @@ func catalog() []Algorithm {
 			Fields: []Field{
 				{Key: "key", Label: "HMAC 密钥", Type: "text", Mono: true, Secret: true, Placeholder: "密钥字节串"},
 				keyFormatField("keyFormat", "密钥格式", "hex"),
-				selectField("hashAlg", "底层摘要", "SHA256", opts("SM3", "SM3", "SHA256", "SHA256", "SHA1", "SHA1", "SHA384", "SHA384", "SHA512", "SHA512", "MD5", "MD5")),
+				selectField("hashAlg", "底层摘要", "SHA256", opts("SM3", "SM3", "SHA256", "SHA256", "SHA224", "SHA224", "SHA1", "SHA1", "SHA384", "SHA384", "SHA512", "SHA512", "MD5", "MD5")),
 				{Key: "keyLen", Label: "生成密钥长度(字节)", Type: "number", Default: 32, Min: 1, Max: 256},
 			},
 		},
@@ -244,12 +250,12 @@ func catalog() []Algorithm {
 				{Key: "salt", Label: "盐值 (Salt)", Type: "text", Mono: true, Placeholder: "盐值文本"},
 				{Key: "iterations", Label: "迭代次数", Type: "number", Default: 10000, Min: 1, Max: 10000000},
 				{Key: "keyLen", Label: "派生长度(字节)", Type: "number", Default: 32, Min: 1, Max: 256},
-				selectField("hashAlg", "底层摘要", "SHA256", opts("SHA256", "SHA256", "SM3", "SM3", "SHA1", "SHA1", "SHA512", "SHA512")),
+				selectField("hashAlg", "底层摘要", "SHA256", opts("SHA256", "SHA256", "SM3", "SM3", "SHA224", "SHA224", "SHA1", "SHA1", "SHA512", "SHA512")),
 			},
 		},
 		{
 			ID: "codec", Name: "Hex / Base64", Family: "codec",
-			Description: "文本与 Hex / Base64 编码互转",
+			Description: "文本与 Hex / Base64 / Base64 URL-safe 编码互转",
 			Actions:     []string{"encode", "decode"},
 		},
 	}

@@ -1123,3 +1123,226 @@ func TestWebPanelRejectsSymlinkEscape(t *testing.T) {
 		t.Fatalf("符号链接越界文件必须被拒绝, 实际 %d %q", status, body)
 	}
 }
+
+/** ---------- 面板打开位置配置 ---------- */
+
+func TestPanelOpenLocationManifest(t *testing.T) {
+	// 合法值规范化(去空白/转小写), 且清单中的覆盖值与生效位置字段必须被忽略
+	raw, _ := json.Marshal(baseManifest("com.test.demo", []string{"storage"}, 30))
+	var mf map[string]any
+	_ = json.Unmarshal(raw, &mf)
+	panel := mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)
+	panel["openLocation"] = "  WINDOW "
+	panel["openLocationOverride"] = "tab"
+	panel["effectiveOpenLocation"] = "tab"
+	raw2, _ := json.Marshal(mf)
+	parsed, err := parseManifest(raw2)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if _, err := validateManifest(parsed, nil); err != nil {
+		t.Fatalf("合法 openLocation 校验失败: %v", err)
+	}
+	p := parsed.Contributes.Panels[0]
+	if p.OpenLocation != "window" {
+		t.Fatalf("openLocation 应规范化为 window, 实际 %q", p.OpenLocation)
+	}
+	if p.OpenLocationOverride != "" || p.EffectiveOpenLocation != "" {
+		t.Fatalf("清单中的覆盖/生效字段必须被忽略: override=%q effective=%q", p.OpenLocationOverride, p.EffectiveOpenLocation)
+	}
+
+	// 缺省为空(等价 tab), tab 显式声明合法
+	for _, loc := range []string{"", "tab", "window"} {
+		raw, _ = json.Marshal(baseManifest("com.test.demo", []string{"storage"}, 30))
+		mf = map[string]any{}
+		_ = json.Unmarshal(raw, &mf)
+		p := mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)
+		p["openLocation"] = loc
+		raw, _ = json.Marshal(mf)
+		parsed, err := parseManifest(raw)
+		if err != nil {
+			t.Fatalf("解析 %q 失败: %v", loc, err)
+		}
+		if _, err := validateManifest(parsed, nil); err != nil {
+			t.Fatalf("openLocation=%q 应合法: %v", loc, err)
+		}
+	}
+
+	// 非法值拒绝
+	for _, loc := range []string{"popup", "new-tab", "wnd"} {
+		raw, _ = json.Marshal(baseManifest("com.test.demo", []string{"storage"}, 30))
+		mf = map[string]any{}
+		_ = json.Unmarshal(raw, &mf)
+		p := mf["contributes"].(map[string]any)["panels"].([]any)[0].(map[string]any)
+		p["openLocation"] = loc
+		raw, _ = json.Marshal(mf)
+		parsed, err := parseManifest(raw)
+		if err != nil {
+			t.Fatalf("解析 %q 失败: %v", loc, err)
+		}
+		if _, err := validateManifest(parsed, nil); err == nil || !strings.Contains(err.Error(), "openLocation") {
+			t.Fatalf("非法 openLocation=%q 应被拒绝, 实际: %v", loc, err)
+		}
+	}
+}
+
+func TestResolveOpenLocationPriority(t *testing.T) {
+	cases := []struct {
+		name      string
+		declared  string
+		override  string
+		effective string
+		clean     string
+	}{
+		{"默认 tab", "", "", "tab", ""},
+		{"声明 tab", "tab", "", "tab", ""},
+		{"声明 window", "window", "", "window", ""},
+		{"覆盖 tab 优先于声明 window", "window", "tab", "tab", "tab"},
+		{"覆盖 window 优先于声明 tab", "tab", "window", "window", "window"},
+		{"覆盖 window 优先于未声明", "", "window", "window", "window"},
+		{"非法覆盖被忽略", "window", "popup", "window", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			effective, clean := resolveOpenLocation(tc.declared, tc.override)
+			if effective != tc.effective || clean != tc.clean {
+				t.Fatalf("resolveOpenLocation(%q,%q) = (%q,%q), 期望 (%q,%q)",
+					tc.declared, tc.override, effective, clean, tc.effective, tc.clean)
+			}
+		})
+	}
+}
+
+func TestPanelOpenLocationOverridePersistAndClear(t *testing.T) {
+	dataDir := t.TempDir()
+	m := New(Options{DataDir: dataDir})
+	if m.initErr != nil {
+		t.Fatalf("New: %v", m.initErr)
+	}
+	panelOf := func(t *testing.T, mgr *Manager) model.PluginPanel {
+		t.Helper()
+		list, err := mgr.List()
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		for _, info := range list {
+			if info.ID != cryptoPluginID {
+				continue
+			}
+			for _, p := range info.Panels {
+				if p.ID == "main" {
+					return p
+				}
+			}
+		}
+		t.Fatalf("未找到内置加解密插件面板 %s/main", cryptoPluginID)
+		return model.PluginPanel{}
+	}
+
+	// 1) 默认跟随清单声明(未声明 -> tab)
+	p := panelOf(t, m)
+	if p.OpenLocationOverride != "" || p.EffectiveOpenLocation != "tab" {
+		t.Fatalf("默认打开位置异常: override=%q effective=%q", p.OpenLocationOverride, p.EffectiveOpenLocation)
+	}
+
+	// 2) 设置覆盖为独立窗口, List 与 PanelGet 均应反映
+	if err := m.SetOpenLocation(cryptoPluginID, "main", "window"); err != nil {
+		t.Fatalf("SetOpenLocation: %v", err)
+	}
+	p = panelOf(t, m)
+	if p.OpenLocationOverride != "window" || p.EffectiveOpenLocation != "window" {
+		t.Fatalf("覆盖为独立窗口后异常: override=%q effective=%q", p.OpenLocationOverride, p.EffectiveOpenLocation)
+	}
+	pi, err := m.PanelGet(cryptoPluginID, "main")
+	if err != nil {
+		t.Fatalf("PanelGet: %v", err)
+	}
+	if pi.Panel.OpenLocationOverride != "window" || pi.Panel.EffectiveOpenLocation != "window" {
+		t.Fatalf("PanelGet 未附带覆盖/生效位置: override=%q effective=%q", pi.Panel.OpenLocationOverride, pi.Panel.EffectiveOpenLocation)
+	}
+
+	// 3) 模拟重启: 覆盖设置应从磁盘恢复
+	m.Shutdown()
+	m2 := New(Options{DataDir: dataDir})
+	t.Cleanup(m2.Shutdown)
+	if m2.initErr != nil {
+		t.Fatalf("New(重启): %v", m2.initErr)
+	}
+	p = panelOf(t, m2)
+	if p.OpenLocationOverride != "window" || p.EffectiveOpenLocation != "window" {
+		t.Fatalf("重启后覆盖设置丢失: override=%q effective=%q", p.OpenLocationOverride, p.EffectiveOpenLocation)
+	}
+
+	// 4) 空串清除覆盖, 恢复跟随清单声明
+	if err := m2.SetOpenLocation(cryptoPluginID, "main", ""); err != nil {
+		t.Fatalf("清除覆盖: %v", err)
+	}
+	p = panelOf(t, m2)
+	if p.OpenLocationOverride != "" || p.EffectiveOpenLocation != "tab" {
+		t.Fatalf("清除覆盖后异常: override=%q effective=%q", p.OpenLocationOverride, p.EffectiveOpenLocation)
+	}
+	rawState, err := os.ReadFile(filepath.Join(dataDir, "plugins-state.json"))
+	if err != nil {
+		t.Fatalf("读取状态文件失败: %v", err)
+	}
+	if strings.Contains(string(rawState), "openLocations") {
+		t.Fatalf("清除覆盖后状态文件不应保留空 openLocations: %s", rawState)
+	}
+
+	// 5) 非法参数校验
+	if err := m2.SetOpenLocation(cryptoPluginID, "main", "popup"); err == nil || !strings.Contains(err.Error(), "不支持的打开位置") {
+		t.Fatalf("非法 location 应被拒绝: %v", err)
+	}
+	if err := m2.SetOpenLocation("com.unknown", "main", "tab"); err == nil || !strings.Contains(err.Error(), "插件不存在") {
+		t.Fatalf("不存在插件应报错: %v", err)
+	}
+	if err := m2.SetOpenLocation(cryptoPluginID, "nope", "tab"); err == nil || !strings.Contains(err.Error(), "插件面板不存在") {
+		t.Fatalf("不存在面板应报错: %v", err)
+	}
+}
+
+func TestPanelOpenLocationLegacyStateCompatible(t *testing.T) {
+	dataDir := t.TempDir()
+	// 旧版状态文件: pluginState 中完全没有 openLocations 字段
+	legacy := `{"plugins":{"com.termlink.crypto":{"enabled":true,"approved":true,"granted":["storage","clipboard"],"installedAt":"2025-01-01T00:00:00Z"}}}`
+	if err := os.WriteFile(filepath.Join(dataDir, "plugins-state.json"), []byte(legacy), 0o644); err != nil {
+		t.Fatalf("写入旧状态文件失败: %v", err)
+	}
+	m := New(Options{DataDir: dataDir})
+	t.Cleanup(m.Shutdown)
+	if m.initErr != nil {
+		t.Fatalf("New: %v", m.initErr)
+	}
+	list, err := m.List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	found := false
+	for _, info := range list {
+		if info.ID != cryptoPluginID {
+			continue
+		}
+		for _, p := range info.Panels {
+			if p.ID == "main" {
+				found = true
+				if p.OpenLocationOverride != "" || p.EffectiveOpenLocation != "tab" {
+					t.Fatalf("旧状态文件应默认 tab: override=%q effective=%q", p.OpenLocationOverride, p.EffectiveOpenLocation)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("未加载到内置插件 %s", cryptoPluginID)
+	}
+	// 旧状态仍可正常写入新覆盖, 且不影响原有授权/启用状态
+	if err := m.SetOpenLocation(cryptoPluginID, "main", "window"); err != nil {
+		t.Fatalf("SetOpenLocation: %v", err)
+	}
+	pi, err := m.PanelGet(cryptoPluginID, "main")
+	if err != nil {
+		t.Fatalf("PanelGet: %v", err)
+	}
+	if pi.Panel.OpenLocationOverride != "window" || pi.Panel.EffectiveOpenLocation != "window" {
+		t.Fatalf("旧状态写入覆盖失败: override=%q effective=%q", pi.Panel.OpenLocationOverride, pi.Panel.EffectiveOpenLocation)
+	}
+}

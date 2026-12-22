@@ -191,6 +191,15 @@ func (a *App) PluginPanelGet(pluginID, panelID string) (model.PluginPanelInfo, e
 	return m.PanelGet(pluginID, panelID)
 }
 
+// PluginSetOpenLocation 设置插件面板的打开位置覆盖(空串恢复跟随清单声明, tab=标签页, window=独立窗口)。
+func (a *App) PluginSetOpenLocation(pluginID, panelID, location string) error {
+	m, err := a.requirePlugins()
+	if err != nil {
+		return err
+	}
+	return m.SetOpenLocation(pluginID, panelID, location)
+}
+
 // PluginCall 调用插件方法(面板动作), 自动按需启动插件进程并施加超时。
 func (a *App) PluginCall(pluginID, method string, params map[string]any) (model.PluginCallResult, error) {
 	m, err := a.requirePlugins()
