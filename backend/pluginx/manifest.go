@@ -45,7 +45,10 @@ const (
 )
 
 var (
+	// pluginIDRe 插件 id: 小写字母/数字/点/下划线/短横线。
 	pluginIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
+	// nativeEntryRe 原生插件处理器标识: 字母/数字开头, 后接字母/数字/点/下划线/短横线。
+	nativeEntryRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$`)
 	panelIDRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	// agentToolNameRe AI 工具短名: 小写字母开头, 2-40 位小写字母/数字/下划线/短横线。
 	agentToolNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,39}$`)
@@ -297,20 +300,34 @@ func validateManifest(m *manifest, exists func(rel string) (bool, error)) ([]str
 		if m.Backend.Runtime != "python" && m.Backend.Runtime != "js" {
 			return nil, errors.New("脚本后端 runtime 仅支持 python 或 js（内嵌 JavaScript 引擎）")
 		}
+	case "native":
+		// 原生插件: 由主程序内注册的 Go 处理器执行, 无进程与入口文件。
+		if m.Backend.Runtime != "" {
+			return nil, errors.New("backend.type=native 时不应填写 runtime")
+		}
+		if len(m.Backend.Args) > 0 {
+			return nil, errors.New("backend.type=native 时不支持 args")
+		}
+		if !nativeEntryRe.MatchString(strings.TrimSpace(m.Backend.Entry)) {
+			return nil, errors.New("原生插件 backend.entry 必须为处理器标识（2-64 位字母/数字/点/下划线/短横线）")
+		}
+		m.Backend.Entry = strings.TrimSpace(m.Backend.Entry)
 	default:
-		return nil, errors.New("backend.type 仅支持 exec（可执行文件）或 script（脚本）")
+		return nil, errors.New("backend.type 仅支持 exec（可执行文件）、script（脚本）或 native（原生内置）")
 	}
-	entry, err := safeRelPath(m.Backend.Entry)
-	if err != nil {
-		return nil, fmt.Errorf("backend.entry 非法: %w", err)
-	}
-	m.Backend.Entry = entry
-	if len(m.Backend.Args) > 16 {
-		return nil, errors.New("backend.args 最多 16 项")
-	}
-	for _, a := range m.Backend.Args {
-		if len(a) > 500 {
-			return nil, errors.New("backend.args 单项过长(上限 500 字符)")
+	if m.Backend.Type != "native" {
+		entry, err := safeRelPath(m.Backend.Entry)
+		if err != nil {
+			return nil, fmt.Errorf("backend.entry 非法: %w", err)
+		}
+		m.Backend.Entry = entry
+		if len(m.Backend.Args) > 16 {
+			return nil, errors.New("backend.args 最多 16 项")
+		}
+		for _, a := range m.Backend.Args {
+			if len(a) > 500 {
+				return nil, errors.New("backend.args 单项过长(上限 500 字符)")
+			}
 		}
 	}
 	if m.Backend.TimeoutSecs == 0 {
@@ -319,13 +336,14 @@ func validateManifest(m *manifest, exists func(rel string) (bool, error)) ([]str
 	if m.Backend.TimeoutSecs < 1 || m.Backend.TimeoutSecs > MaxTimeoutSecs {
 		return nil, fmt.Errorf("backend.timeoutSecs 需在 1-%d 秒之间", MaxTimeoutSecs)
 	}
-	if exists != nil {
-		ok, err := exists(entry)
+	// 原生插件不存在入口文件, 其余类型必须校验入口文件存在于插件目录内。
+	if exists != nil && m.Backend.Type != "native" {
+		ok, err := exists(m.Backend.Entry)
 		if err != nil {
 			return nil, fmt.Errorf("检查后端入口失败: %w", err)
 		}
 		if !ok {
-			return nil, fmt.Errorf("后端入口文件不存在: %s", entry)
+			return nil, fmt.Errorf("后端入口文件不存在: %s", m.Backend.Entry)
 		}
 	}
 	perms, err := normalizePermissions(m.Permissions)

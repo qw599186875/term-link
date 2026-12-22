@@ -314,7 +314,7 @@ func TestPluginWebPanelBindings(t *testing.T) {
 		t.Fatalf("未授权 sessions 应被拒绝: %v", err)
 	}
 	// schema 面板不能当网页面板打开
-	if _, err := a.PluginWebURL("com.termlink.crypto", "main"); err == nil || !strings.Contains(err.Error(), "不是网页面板") {
+	if _, err := a.PluginWebURL("com.termlink.jsdemo", "main"); err == nil || !strings.Contains(err.Error(), "不是网页面板") {
 		t.Fatalf("schema 面板获取 WebURL 应报错: %v", err)
 	}
 }

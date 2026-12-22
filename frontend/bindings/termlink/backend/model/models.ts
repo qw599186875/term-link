@@ -4235,7 +4235,7 @@ export class PluginAgentTool {
  */
 export class PluginBackend {
     /**
-     * Type 后端类型: exec=可执行文件 | script=脚本(由宿主对应运行时执行)。
+     * Type 后端类型: exec=可执行文件 | script=脚本(由宿主对应运行时执行) | native=主程序内原生处理器。
      */
     "type": string;
 
@@ -4245,7 +4245,8 @@ export class PluginBackend {
     "runtime"?: string;
 
     /**
-     * Entry 相对插件目录的入口文件(禁止绝对路径与 .. 越界)。
+     * Entry 入口: exec/script 时为相对插件目录的入口文件(禁止绝对路径与 .. 越界);
+     * native 时为原生处理器标识(如 crypto), 由宿主注册的处理器按标识分发。
      */
     "entry": string;
 
@@ -7448,6 +7449,56 @@ export class UnavailableItem {
     static createFrom($$source: any = {}): UnavailableItem {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new UnavailableItem($$parsedSource as Partial<UnavailableItem>);
+    }
+}
+
+/**
+ * XshellLaunch 一次通过 .xsh 文件启动连接的结果。
+ * 由前端取走后注册为内存临时会话并打开标签(不写入 sessions.json)。
+ */
+export class XshellLaunch {
+    /**
+     * Session 解析出的临时会话配置(ID 以 xsh- 开头, 仅本次运行有效)。
+     */
+    "session": SessionConfig;
+
+    /**
+     * SourcePath 来源 xsh 文件绝对路径。
+     */
+    "sourcePath": string;
+
+    /**
+     * Warning 不影响加载但需要提示用户的警告(密码无法解密、代理忽略等)。
+     */
+    "warning"?: string;
+
+    /**
+     * Error 无法打开该 xsh 会话的原因(解析失败、协议不支持等)。
+     */
+    "error"?: string;
+
+    /** Creates a new XshellLaunch instance. */
+    constructor($$source: Partial<XshellLaunch> = {}) {
+        if (!("session" in $$source)) {
+            this["session"] = (new SessionConfig());
+        }
+        if (!("sourcePath" in $$source)) {
+            this["sourcePath"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new XshellLaunch instance from a string or object.
+     */
+    static createFrom($$source: any = {}): XshellLaunch {
+        const $$createField0_0 = $$createType104;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("session" in $$parsedSource) {
+            $$parsedSource["session"] = $$createField0_0($$parsedSource["session"]);
+        }
+        return new XshellLaunch($$parsedSource as Partial<XshellLaunch>);
     }
 }
 

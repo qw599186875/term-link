@@ -7,6 +7,7 @@ require (
 	github.com/apache/rocketmq-client-go/v2 v2.1.2
 	github.com/dop251/goja v0.0.0-20261218234239-9cb56fad7b37
 	github.com/eclipse/paho.mqtt.golang v1.5.2
+	github.com/emmansun/gmsm v0.45.6
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/go-stomp/stomp/v3 v3.2.1
 	github.com/go-zeromq/zmq4 v0.17.0
@@ -22,9 +23,9 @@ require (
 	github.com/xiwh/zmodem v1.0.4
 	go.bug.st/serial v1.8.0
 	go.mongodb.org/mongo-driver/v2 v2.11.0
-	golang.org/x/crypto v0.57.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.43.0
+	golang.org/x/crypto v0.61.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 )
 
 require (
@@ -68,9 +69,9 @@ require (
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
-	golang.org/x/net v0.60.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/term v0.46.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/term v0.49.0 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.0.0 // indirect
 	stathat.com/c/consistent v1.0.0 // indirect
 )

@@ -790,6 +790,14 @@ export function GitBashDetect(): $CancellablePromise<localterm$0.ShellInfo> {
     });
 }
 
+/**
+ * HandleXshellArgs 处理命令行中的 .xsh 文件参数(首次启动与第二实例转发均调用)。
+ * 解析成功的会话以临时会话形式入队, 并通过 xshell-open 事件通知前端取走打开。
+ */
+export function HandleXshellArgs(args: string[], cwd: string): $CancellablePromise<void> {
+    return $Call.ByID(1295276260, args, cwd);
+}
+
 export function ImportAllData(text: string): $CancellablePromise<void> {
     return $Call.ByID(2896388295, text);
 }
@@ -2764,6 +2772,15 @@ export function VncSetReadOnly(connID: string, readOnly: boolean): $CancellableP
     return $Call.ByID(3199447356, connID, readOnly);
 }
 
+/**
+ * XshellTakeLaunches 取出并清空待处理的 .xsh 启动记录(前端在启动与收到 xshell-open 时调用)。
+ */
+export function XshellTakeLaunches(): $CancellablePromise<model$0.XshellLaunch[]> {
+    return $Call.ByID(2595717243).then(($result: any) => {
+        return $$createType166($result);
+    });
+}
+
 // Private type creation functions
 const $$createType0 = model$0.AITestResult.createFrom;
 const $$createType1 = model$0.AIProvider.createFrom;
@@ -2930,3 +2947,5 @@ const $$createType161 = model$0.TunnelConfig.createFrom;
 const $$createType162 = $Create.Array($$createType161);
 const $$createType163 = model$0.TunnelRunState.createFrom;
 const $$createType164 = $Create.Array($$createType163);
+const $$createType165 = model$0.XshellLaunch.createFrom;
+const $$createType166 = $Create.Array($$createType165);

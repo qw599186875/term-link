@@ -4,6 +4,7 @@ import (
 	"embed"
 	"log"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -89,6 +90,15 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
+		// 单实例: 已运行时再次启动(如堡垒机调用 termlink.exe xxx.xsh)不产生第二个进程,
+		// 参数转发给首实例处理, 第二实例按 ExitCode 退出。
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "com.termlink.app",
+			ExitCode: 0,
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				core.HandleXshellArgs(data.Args, data.WorkingDir)
+			},
+		},
 		OnShutdown: func() {
 			core.ShutdownExternalEdits()
 			core.ShutdownDataServices()
@@ -140,6 +150,13 @@ func main() {
 			"paths": files, "x": x, "y": y, "elementId": elementID,
 		})
 	})
+
+	// 首次启动带 .xsh 参数(兼容 xshell.exe xxx.xsh 调用): 入队临时会话, 前端加载后取走并打开。
+	if cwd, err := os.Getwd(); err == nil {
+		core.HandleXshellArgs(os.Args, cwd)
+	} else {
+		core.HandleXshellArgs(os.Args, "")
+	}
 
 	if err := wailsApp.Run(); err != nil {
 		slog.Error("app: Wails 运行失败", "err", err)

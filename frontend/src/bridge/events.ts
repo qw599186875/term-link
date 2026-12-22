@@ -67,3 +67,5 @@ export const onVncBell = (cb: (p: VncBellPayload) => void) => on(EVT.vncBell, cb
 export const onPluginStatus = (cb: (p: PluginStatusPayload) => void) => on(EVT.pluginStatus, cb)
 export const onUpdateProgress = (cb: (p: UpdateProgressPayload) => void) =>
   on(EVT.updateProgress, cb)
+/** 收到 .xsh 临时会话入队通知(无负载, 收到后调用 XshellTakeLaunches 取走)。 */
+export const onXshellOpen = (cb: () => void) => on<unknown>(EVT.xshellOpen, () => cb())

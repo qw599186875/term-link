@@ -78,6 +78,13 @@ type App struct {
 	aiSshSessions map[string]*sshAIConversation
 	// aiSshExec 标准模式命令执行器(单测可注入; 为 nil 时走 ssh.ExecContext)。
 	aiSshExec func(ctx context.Context, connID, command string) (string, error)
+
+	// emit 后端事件发送回调(前端界面未就绪时静默忽略)。
+	emit events.Func
+	// xshellMu/xshellQueue 通过 .xsh 文件启动(xshell.exe xxx.xsh 兼容)的待处理会话队列,
+	// 由前端调用 XshellTakeLaunches 取走后注册为内存临时会话(不落盘)。
+	xshellMu    sync.Mutex
+	xshellQueue []model.XshellLaunch
 }
 
 // New 创建应用实例(组装全部服务)。
@@ -89,6 +96,7 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 			app.Event.Emit(name, data)
 		}
 	})
+	a.emit = emit
 	a.ssh = sshx.NewConnManager(emit, st.DataDir())
 	// 注入代理解析器: 单代理/多级代理在承载会话未连接时自动后台连接, 失败原因回显到连接状态。
 	a.proxyResolver = newProxyClientResolver(a)

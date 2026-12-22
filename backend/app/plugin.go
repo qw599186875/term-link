@@ -13,6 +13,7 @@ import (
 	"termlink/backend/events"
 	"termlink/backend/model"
 	"termlink/backend/pluginx"
+	"termlink/backend/pluginx/nativecrypto"
 	"termlink/backend/store"
 )
 
@@ -66,6 +67,10 @@ func newPluginManager(st *store.Store, emit events.Func) *pluginx.Manager {
 		},
 		PythonPath: func() string {
 			return st.Settings().PluginPythonPath
+		},
+		// 原生插件处理器表: 编译进主程序的 Go 实现, 按清单 backend.entry 匹配。
+		NativeHandlers: map[string]pluginx.NativeHandler{
+			"crypto": nativecrypto.NewHandler(),
 		},
 	})
 }

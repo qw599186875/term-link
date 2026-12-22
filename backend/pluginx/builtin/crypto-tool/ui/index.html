@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>加解密工具</title>
+  <link rel="stylesheet" href="./style.css"/>
+</head>
+<body>
+  <div class="app">
+    <div class="layout">
+      <!-- 左栏: 配置树 -->
+      <aside class="col col-tree">
+        <div class="col-head">
+          <span class="col-title">配置树</span>
+          <div class="btn-group">
+            <button class="btn tiny" id="btn-new-config" title="新建配置">＋配置</button>
+            <button class="btn tiny" id="btn-new-folder" title="新建文件夹">＋文件夹</button>
+          </div>
+        </div>
+        <div class="tree-filter">
+          <input id="tree-search" type="text" placeholder="过滤配置名称…" autocomplete="off"/>
+        </div>
+        <div class="tree" id="tree"></div>
+        <div class="col-foot">
+          <button class="btn tiny" id="btn-import-file" title="从导出的 JSON 文件导入配置">导入</button>
+          <button class="btn tiny" id="btn-import-share" title="粘贴分享码导入配置">分享码</button>
+        </div>
+      </aside>
+
+      <!-- 中栏: 配置 -->
+      <section class="col col-config">
+        <div class="col-head">
+          <span class="col-title">配置</span>
+          <span class="tag" id="cfg-state-tag">新建</span>
+        </div>
+        <div class="cfg-body">
+          <div class="field-row">
+            <label class="field-label" for="cfg-name">配置名称</label>
+            <input id="cfg-name" type="text" maxlength="60" placeholder="输入配置名称（保存时必填）" autocomplete="off"/>
+          </div>
+          <div class="field-row two">
+            <div>
+              <label class="field-label" for="cfg-folder">所在文件夹</label>
+              <select id="cfg-folder"></select>
+            </div>
+            <div>
+              <label class="field-label" for="cfg-algo">算法</label>
+              <select id="cfg-algo"></select>
+            </div>
+          </div>
+          <div class="algo-desc" id="algo-desc"></div>
+          <div class="form" id="cfg-form"></div>
+          <div class="opt-row">
+            <label class="check"><input type="checkbox" id="show-secrets"/> 显示敏感参数</label>
+          </div>
+        </div>
+        <div class="col-actions" id="cfg-actions">
+          <button class="btn primary" id="btn-save">保存配置</button>
+          <button class="btn" id="btn-save-as">另存为</button>
+          <button class="btn" id="btn-export">导出</button>
+          <button class="btn" id="btn-share">分享</button>
+          <button class="btn danger" id="btn-delete">删除</button>
+        </div>
+      </section>
+
+      <!-- 右栏: 加解密区 -->
+      <section class="col col-run">
+        <div class="col-head">
+          <span class="col-title">加解密区</span>
+          <span class="cur-algo" id="run-algo-tag"></span>
+        </div>
+        <div class="run-body">
+          <div class="act-row" id="run-actions"></div>
+
+          <div class="io-block">
+            <div class="io-head">
+              <span class="io-title">输入</span>
+              <div class="fmt-group">
+                <label>格式</label>
+                <select id="input-format">
+                  <option value="utf8">UTF-8 文本</option>
+                  <option value="hex">Hex</option>
+                  <option value="base64">Base64</option>
+                </select>
+                <button class="btn tiny" id="btn-paste" title="粘贴剪贴板文本到输入">粘贴</button>
+                <button class="btn tiny" id="btn-clear-input" title="清空输入">清空</button>
+              </div>
+            </div>
+            <textarea id="input-text" class="io-text" spellcheck="false" placeholder="输入要处理的文本（支持拖入文本文件）"></textarea>
+          </div>
+
+          <div class="io-block" id="sig-block" style="display:none">
+            <div class="io-head">
+              <span class="io-title">签名（验签时使用）</span>
+              <div class="fmt-group">
+                <label>格式</label>
+                <button class="btn tiny" id="btn-use-output-sig" title="把输出区内容作为待验证签名，并同步签名格式">结果→签名</button>
+                <select id="sig-format">
+                  <option value="hex">Hex</option>
+                  <option value="base64">Base64</option>
+                </select>
+              </div>
+            </div>
+            <textarea id="sig-text" class="io-text sig-text" spellcheck="false" placeholder="粘贴待验证的签名（签名操作会输出到下方结果区）"></textarea>
+          </div>
+
+          <div class="io-block">
+            <div class="io-head">
+              <span class="io-title">输出</span>
+              <div class="fmt-group">
+                <label>格式</label>
+                <select id="output-format">
+                  <option value="hex">Hex</option>
+                  <option value="base64">Base64</option>
+                  <option value="utf8">UTF-8 文本</option>
+                </select>
+                <button class="btn tiny" id="btn-use-output" title="把输出区内容作为下一次输入，并切换输入格式为当前输出格式">结果→输入</button>
+                <button class="btn tiny" id="btn-copy-output" title="复制结果">复制</button>
+                <button class="btn tiny" id="btn-upper" title="转为大写">大写</button>
+                <button class="btn tiny" id="btn-clear-output" title="清空输出">清空</button>
+              </div>
+            </div>
+            <textarea id="output-text" class="io-text" readonly spellcheck="false" placeholder="处理结果"></textarea>
+          </div>
+
+          <div class="verify-banner hidden" id="verify-banner"></div>
+        </div>
+        <div class="statusbar"><span id="status">就绪</span></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 页内可拖动弹窗 -->
+  <div class="modal-mask hidden" id="modal-mask">
+    <div class="modal" id="modal-box" role="dialog" aria-modal="true">
+      <div class="modal-head" id="modal-head">
+        <span id="modal-title">提示</span>
+        <button class="modal-x" id="modal-x" title="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="modal-message"></div>
+        <input id="modal-input" type="text" autocomplete="off"/>
+        <textarea id="modal-textarea" rows="4" spellcheck="false"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="modal-cancel">取消</button>
+        <button class="btn primary" id="modal-ok">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

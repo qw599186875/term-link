@@ -53,6 +53,9 @@ const (
 
 	// UpdateProgress 在线更新包下载进度, 负载 UpdateProgressPayload。
 	UpdateProgress = "update-progress"
+
+	// XshellOpen 收到通过 .xsh 文件启动的临时会话(前端收到后调用 XshellTakeLaunches 取走)。
+	XshellOpen = "xshell-open"
 )
 
 // UpdateProgressPayload 更新包下载进度负载。

@@ -42,6 +42,7 @@ import {matchShortcut} from '@/utils/shortcuts'
 import {hasOpenModal, isEditingFocus, isTypingFocus} from '@/utils/focusGuard'
 import {useTabClose} from '@/composables/useTabClose'
 import {useMultiPaste} from '@/composables/useMultiPaste'
+import {useXshellLaunch} from '@/composables/useXshellLaunch'
 import {registerTarget} from '@/utils/transient'
 import {uid} from '@/utils/uid'
 import {model} from '@/bridge/models'
@@ -61,6 +62,9 @@ const credentialStore = useCredentialStore()
 const dialog = useDialog()
 const message = useMessage()
 const {closeTab: closeTabWithConfirm} = useTabClose()
+
+// .xsh 临时会话支持(兼容 xshell.exe xxx.xsh 调用): 挂载时取走待处理队列并监听后续推送。
+useXshellLaunch()
 
 const credentialOpen = ref(false)
 const newSessionOpen = ref(false)

@@ -33,11 +33,12 @@ type PluginPermissionInfo struct {
 
 // PluginBackend 插件后端进程配置。
 type PluginBackend struct {
-	// Type 后端类型: exec=可执行文件 | script=脚本(由宿主对应运行时执行)。
+	// Type 后端类型: exec=可执行文件 | script=脚本(由宿主对应运行时执行) | native=主程序内原生处理器。
 	Type string `json:"type"`
 	// Runtime 脚本运行时, 仅 Type=script 时有效; 支持 python(本机 Python 3)与 js(内嵌 goja JavaScript 引擎)。
 	Runtime string `json:"runtime,omitempty"`
-	// Entry 相对插件目录的入口文件(禁止绝对路径与 .. 越界)。
+	// Entry 入口: exec/script 时为相对插件目录的入口文件(禁止绝对路径与 .. 越界);
+	// native 时为原生处理器标识(如 crypto), 由宿主注册的处理器按标识分发。
 	Entry string `json:"entry"`
 	// Args 追加到入口之前的额外启动参数。
 	Args []string `json:"args,omitempty"`

@@ -26,6 +26,8 @@ export const useSessionStore = defineStore('session', () => {
   const noteFolders = ref<string[]>([])
   const starred = ref<Favorite[]>([])
   const ready = ref(false)
+  // 内存临时会话(如通过 .xsh 文件启动的会话): 不落盘、不出现在左侧会话树, 关闭标签后清理。
+  const ephemeral = new Map<string, SessionConfig>()
 
   async function loadAll() {
     const [s, f, c, cf, m, mf, n, nf, st] = await Promise.all([
@@ -79,7 +81,25 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   function sessionById(id: string): SessionConfig | undefined {
-    return sessions.value.find((s) => s.id === id)
+    return sessions.value.find((s) => s.id === id) || ephemeral.get(id)
+  }
+
+  /** 注册内存临时会话(仅本次运行有效, 不写入会话存储)。 */
+  function registerEphemeral(s: SessionConfig) {
+    if (!s?.id) return
+    ephemeral.set(s.id, s)
+  }
+
+  function removeEphemeral(id: string) {
+    ephemeral.delete(id)
+  }
+
+  /** 清理不再被任何标签引用的临时会话。 */
+  function pruneEphemeral(activeIds: Iterable<string>) {
+    const keep = new Set(activeIds)
+    for (const id of Array.from(ephemeral.keys())) {
+      if (!keep.has(id)) ephemeral.delete(id)
+    }
   }
 
   function folderById(id: string): SessionFolder | undefined {
@@ -130,6 +150,7 @@ export const useSessionStore = defineStore('session', () => {
     notes, noteFolders, starred, ready,
     loadAll, refreshSessions, refreshFolders, refreshFavorites,
     refreshCommands, refreshMacros, refreshNotes, refreshData,
-    sessionById, folderById, isStarred, toggleStar, reorderFavorites
+    sessionById, registerEphemeral, removeEphemeral, pruneEphemeral,
+    folderById, isStarred, toggleStar, reorderFavorites
   }
 })

@@ -32,6 +32,9 @@ type Options struct {
 	ClipboardGet func() (string, error)
 	// PythonPath 返回用户配置的 Python 可执行文件路径(留空自动探测; 仅 Python 脚本后端使用, JS 后端走内嵌 goja)。
 	PythonPath func() string
+	// NativeHandlers 原生插件处理器表: key 为清单 backend.entry 标识(如 crypto)。
+	// 由宿主注入编译在主程序内的 Go 处理器, 原生插件调用时按 entry 查找。
+	NativeHandlers map[string]NativeHandler
 }
 
 // pluginState 单个插件的持久化授权/启用状态。
@@ -84,6 +87,8 @@ type Manager struct {
 	// builtinIDs 内嵌内置示例插件的 id 集合(用于标记不可卸载)。
 	builtinIDs map[string]bool
 	seq        int
+	// nativeHandlers 原生插件处理器表(key 为 backend.entry)。
+	nativeHandlers map[string]NativeHandler
 
 	// webMu 保护网页面板本地静态服务(127.0.0.1 随机端口, 按需启动)。
 	webMu     sync.Mutex
@@ -102,6 +107,14 @@ func New(opts Options) *Manager {
 		staging:    make(map[string]*stagingEntry),
 		builtinIDs: make(map[string]bool),
 		state:      pluginStateFile{Plugins: make(map[string]pluginState)},
+	}
+	if len(opts.NativeHandlers) > 0 {
+		m.nativeHandlers = make(map[string]NativeHandler, len(opts.NativeHandlers))
+		for k, h := range opts.NativeHandlers {
+			if h != nil {
+				m.nativeHandlers[strings.TrimSpace(k)] = h
+			}
+		}
 	}
 	m.pluginsDir = filepath.Join(opts.DataDir, "plugins")
 	m.dataRoot = filepath.Join(opts.DataDir, "plugin-data")
@@ -632,6 +645,8 @@ func (m *Manager) ensureProcess(rec *pluginRecord) (*pluginProcess, error) {
 	m.mu.Unlock()
 	if p.js != nil {
 		slog.Info("pluginx: 插件 JS 运行时已启动", "id", id)
+	} else if p.native != nil {
+		slog.Info("pluginx: 原生插件运行时已启动", "id", id, "handler", rec.manifest.Backend.Entry)
 	} else {
 		slog.Info("pluginx: 插件进程已启动", "id", id, "pid", p.pid())
 	}
@@ -692,6 +707,10 @@ func (m *Manager) startProcessLocked(rec *pluginRecord, granted []string) (*plug
 	// 内嵌 JS 后端: 不启动外部进程, 由 goja 引擎在宿主进程内解释执行脚本。
 	if mf.Backend.Type == "script" && mf.Backend.Runtime == "js" {
 		return m.startJSProcessLocked(rec, granted)
+	}
+	// 原生 Go 后端: 不启动外部进程, 由主程序内注册的处理器直接执行。
+	if mf.Backend.Type == "native" {
+		return m.startNativeProcessLocked(rec, granted)
 	}
 	entryPath := filepath.Join(rec.dir, filepath.FromSlash(mf.Backend.Entry))
 	workDir := filepath.Join(m.workRoot, mf.ID)

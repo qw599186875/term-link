@@ -26,7 +26,8 @@ export const EVT = {
   vncClipboard: 'vnc-clipboard',
   vncBell: 'vnc-bell',
   pluginStatus: 'plugin-status',
-  updateProgress: 'update-progress'
+  updateProgress: 'update-progress',
+  xshellOpen: 'xshell-open'
 } as const
 
 export interface AuthPromptItem {

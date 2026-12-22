@@ -1,0 +1,226 @@
+package nativecrypto
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+// normalizeFormat 规范化编码格式名称: hex / base64 / utf8。
+func normalizeFormat(raw, def string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "hex":
+		return "hex"
+	case "base64", "b64":
+		return "base64"
+	case "utf8", "utf-8", "text":
+		return "utf8"
+	}
+	return def
+}
+
+// cleanHex 去除十六进制文本中的空白、冒号、短横线与 0x 前缀。
+func cleanHex(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case ' ', '\t', '\r', '\n', ':', '-', '_':
+			continue
+		}
+		b.WriteByte(c)
+	}
+	out := b.String()
+	if strings.HasPrefix(out, "0x") || strings.HasPrefix(out, "0X") {
+		out = out[2:]
+	}
+	return out
+}
+
+// decodeBase64Loose 宽松解析标准 Base64(允许空白、缺少末尾填充)。
+func decodeBase64Loose(s string) ([]byte, error) {
+	cleaned := strings.Join(strings.Fields(s), "")
+	if cleaned == "" {
+		return []byte{}, nil
+	}
+	if data, err := base64.StdEncoding.DecodeString(cleaned); err == nil {
+		return data, nil
+	}
+	if data, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(cleaned, "=")); err == nil {
+		return data, nil
+	}
+	if data, err := base64.URLEncoding.DecodeString(cleaned); err == nil {
+		return data, nil
+	}
+	return nil, errors.New("Base64 文本格式不正确")
+}
+
+// decodeData 按格式解析输入数据(hex / base64 / utf8)。
+func decodeData(text, format, label string) ([]byte, error) {
+	switch normalizeFormat(format, "utf8") {
+	case "hex":
+		cleaned := cleanHex(text)
+		if cleaned == "" {
+			return []byte{}, nil
+		}
+		if len(cleaned)%2 != 0 {
+			return nil, fmt.Errorf("%s 的 Hex 长度必须为偶数", label)
+		}
+		data, err := hex.DecodeString(cleaned)
+		if err != nil {
+			return nil, fmt.Errorf("%s 不是合法的 Hex 文本: %v", label, err)
+		}
+		return data, nil
+	case "base64":
+		data, err := decodeBase64Loose(text)
+		if err != nil {
+			return nil, fmt.Errorf("%s %v", label, err)
+		}
+		return data, nil
+	default:
+		return []byte(text), nil
+	}
+}
+
+// encodeData 按格式输出数据(hex / base64 / utf8)。
+func encodeData(data []byte, format string) (string, error) {
+	switch normalizeFormat(format, "hex") {
+	case "hex":
+		return hex.EncodeToString(data), nil
+	case "base64":
+		return base64.StdEncoding.EncodeToString(data), nil
+	default:
+		if !utf8.Valid(data) {
+			return "", errors.New("结果是二进制数据，不是合法 UTF-8 文本，请选择 Hex 或 Base64 输出")
+		}
+		return string(data), nil
+	}
+}
+
+// randomBytes 读取密码学安全随机字节。
+func randomBytes(n int) ([]byte, error) {
+	if n <= 0 {
+		return nil, errors.New("随机字节长度必须大于 0")
+	}
+	if n > 4096 {
+		return nil, errors.New("随机字节长度过大(上限 4096)")
+	}
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		return nil, fmt.Errorf("生成随机数失败: %w", err)
+	}
+	return buf, nil
+}
+
+// getString 读取字符串参数(去首尾空白)。
+func getString(m map[string]any, key string) string {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return ""
+	}
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t)
+	case float64:
+		return fmt.Sprintf("%g", t)
+	case int:
+		return fmt.Sprintf("%d", t)
+	case bool:
+		if t {
+			return "true"
+		}
+		return "false"
+	default:
+		return strings.TrimSpace(fmt.Sprint(t))
+	}
+}
+
+// getRawString 读取字符串参数(保留首尾空白, 用于输入明文等不可裁剪的内容)。
+func getRawString(m map[string]any, key string) string {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
+}
+
+// getInt 读取整数参数(支持 JSON 数字与字符串数字)。
+func getInt(m map[string]any, key string, def int) int {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return def
+	}
+	switch t := v.(type) {
+	case float64:
+		return int(t)
+	case int:
+		return t
+	case int64:
+		return int(t)
+	case string:
+		var n int
+		if _, err := fmt.Sscanf(strings.TrimSpace(t), "%d", &n); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+// pkcs7Pad PKCS7 填充。
+func pkcs7Pad(data []byte, blockSize int) ([]byte, error) {
+	if blockSize <= 0 || blockSize > 255 {
+		return nil, errors.New("分组长度异常")
+	}
+	pad := blockSize - len(data)%blockSize
+	out := make([]byte, len(data)+pad)
+	copy(out, data)
+	for i := len(data); i < len(out); i++ {
+		out[i] = byte(pad)
+	}
+	return out, nil
+}
+
+// pkcs7Unpad 去除并校验 PKCS7 填充。
+func pkcs7Unpad(data []byte, blockSize int) ([]byte, error) {
+	if len(data) == 0 || len(data)%blockSize != 0 {
+		return nil, errors.New("密文长度不是分组长度的整数倍，无法按 PKCS7 去填充")
+	}
+	pad := int(data[len(data)-1])
+	if pad <= 0 || pad > blockSize || pad > len(data) {
+		return nil, errors.New("PKCS7 填充无效(密钥/模式/IV 可能不匹配)")
+	}
+	for i := len(data) - pad; i < len(data); i++ {
+		if int(data[i]) != pad {
+			return nil, errors.New("PKCS7 填充校验失败(密钥/模式/IV 可能不匹配)")
+		}
+	}
+	return data[:len(data)-pad], nil
+}
+
+// zeroPad 零填充到分组整数倍。
+func zeroPad(data []byte, blockSize int) []byte {
+	rem := len(data) % blockSize
+	if rem == 0 {
+		return append([]byte(nil), data...)
+	}
+	out := make([]byte, len(data)+(blockSize-rem))
+	copy(out, data)
+	return out
+}
+
+// zeroUnpad 去除末尾零字节。
+func zeroUnpad(data []byte) []byte {
+	end := len(data)
+	for end > 0 && data[end-1] == 0 {
+		end--
+	}
+	return data[:end]
+}

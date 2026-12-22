@@ -3,7 +3,6 @@ package pluginx
 import (
 	"archive/zip"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -315,316 +314,6 @@ func TestSafeRelPath(t *testing.T) {
 }
 
 /** ---------- 内置加解密示例插件端到端 ---------- */
-
-func TestBuiltinCryptoPlugin(t *testing.T) {
-	requirePython(t)
-	m, clip := newTestManager(t)
-
-	// 1) 列表与内置插件状态: 已授权且启用, 首次访问前进程未启动
-	list, err := m.List()
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	var crypto *model.PluginInfo
-	for i := range list {
-		if list[i].ID == cryptoPluginID {
-			crypto = &list[i]
-		}
-	}
-	if crypto == nil {
-		t.Fatalf("内置插件 %s 未出现在列表: %+v", cryptoPluginID, list)
-	}
-	if !crypto.Builtin || !crypto.Approved || !crypto.Enabled {
-		t.Fatalf("内置插件应默认内置/已授权/启用: %+v", crypto)
-	}
-	if crypto.Status != model.PluginStatusStopped {
-		t.Fatalf("初始状态应为 stopped(按需启动), 实际 %s", crypto.Status)
-	}
-	if len(crypto.Permissions) != 2 || crypto.Permissions[0] != model.PluginPermStorage || crypto.Permissions[1] != model.PluginPermClipboard {
-		t.Fatalf("内置插件权限清单异常: %v", crypto.Permissions)
-	}
-	if len(crypto.PermissionDetails) != 2 {
-		t.Fatalf("应返回 2 项权限中文说明: %+v", crypto.PermissionDetails)
-	}
-
-	// 2) 面板上下文
-	panel, err := m.PanelGet(cryptoPluginID, "main")
-	if err != nil {
-		t.Fatalf("PanelGet: %v", err)
-	}
-	if panel.PluginName != "国密加解密工具" || panel.Panel.Title == "" {
-		t.Fatalf("面板元数据异常: %+v", panel)
-	}
-	schemaObj, ok := panel.Panel.UI.Schema.(map[string]any)
-	if !ok {
-		t.Fatalf("面板 schema 应为对象")
-	}
-	layout, _ := schemaObj["layout"].(map[string]any)
-	cols, _ := layout["columns"].([]any)
-	if len(cols) != 3 {
-		t.Fatalf("schema 应为三栏布局, 实际 %d 列", len(cols))
-	}
-
-	// 3) 初始列表加载(空配置)
-	st := map[string]any{"algorithm": "sm4"}
-	res := callOK(t, m, cryptoPluginID, "configs.list", map[string]any{"state": st})
-	if arr, ok := res.State["configs"].([]any); !ok || len(arr) != 0 {
-		t.Fatalf("初始配置列表应为空数组: %+v", res.State)
-	}
-
-	// 4) SM4 生成密钥 -> CBC 加解密往返
-	res = callOK(t, m, cryptoPluginID, "sm4.generateKey", map[string]any{"state": st})
-	key, _ := res.State["sm4Key"].(string)
-	iv, _ := res.State["sm4Iv"].(string)
-	if len(key) != 32 || len(iv) != 32 {
-		t.Fatalf("SM4 密钥/IV 应为 32 位十六进制, 实际 key=%q iv=%q", key, iv)
-	}
-	st = mergeResultState(st, res)
-	st = mergeState(st, map[string]any{
-		"algorithm":    "sm4",
-		"sm4Mode":      "CBC",
-		"outputFormat": "hex",
-		"input":        "你好 SM4，hello 123",
-	})
-	res = callOK(t, m, cryptoPluginID, "crypto.encrypt", map[string]any{"state": st})
-	cipherHex, _ := res.State["output"].(string)
-	if len(cipherHex) == 0 || len(cipherHex)%2 != 0 {
-		t.Fatalf("SM4 密文十六进制输出异常: %q", cipherHex)
-	}
-	if _, err := hex.DecodeString(cipherHex); err != nil {
-		t.Fatalf("SM4 密文不是合法 hex: %v", err)
-	}
-	st = mergeResultState(st, res)
-	st = mergeState(st, map[string]any{"input": cipherHex})
-	res = callOK(t, m, cryptoPluginID, "crypto.decrypt", map[string]any{"state": st})
-	if got, _ := res.State["output"].(string); got != "你好 SM4，hello 123" {
-		t.Fatalf("SM4 解密结果不匹配: %q", got)
-	}
-
-	// 5) SM4-ECB 往返 + Base64 输出格式
-	ecbState := mergeState(st, map[string]any{
-		"algorithm": "sm4", "sm4Mode": "ECB", "outputFormat": "base64", "input": "ECB data 123456",
-	})
-	res = callOK(t, m, cryptoPluginID, "crypto.encrypt", map[string]any{"state": ecbState})
-	cipherB64, _ := res.State["output"].(string)
-	if cipherB64 == "" {
-		t.Fatalf("SM4-ECB Base64 输出为空")
-	}
-	ecbState = mergeResultState(ecbState, res)
-	ecbState = mergeState(ecbState, map[string]any{"input": cipherB64})
-	res = callOK(t, m, cryptoPluginID, "crypto.decrypt", map[string]any{"state": ecbState})
-	if got, _ := res.State["output"].(string); got != "ECB data 123456" {
-		t.Fatalf("SM4-ECB 解密结果不匹配: %q", got)
-	}
-
-	// 6) SM3 标准向量("abc")
-	sm3State := map[string]any{"algorithm": "sm3", "input": "abc", "outputFormat": "hex"}
-	res = callOK(t, m, cryptoPluginID, "crypto.hash", map[string]any{"state": sm3State})
-	if got, _ := res.State["output"].(string); got != "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0" {
-		t.Fatalf("SM3(abc) 摘要不匹配: %q", got)
-	}
-
-	// 7) SM2 生成密钥对 + C1C3C2 / C1C2C3 加解密往返
-	sm2State := map[string]any{"algorithm": "sm2", "outputFormat": "hex"}
-	res = callOK(t, m, cryptoPluginID, "sm2.generateKeyPair", map[string]any{"state": sm2State})
-	pub, _ := res.State["sm2PublicKey"].(string)
-	priv, _ := res.State["sm2PrivateKey"].(string)
-	if len(pub) != 130 || !strings.HasPrefix(pub, "04") || len(priv) != 64 {
-		t.Fatalf("SM2 密钥对长度异常: pub=%d priv=%d", len(pub), len(priv))
-	}
-	sm2State = mergeResultState(sm2State, res)
-	for _, mode := range []string{"C1C3C2", "C1C2C3"} {
-		base := mergeState(sm2State, map[string]any{
-			"sm2CipherMode": mode, "outputFormat": "hex", "input": "SM2 密文测试 " + mode,
-		})
-		res = callOK(t, m, cryptoPluginID, "crypto.encrypt", map[string]any{"state": base})
-		c := res.State["output"].(string)
-		base = mergeState(base, map[string]any{"input": c})
-		res = callOK(t, m, cryptoPluginID, "crypto.decrypt", map[string]any{"state": base})
-		if got, _ := res.State["output"].(string); got != "SM2 密文测试 "+mode {
-			t.Fatalf("SM2 %s 解密不匹配: %q", mode, got)
-		}
-	}
-
-	// 8) 错误路径: SM3 调用加密 / 错误私钥解密 / 输入非密文
-	bad := map[string]any{"algorithm": "sm3", "input": "abc"}
-	res, err = m.Call(context.Background(), cryptoPluginID, "crypto.encrypt", map[string]any{"state": bad})
-	if err != nil {
-		t.Fatalf("业务失败不应返回传输错误: %v", err)
-	}
-	if res.OK || res.Error == "" {
-		t.Fatalf("SM3 加密应返回 ok=false 且带错误说明: %+v", res)
-	}
-	wrongKey := mergeState(sm2State, map[string]any{
-		"sm2PrivateKey": strings.Repeat("1", 64), "outputFormat": "hex",
-		"input": strings.Repeat("ab", 100),
-	})
-	res, err = m.Call(context.Background(), cryptoPluginID, "crypto.decrypt", map[string]any{"state": wrongKey})
-	if err != nil {
-		t.Fatalf("业务失败不应返回传输错误: %v", err)
-	}
-	if res.OK || res.Error == "" {
-		t.Fatalf("非法密文解密应返回失败: %+v", res)
-	}
-
-	// 9) 配置管理: 保存 -> 列表 -> 复制/粘贴参数 -> 分享 -> 导入分享码 -> 导出 -> 删除
-	saveState := map[string]any{
-		"algorithm": "sm4", "sm4Key": key, "sm4Iv": iv, "sm4Mode": "CBC",
-	}
-	res = callOK(t, m, cryptoPluginID, "configs.save", map[string]any{"state": saveState, "prompt": "测试配置A"})
-	if cfgID, _ := res.State["selectedConfig"].(string); !strings.HasPrefix(cfgID, "cfg_") {
-		t.Fatalf("保存配置后应选中新配置: %+v", res.State)
-	}
-	cfgState := mergeResultState(saveState, res)
-
-	// 名同当前选中配置 -> 更新已有配置(不新增)
-	res = callOK(t, m, cryptoPluginID, "configs.save", map[string]any{"state": cfgState, "prompt": "测试配置A"})
-	if arr, _ := res.State["configs"].([]any); len(arr) != 1 {
-		t.Fatalf("同名保存选中配置应更新而非新增: %+v", res.State)
-	}
-	// 未选中该配置但同名新建 -> 应报重名错误
-	res, err = m.Call(context.Background(), cryptoPluginID, "configs.save", map[string]any{
-		"state": mergeState(cfgState, map[string]any{"selectedConfig": ""}), "prompt": "测试配置A",
-	})
-	if err != nil {
-		t.Fatalf("重名保存传输错误: %v", err)
-	}
-	if res.OK || !strings.Contains(res.Error, "已存在") {
-		t.Fatalf("重名新建应被拒绝并提示已存在: %+v", res)
-	}
-
-	// 列表包含中文算法标签
-	res = callOK(t, m, cryptoPluginID, "configs.list", map[string]any{"state": cfgState})
-	cfgs, _ := res.State["configs"].([]any)
-	if len(cfgs) != 1 {
-		t.Fatalf("配置列表应有 1 项: %+v", res.State)
-	}
-	first, _ := cfgs[0].(map[string]any)
-	if first["name"] != "测试配置A" || first["algorithmLabel"] == "" {
-		t.Fatalf("配置列表项字段异常: %+v", first)
-	}
-	cfgState = mergeResultState(cfgState, res)
-
-	// 复制参数 -> 剪贴板 JSON -> 清空参数后粘贴恢复
-	clip.text = ""
-	res = callOK(t, m, cryptoPluginID, "params.copy", map[string]any{"state": cfgState})
-	if res.Clipboard == "" {
-		t.Fatalf("复制参数应返回剪贴板内容: %+v", res)
-	}
-	// 模拟前端: 收到 clipboard 字段后写入系统剪贴板
-	_ = clip.set(res.Clipboard)
-	if clip.text != res.Clipboard {
-		t.Fatalf("剪贴板内容未同步: clip=%q", clip.text)
-	}
-	var paramObj map[string]any
-	if err := json.Unmarshal([]byte(clip.text), &paramObj); err != nil || paramObj["sm4Key"] != key {
-		t.Fatalf("剪贴板参数 JSON 异常: %s (%v)", clip.text, err)
-	}
-	cleared := mergeState(cfgState, map[string]any{"sm4Key": "", "sm4Iv": ""})
-	res = callOK(t, m, cryptoPluginID, "params.paste", map[string]any{"state": cleared})
-	if res.State["sm4Key"] != key || res.State["sm4Iv"] != iv {
-		t.Fatalf("粘贴参数未恢复密钥: %+v", res.State)
-	}
-
-	// 复制结果 / 转大写
-	res = callOK(t, m, cryptoPluginID, "result.upper", map[string]any{"state": map[string]any{"output": "abc123"}})
-	if res.State["output"] != "ABC123" {
-		t.Fatalf("转大写失败: %+v", res.State)
-	}
-	clip.text = ""
-	res = callOK(t, m, cryptoPluginID, "result.copy", map[string]any{"state": map[string]any{"output": "abc123"}})
-	if res.Clipboard != "abc123" {
-		t.Fatalf("复制结果应返回 clipboard=abc123: %+v", res)
-	}
-	_ = clip.set(res.Clipboard)
-	if clip.text != "abc123" {
-		t.Fatalf("复制结果失败: clip=%q", clip.text)
-	}
-
-	// 分享配置 -> 分享码写入剪贴板 -> 导入分享码(重名自动改名)
-	clip.text = ""
-	res = callOK(t, m, cryptoPluginID, "configs.share", map[string]any{"state": cfgState})
-	if res.Clipboard == "" || !strings.HasPrefix(res.Clipboard, "TLCRYPTO1:") {
-		t.Fatalf("分享配置应返回 TLCRYPTO1 分享码: res=%q", res.Clipboard)
-	}
-	_ = clip.set(res.Clipboard)
-	shareCode := clip.text
-	res = callOK(t, m, cryptoPluginID, "configs.importShare", map[string]any{"state": cfgState, "prompt": shareCode})
-	if res.State["configs"] == nil {
-		t.Fatalf("导入分享码未返回配置列表: %+v", res.State)
-	}
-	res = callOK(t, m, cryptoPluginID, "configs.list", map[string]any{"state": res.State})
-	cfgs, _ = res.State["configs"].([]any)
-	if len(cfgs) != 2 {
-		t.Fatalf("导入分享码后应有 2 项配置: %+v", res.State)
-	}
-	foundRenamed := false
-	for _, c := range cfgs {
-		row, _ := c.(map[string]any)
-		if strings.HasPrefix(row["name"].(string), "测试配置A (") {
-			foundRenamed = true
-		}
-	}
-	if !foundRenamed {
-		t.Fatalf("重名导入应自动改名: %+v", cfgs)
-	}
-	cfgState = mergeResultState(cfgState, res)
-
-	// 导出配置 -> 返回文件对象
-	res = callOK(t, m, cryptoPluginID, "configs.export", map[string]any{"state": cfgState})
-	if res.File == nil || !strings.HasSuffix(res.File.Name, ".json") {
-		t.Fatalf("导出配置应返回 .json 文件: %+v", res.File)
-	}
-	var exported map[string]any
-	if err := json.Unmarshal([]byte(res.File.Content), &exported); err != nil || exported["type"] != "termlink.crypto.config" {
-		t.Fatalf("导出文件内容异常: %s (%v)", res.File.Content, err)
-	}
-
-	// 导入配置文件: 传入参数与原配置同名 -> 追加并改名
-	importContent, _ := json.Marshal(map[string]any{
-		"type": "termlink.crypto.config", "version": 1,
-		"config": map[string]any{"name": "导入配置B", "algorithm": "sm4", "params": map[string]any{"sm4Key": key, "sm4Iv": iv, "sm4Mode": "CBC"}},
-	})
-	res = callOK(t, m, cryptoPluginID, "configs.import", map[string]any{
-		"state": cfgState, "file": map[string]any{"name": "import.json", "content": string(importContent)},
-	})
-	if arr, _ := res.State["configs"].([]any); len(arr) != 3 {
-		t.Fatalf("导入配置后应有 3 项: %+v", res.State)
-	}
-	cfgState = mergeResultState(cfgState, res)
-
-	// 编辑(重命名)当前选中项
-	res = callOK(t, m, cryptoPluginID, "configs.rename", map[string]any{"state": cfgState, "prompt": "重命名配置C"})
-	cfgState = mergeResultState(cfgState, res)
-
-	// 删除选中项
-	res = callOK(t, m, cryptoPluginID, "configs.delete", map[string]any{"state": cfgState})
-	if arr, _ := res.State["configs"].([]any); len(arr) != 2 {
-		t.Fatalf("删除后应剩 2 项: %+v", res.State)
-	}
-	cfgState = mergeResultState(cfgState, res)
-
-	// 清空输入/输出
-	res = callOK(t, m, cryptoPluginID, "io.clear", map[string]any{"state": cfgState})
-	if res.State["input"] != "" || res.State["output"] != "" {
-		t.Fatalf("清空输入输出失败: %+v", res.State)
-	}
-
-	// 10) 配置已落盘到插件私有数据目录(storage 能力)
-	dataDir := filepath.Join(m.dataRoot, cryptoPluginID)
-	entries, err := os.ReadDir(dataDir)
-	if err != nil {
-		t.Fatalf("读取插件私有数据目录失败: %v", err)
-	}
-	if len(entries) == 0 {
-		t.Fatalf("插件私有数据目录应写入配置存储文件")
-	}
-	// 11) 日志包含调用记录
-	logs, err := m.Logs(cryptoPluginID, 100)
-	if err != nil || !strings.Contains(logs, "crypto.encrypt") {
-		t.Fatalf("插件日志应包含调用记录: err=%v logs=%q", err, logs)
-	}
-}
 
 /** ---------- 权限拒绝与审计 ---------- */
 
@@ -1040,12 +729,12 @@ func TestApproveValidationAndBuiltinGuard(t *testing.T) {
 func TestShutdownStopsProcesses(t *testing.T) {
 	requirePython(t)
 	m, _ := newTestManager(t)
-	// 启动内置插件进程
-	callOK(t, m, cryptoPluginID, "io.clear", map[string]any{"state": map[string]any{"input": "a", "output": "b"}})
+	// 启动内置脚本插件进程(外部进程, 有真实 PID)
+	callOK(t, m, webDemoPluginID, "demo.echo", map[string]any{"text": "x"})
 	list, _ := m.List()
 	var pid int
 	for _, p := range list {
-		if p.ID == cryptoPluginID {
+		if p.ID == webDemoPluginID {
 			pid = p.PID
 			if p.Status != model.PluginStatusRunning || pid == 0 {
 				t.Fatalf("调用后插件应处于 running 且有 PID: %+v", p)
@@ -1063,7 +752,7 @@ func TestShutdownStopsProcesses(t *testing.T) {
 		t.Fatalf("Shutdown 超时")
 	}
 	// 再次调用应提示应用正在退出
-	if _, err := m.Call(context.Background(), cryptoPluginID, "io.clear", map[string]any{}); err == nil || !strings.Contains(err.Error(), "退出") {
+	if _, err := m.Call(context.Background(), webDemoPluginID, "demo.echo", map[string]any{"text": "x"}); err == nil || !strings.Contains(err.Error(), "退出") {
 		t.Fatalf("Shutdown 后调用应被拒绝: %v", err)
 	}
 	_ = pid
@@ -1182,7 +871,7 @@ func TestWebPanelStaticServeAndPermission(t *testing.T) {
 		!strings.HasSuffix(panelURL, "/ui/index.html") {
 		t.Fatalf("网页面板地址格式异常: %s", panelURL)
 	}
-	if _, err := m.WebURL(cryptoPluginID, "main"); err == nil || !strings.Contains(err.Error(), "不是网页面板") {
+	if _, err := m.WebURL("com.termlink.jsdemo", "main"); err == nil || !strings.Contains(err.Error(), "不是网页面板") {
 		t.Fatalf("schema 面板获取 WebURL 应报错: %v", err)
 	}
 	if _, err := m.WebURL(webDemoPluginID, "nope"); err == nil || !strings.Contains(err.Error(), "面板不存在") {

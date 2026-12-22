@@ -91,6 +91,7 @@ const selectedPerms = computed(() => {
 function backendText(p: model.PluginInfo): string {
   const b = p.backend
   if (!b) return '-'
+  if (b.type === 'native') return `原生内置 · ${b.entry}`
   if (b.type === 'script') {
     const rt = b.runtime === 'js' ? 'JS 内嵌' : (b.runtime || 'python')
     return `脚本（${rt}）· ${b.entry}`

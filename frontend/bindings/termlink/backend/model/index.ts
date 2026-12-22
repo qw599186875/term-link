@@ -153,6 +153,7 @@ export {
     TunnelConfig,
     TunnelRunState,
     UnavailableItem,
+    XshellLaunch,
     ZmodemCheck,
     ZmodemTransferResult
 } from "./models.js";
