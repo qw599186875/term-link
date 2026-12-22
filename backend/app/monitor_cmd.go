@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -35,11 +36,12 @@ func validateUnit(unit string) (string, error) {
 
 // MonitorSample 按指标段对活跃 SSH 连接执行一次监控采样。
 // sections 为空时仅采集基础性能段(base); force=true 忽略缓存强制重新采集。
-func (a *App) MonitorSample(sessionID string, connectionID string, sections []string, force bool) (*model.MonitorSnapshot, error) {
+// filter 为进程过滤词(仅 processes 段生效, 空串表示不过滤; 远端先过滤再截断)。
+func (a *App) MonitorSample(sessionID string, connectionID string, sections []string, force bool, filter string) (*model.MonitorSnapshot, error) {
 	if a.ssh == nil {
 		return nil, errNoService
 	}
-	return monitor.New(a.ssh).Sample(sessionID, connectionID, sections, force)
+	return monitor.New(a.ssh).SampleWithFilter(sessionID, connectionID, sections, force, filter)
 }
 
 // MonitorFirewallSample 按指定类型采集防火墙段(kind 为空自动探测, 优先 firewalld)。
@@ -54,6 +56,7 @@ func (a *App) MonitorFirewallSample(connectionID, kind string) (*model.MonitorSn
 // MonitorServiceAction 对远端 systemd 服务执行运维动作(通常需 root)。
 // 支持: start/stop/restart/reload(运行控制), enable/disable(开机自启开关), status(查看状态文本)。
 // status 返回原始 systemctl status 输出, 供前端弹层等宽展示。
+// 关键系统服务(ssh/systemd-journald 等)禁止停止/重启/重载/禁用, 后端强制校验。
 func (a *App) MonitorServiceAction(connectionID, action, unit string) (string, error) {
 	switch action {
 	case "start", "stop", "restart", "reload", "enable", "disable":
@@ -64,10 +67,27 @@ func (a *App) MonitorServiceAction(connectionID, action, unit string) (string, e
 	if err != nil {
 		return "", err
 	}
+	if reason := monitor.ProtectedServiceReason(name); reason != "" && isDangerousServiceAction(action) {
+		slog.Warn("monitor: 拒绝关键系统服务操作", "conn", connectionID, "unit", name, "action", action, "reason", reason)
+		return "", errors.New("禁止对关键系统服务「" + name + "」执行 " + action + ": " + reason)
+	}
 	if a.ssh == nil {
 		return "", errNoService
 	}
-	return a.ssh.ExecOutput(connectionID, "systemctl "+action+" "+name+".service")
+	out, err := a.ssh.ExecOutput(connectionID, "systemctl "+action+" "+name+".service")
+	if err == nil {
+		slog.Info("monitor: 服务操作", "conn", connectionID, "unit", name, "action", action)
+	}
+	return out, err
+}
+
+// isDangerousServiceAction 判断服务动作是否属于会中断关键系统服务的危险操作。
+func isDangerousServiceAction(action string) bool {
+	switch action {
+	case "stop", "restart", "reload", "disable":
+		return true
+	}
+	return false
 }
 
 // MonitorServiceStatus 查看远端 systemd 服务状态文本(独立动作, 便于前端复用)。
@@ -255,6 +275,10 @@ func (a *App) MonitorServiceSaveConfig(connectionID, unit, mode, content string,
 	if err != nil {
 		return "", err
 	}
+	if reason := monitor.ProtectedServiceReason(name); reason != "" {
+		slog.Warn("monitor: 拒绝修改关键系统服务配置", "conn", connectionID, "unit", name, "reason", reason)
+		return "", errors.New("禁止修改关键系统服务「" + name + "」的配置: " + reason)
+	}
 	if a.ssh == nil {
 		return "", errNoService
 	}
@@ -293,6 +317,10 @@ func (a *App) MonitorServiceRestoreConfig(connectionID, unit, path string) (stri
 	name, err := validateUnit(unit)
 	if err != nil {
 		return "", err
+	}
+	if reason := monitor.ProtectedServiceReason(name); reason != "" {
+		slog.Warn("monitor: 拒绝恢复关键系统服务配置", "conn", connectionID, "unit", name, "reason", reason)
+		return "", errors.New("禁止修改关键系统服务「" + name + "」的配置: " + reason)
 	}
 	if a.ssh == nil {
 		return "", errNoService

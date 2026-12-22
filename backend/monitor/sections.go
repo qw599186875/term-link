@@ -1,7 +1,9 @@
 package monitor
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"sort"
 	"strings"
@@ -18,14 +20,20 @@ import (
 // 调用方不传 sections 时等价于 base(向后兼容)。
 
 const (
-	// partTimeout 单个采集段超时时间。
-	partTimeout = 5 * time.Second
+	// partTimeout 单个采集段超时时间(慢主机/提权 sudo 下适当放宽, 避免误判采集失败)。
+	partTimeout = 8 * time.Second
 	// baseTTL 基础段缓存时长(性能页轮询间隔通常 >=3s, 1s TTL 可防止短时间重复执行)。
 	baseTTL = time.Second
 	// onDemandTTL 按需段缓存时长(页签切换/刷新复用)。
 	onDemandTTL = 5 * time.Second
 	// maxProcesses 进程列表采集上限(超出时置 ProcessesTruncated)。
 	maxProcesses = 2000
+	// maxConcurrentPartsPerConn 单个连接同时执行的采集段上限, 避免一次采样同时打开过多 SSH 通道。
+	maxConcurrentPartsPerConn = 3
+	// maxProcessFilterLen 进程过滤词最大长度(字符)。
+	maxProcessFilterLen = 64
+	// forceReuseGap 强制刷新最小间隔: 多个窗口同时立即采样时复用刚采集的结果, 避免重复远程命令。
+	forceReuseGap = 500 * time.Millisecond
 )
 
 // partSpec 单个采集段定义。
@@ -73,11 +81,17 @@ type partCacheEntry struct {
 	at   time.Time
 }
 
-// 采集段缓存与锁: key = connID + "|" + partName。
+// 采集段缓存与锁: key = connID + "|" + part(进程段额外带规范化过滤词)。
 var (
 	partCacheMu sync.Mutex
 	partCache   = map[string]*partCacheEntry{}
 	partLocks   sync.Map
+)
+
+// connSemMu/connSems 单连接采集并发信号量: connID -> 容量为 maxConcurrentPartsPerConn 的通道。
+var (
+	connSemMu sync.Mutex
+	connSems  = map[string]chan struct{}{}
 )
 
 func partLock(key string) *sync.Mutex {
@@ -85,10 +99,88 @@ func partLock(key string) *sync.Mutex {
 	return v.(*sync.Mutex)
 }
 
-// Sample 按段采集一次监控快照。
+// connSem 返回指定连接的采集并发信号量(懒创建)。
+func connSem(connID string) chan struct{} {
+	connSemMu.Lock()
+	defer connSemMu.Unlock()
+	ch := connSems[connID]
+	if ch == nil {
+		ch = make(chan struct{}, maxConcurrentPartsPerConn)
+		connSems[connID] = ch
+	}
+	return ch
+}
+
+// normalizeProcessFilter 规范化进程过滤词: 去首尾空白、剔除控制字符并限制长度。
+// 远端命令拼接时仍会做 shell 单引号转义, 双重保证不会造成命令注入。
+func normalizeProcessFilter(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	count := 0
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if count >= maxProcessFilterLen {
+			break
+		}
+		b.WriteRune(r)
+		count++
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// prunePartCacheLocked 清理过期采集缓存(调用方需持有 partCacheMu), 避免过滤词变化导致缓存无限增长。
+func prunePartCacheLocked(now time.Time) {
+	for k, e := range partCache {
+		if e == nil || now.Sub(e.at) > 30*time.Second {
+			delete(partCache, k)
+		}
+	}
+}
+
+// partCacheKey 生成采集段缓存/锁 key; 进程段按过滤词区分, 避免不同过滤词复用错误数据。
+func partCacheKey(connID, part, filter string) string {
+	key := connID + "|" + part
+	if part == "processes" && filter != "" {
+		key += "|f=" + filter
+	}
+	return key
+}
+
+// ctxScopedExecutor 将采集段的超时上下文传给支持 ExecContext 的执行器,
+// 超时后取消远端命令并释放会话通道, 避免挂起的命令持续占用 SSH 连接。
+type ctxScopedExecutor struct {
+	ctx  context.Context
+	exec Executor
+}
+
+// ExecOutput 实现 Executor: 底层支持 ExecContext 时按 ctx 执行并支持取消。
+func (c *ctxScopedExecutor) ExecOutput(connID, command string) (string, error) {
+	if c.exec == nil {
+		return "", fmt.Errorf("监控执行器未初始化")
+	}
+	if ce, ok := c.exec.(interface {
+		ExecContext(ctx context.Context, connID, command string) (string, error)
+	}); ok {
+		return ce.ExecContext(c.ctx, connID, command)
+	}
+	return c.exec.ExecOutput(connID, command)
+}
+
+// Sample 按段采集一次监控快照(不带进程过滤词)。
+func (m *Monitor) Sample(sessionID, connID string, sections []string, force bool) (*model.MonitorSnapshot, error) {
+	return m.SampleWithFilter(sessionID, connID, sections, force, "")
+}
+
+// SampleWithFilter 按段采集一次监控快照; filter 仅作用于 processes 段(远端先过滤再截断)。
 // sections 为空时只采集 base(基础性能段); 可传 "all" 采集全部段; 其余按 sectionGroups 分组展开。
 // force=true 时忽略缓存强制重新采集(手动刷新)。
-func (m *Monitor) Sample(sessionID, connID string, sections []string, force bool) (*model.MonitorSnapshot, error) {
+func (m *Monitor) SampleWithFilter(sessionID, connID string, sections []string, force bool, filter string) (*model.MonitorSnapshot, error) {
+	filter = normalizeProcessFilter(filter)
 	if len(sections) == 0 {
 		sections = []string{"base"}
 	}
@@ -127,7 +219,7 @@ func (m *Monitor) Sample(sessionID, connID string, sections []string, force bool
 		wg.Add(1)
 		go func(i int, pn string) {
 			defer wg.Done()
-			results[i] = m.collectPart(connID, pn, force)
+			results[i] = m.collectPart(connID, pn, force, filter)
 		}(i, pn)
 	}
 	wg.Wait()
@@ -145,19 +237,34 @@ func (m *Monitor) Sample(sessionID, connID string, sections []string, force bool
 		if msg == "" {
 			msg = d.Reason
 		}
-		return nil, fmt.Errorf("监控采集失败: %s", msg)
+		err := fmt.Errorf("监控采集失败: %s", msg)
+		slog.Warn("monitor: 监控采样失败", "session", sessionID, "conn", connID,
+			"sections", strings.Join(parts, ","), "filter", filter, "err", err)
+		return nil, err
 	}
 	return snap, nil
 }
 
-// collectPart 采集单个段: 串行锁 + 缓存命中 + 超时兜底。
-func (m *Monitor) collectPart(connID, part string, force bool) *model.MonitorSnapshot {
+// timeoutSnapshot 构造仅含不可用标记的超时占位快照(不复用可能仍被写入的 snap, 避免数据竞争)。
+func timeoutSnapshot(spec partSpec) *model.MonitorSnapshot {
+	out := &model.MonitorSnapshot{}
+	tm := newMark(out, map[string]bool{})
+	detail := fmt.Sprintf("采集超时(%s)", partTimeout)
+	for _, k := range spec.keys {
+		tm(k, ReasonNoData, detail)
+	}
+	return out
+}
+
+// collectPart 采集单个段: 串行锁 + 缓存命中 + 单连接并发限制 + 超时取消兜底。
+func (m *Monitor) collectPart(connID, part string, force bool, filter string) *model.MonitorSnapshot {
 	spec, ok := partSpecs[part]
 	if !ok {
 		return nil
 	}
-	key := connID + "|" + part
-	mu := partLock(key)
+	key := partCacheKey(connID, part, filter)
+	// 锁按「连接|段」复用(不随过滤词增长); 过滤词只影响缓存 key
+	mu := partLock(connID + "|" + part)
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -168,11 +275,32 @@ func (m *Monitor) collectPart(connID, part string, force bool) *model.MonitorSna
 		if cached != nil && time.Since(cached.at) < spec.ttl {
 			return cached.snap
 		}
+	} else {
+		// 强制刷新也避免多个窗口(主窗口简版条/独立监控窗口)同一时刻重复执行远端命令
+		partCacheMu.Lock()
+		cached := partCache[key]
+		partCacheMu.Unlock()
+		if cached != nil && time.Since(cached.at) < forceReuseGap {
+			return cached.snap
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), partTimeout)
+	defer cancel()
+	// 限制单连接同时执行的采集段数量, 降低远端 MaxSessions/慢主机场景下的超时概率。
+	sem := connSem(connID)
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	case <-ctx.Done():
+		slog.Warn("monitor: 等待采集并发槽位超时", "conn", connID, "part", part, "timeout", partTimeout.String())
+		return timeoutSnapshot(spec)
 	}
 
 	snap := &model.MonitorSnapshot{}
 	seen := map[string]bool{}
 	mark := newMark(snap, seen)
+	scoped := &Monitor{exec: &ctxScopedExecutor{ctx: ctx, exec: m.exec}}
 
 	done := make(chan struct{})
 	go func() {
@@ -181,21 +309,23 @@ func (m *Monitor) collectPart(connID, part string, force bool) *model.MonitorSna
 			// 单段内部 panic 不应拖垮整个采样
 			_ = recover()
 		}()
-		spec.fn(m, connID, snap, mark)
+		if part == "processes" {
+			collectProcessesWithFilter(scoped, connID, snap, mark, filter)
+			return
+		}
+		spec.fn(scoped, connID, snap, mark)
 	}()
 	select {
 	case <-done:
-	case <-time.After(partTimeout):
-		// 超时: 返回仅含不可用标记的占位快照(不使用可能仍被写入的 snap, 避免数据竞争)
-		out := &model.MonitorSnapshot{}
-		tm := newMark(out, map[string]bool{})
-		for _, k := range spec.keys {
-			tm(k, ReasonNoData, "采集超时(5s)")
-		}
-		return out
+	case <-ctx.Done():
+		// 超时: 取消远端命令并返回仅含不可用标记的占位快照
+		slog.Warn("monitor: 采集段超时", "conn", connID, "part", part, "filter", filter, "timeout", partTimeout.String())
+		return timeoutSnapshot(spec)
 	}
 	partCacheMu.Lock()
-	partCache[key] = &partCacheEntry{snap: snap, at: time.Now()}
+	now := time.Now()
+	partCache[key] = &partCacheEntry{snap: snap, at: now}
+	prunePartCacheLocked(now)
 	partCacheMu.Unlock()
 	return snap
 }
@@ -359,7 +489,22 @@ func collectNetwork(m *Monitor, connID string, snap *model.MonitorSnapshot, mark
 
 // collectProcesses 全量采集进程(按 CPU 降序, 上限 2000 条)。
 func collectProcesses(m *Monitor, connID string, snap *model.MonitorSnapshot, mark markFunc) {
-	cmd := fmt.Sprintf("ps -eo pid,ppid,user,comm,stat,pcpu,pmem,rss,vsz,etime,args --sort=-pcpu --no-headers 2>/dev/null | head -n %d", maxProcesses+1)
+	collectProcessesWithFilter(m, connID, snap, mark, "")
+}
+
+// shellQuoteArg 单参数 shell 单引号转义(过滤词安全传入远端命令)。
+func shellQuoteArg(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// collectProcessesWithFilter 采集进程; filter 非空时在远端 awk 行级不区分大小写子串过滤后再截断,
+// 覆盖 PID、父 PID、用户、进程名与完整命令行(整行匹配), 避免本地过滤因条数上限漏数据。
+func collectProcessesWithFilter(m *Monitor, connID string, snap *model.MonitorSnapshot, mark markFunc, filter string) {
+	cmd := "ps -eo pid,ppid,user,comm,stat,pcpu,pmem,rss,vsz,etime,args --sort=-pcpu --no-headers 2>/dev/null"
+	if filter != "" {
+		cmd += " | awk -v pat=" + shellQuoteArg(filter) + " 'BEGIN { pat = tolower(pat) } index(tolower($0), pat)'"
+	}
+	cmd += fmt.Sprintf(" | head -n %d", maxProcesses+1)
 	out, err := m.run(connID, cmd)
 	if err != nil {
 		mark("processes", errReason(err), briefErr(err))
@@ -371,7 +516,8 @@ func collectProcesses(m *Monitor, connID string, snap *model.MonitorSnapshot, ma
 		snap.ProcessesTruncated = true
 	}
 	snap.Processes = list
-	if len(list) == 0 {
+	// 带过滤词时无匹配属于正常结果, 不应误报为进程指标不可用
+	if len(list) == 0 && filter == "" {
 		mark("processes", ReasonUnsupported, "ps 无有效输出(可能缺少 ps 命令或权限受限)")
 	}
 }

@@ -78,9 +78,18 @@ function togglePin(s: ServiceInfo) {
   emit('toggle-pin', s.name)
 }
 
-/** 是否允许切换开机自启(仅 enabled/disabled 可切)。 */
+/** 是否允许切换开机自启(仅 enabled/disabled 可切; 关键系统服务受保护不可切换)。 */
 function canToggle(s: ServiceInfo): boolean {
+  if (s.protected) return false
   return s.enabled === 'enabled' || s.enabled === 'disabled'
+}
+
+/** 关键系统服务被保护的危险动作(与后端一致): 停止/重启/重载/禁用。 */
+const PROTECTED_BLOCKED_ACTIONS = ['stop', 'restart', 'reload', 'disable']
+function protectionBlock(s: ServiceInfo | undefined, action: string): string {
+  if (!s || !s.protected) return ''
+  if (!PROTECTED_BLOCKED_ACTIONS.includes(action)) return ''
+  return `关键系统服务「${s.name}」受保护(${s.protectReason || '关键系统服务'}), 禁止 ${action} 操作`
 }
 
 function stateDot(s: ServiceInfo) {
@@ -98,6 +107,12 @@ function enabledBadge(s: ServiceInfo) {
 }
 
 async function exec(action: string, name: string) {
+  const svc = props.services.find((x) => x.name === name)
+  const blocked = protectionBlock(svc, action)
+  if (blocked) {
+    message.warning(blocked)
+    return
+  }
   busyKey.value = action + ':' + name
   try {
     const out = await MonitorServiceAction(props.connId, action, name)
@@ -113,8 +128,14 @@ async function exec(action: string, name: string) {
 
 /** 关键/持久化操作二次确认(停止/自启开关)。 */
 function confirm(action: string, name: string) {
+  const blocked = protectionBlock(props.services.find((x) => x.name === name), action)
+  if (blocked) {
+    message.warning(blocked)
+    return
+  }
   const meta: Record<string, {title: string; text: string; btn: string}> = {
     stop: {title: '停止服务', text: `停止 systemd 服务「${name}」?`, btn: '停止'},
+    restart: {title: '重启服务', text: `重启 systemd 服务「${name}」?`, btn: '重启'},
     enable: {title: '开启开机自启', text: `设置「${name}」随系统开机自启(需 root)?`, btn: '开启自启'},
     disable: {title: '取消开机自启', text: `取消「${name}」开机自启(需 root)?`, btn: '取消自启'}
   }
@@ -130,6 +151,10 @@ function confirm(action: string, name: string) {
 }
 
 function toggleAutostart(s: ServiceInfo) {
+  if (s.protected) {
+    message.warning(`关键系统服务「${s.name}」受保护(${s.protectReason || '关键系统服务'}), 禁止切换开机自启`)
+    return
+  }
   if (!canToggle(s)) {
     message.info(`「${s.name}」为 ${s.enabled || 'static/只读'} 状态, 不可手动切换自启`)
     return
@@ -162,6 +187,9 @@ function activeBtn(s: ServiceInfo) {
 /* ======================== 服务配置查看/编辑(REQ-13) ======================== */
 const cfgOpen = ref(false)
 const cfgUnit = ref('')
+/** 关键系统服务只读保护(禁止编辑/新建 drop-in/恢复备份) */
+const cfgProtected = ref(false)
+const cfgProtectReason = ref('')
 const cfg = ref<model.ServiceConfig | null>(null)
 const cfgLoading = ref(false)
 const cfgError = ref('')
@@ -189,9 +217,14 @@ const selectedFile = computed<model.ServiceConfigFile | null>(() => {
   return files[cfgIndex.value] || files[0] || null
 })
 const writable = computed(() => Boolean(cfg.value?.writable))
+/** 可编辑 = 具备写权限且非受保护的关键系统服务 */
+const cfgEditable = computed(() => writable.value && !cfgProtected.value)
+const cfgProtectTip = computed(() => `受保护: ${cfgProtectReason.value || '关键系统服务'}`)
 
 function openConfig(s: ServiceInfo) {
   cfgUnit.value = s.name
+  cfgProtected.value = Boolean(s.protected)
+  cfgProtectReason.value = s.protectReason || ''
   cfgOpen.value = true
   cfg.value = null
   cfgError.value = ''
@@ -239,6 +272,10 @@ function pickFile(idx: number) {
 }
 
 function startEdit() {
+  if (cfgProtected.value) {
+    message.warning(`关键系统服务「${cfgUnit.value}」${cfgProtectTip.value}, 禁止编辑配置`)
+    return
+  }
   if (!writable.value) {
     message.warning(cfg.value?.message || '权限不足, 无法编辑配置(需 root 或开启 sudo 监控提权)')
     return
@@ -254,6 +291,10 @@ function startEdit() {
 }
 
 function startDropIn() {
+  if (cfgProtected.value) {
+    message.warning(`关键系统服务「${cfgUnit.value}」${cfgProtectTip.value}, 禁止新建 drop-in`)
+    return
+  }
   if (!writable.value) {
     message.warning(cfg.value?.message || '权限不足, 无法新建 drop-in(需 root 或开启 sudo 监控提权)')
     return
@@ -314,6 +355,10 @@ async function doSave() {
 }
 
 function restoreBackup() {
+  if (cfgProtected.value) {
+    message.warning(`关键系统服务「${cfgUnit.value}」${cfgProtectTip.value}, 禁止恢复备份配置`)
+    return
+  }
   if (!writable.value) {
     message.warning(cfg.value?.message || '权限不足, 无法恢复备份')
     return
@@ -424,7 +469,9 @@ async function copyConfig() {
           :title="pinSet.has(s.name) ? '取消置顶' : '置顶该服务'"
           @click.stop="togglePin(s)"
         ><Pin :size="10" :fill="pinSet.has(s.name) ? 'currentColor' : 'none'"/></button>
-        <span class="min-w-0 flex-1 truncate text-text-main" :title="s.description || s.name">{{ s.name }}</span>
+        <span class="min-w-0 flex-1 truncate text-text-main" :title="s.protected ? `${s.protectReason || '关键系统服务(受保护)'}\n${s.description || s.name}` : (s.description || s.name)">
+          <span v-if="s.protected" class="mr-1 rounded bg-warn/15 px-1 text-[9px] text-warn" :title="s.protectReason">受保护</span>{{ s.name }}
+        </span>
         <span class="flex w-16 shrink-0 items-center justify-center gap-1">
           <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="stateDot(s)"/>
           <span class="truncate" :class="s.activeState === 'active' ? 'text-success' : s.activeState === 'failed' ? 'text-danger' : 'text-text-sub'">
@@ -441,17 +488,27 @@ async function copyConfig() {
             </button>
           </template>
           <template v-else>
-            <button class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1.5 text-[10px] text-warn hover:bg-warn/10 disabled:opacity-40" title="停止服务(确认)" :disabled="!!busyKey" @click="confirm('stop', s.name)">
+            <button
+              class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1.5 text-[10px] text-warn hover:bg-warn/10 disabled:cursor-not-allowed disabled:opacity-40"
+              :title="s.protected ? `受保护: ${s.protectReason || '关键系统服务'}` : '停止服务(确认)'"
+              :disabled="!!busyKey || s.protected"
+              @click="confirm('stop', s.name)"
+            >
               <Square :size="9"/> 停止
             </button>
           </template>
-          <button class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1.5 text-[10px] text-text-sub hover:bg-white/5 hover:text-text-main disabled:opacity-40" title="重启服务" :disabled="!!busyKey" @click="exec('restart', s.name)">
+          <button
+            class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1.5 text-[10px] text-text-sub hover:bg-white/5 hover:text-text-main disabled:cursor-not-allowed disabled:opacity-40"
+            :title="s.protected ? `受保护: ${s.protectReason || '关键系统服务'}` : '重启服务(确认)'"
+            :disabled="!!busyKey || s.protected"
+            @click="confirm('restart', s.name)"
+          >
             <RotateCw :size="10"/> 重启
           </button>
           <button
             class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1.5 text-[10px] disabled:opacity-40"
             :class="canToggle(s) ? 'text-text-sub hover:bg-white/5 hover:text-text-main' : 'text-text-dim cursor-not-allowed'"
-            :title="canToggle(s) ? (s.enabled === 'enabled' ? '取消开机自启' : '开启开机自启') : 'static/masked 不可切换'"
+            :title="s.protected ? `受保护: ${s.protectReason || '关键系统服务'}` : (canToggle(s) ? (s.enabled === 'enabled' ? '取消开机自启' : '开启开机自启') : 'static/masked 不可切换')"
             :disabled="!!busyKey || !canToggle(s)"
             @click="toggleAutostart(s)"
           >{{ s.enabled === 'enabled' ? '取消自启' : '设为自启' }}</button>
@@ -484,7 +541,8 @@ async function copyConfig() {
         <!-- 状态行 -->
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-[10px] text-text-dim">systemctl cat 查看主 unit 文件与 drop-in 覆盖片段</span>
-          <span v-if="cfg && !cfgLoading" class="rounded px-1.5 py-0.5 text-[10px]" :class="writable ? 'bg-success/15 text-success' : 'bg-warn/15 text-warn'">
+          <span v-if="cfgProtected" class="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn" :title="cfgProtectTip">受保护 · 仅只读查看</span>
+          <span v-if="!cfgProtected && cfg && !cfgLoading" class="rounded px-1.5 py-0.5 text-[10px]" :class="writable ? 'bg-success/15 text-success' : 'bg-warn/15 text-warn'">
             {{ writable ? '可编辑(root/sudo 提权)' : '只读' }}
           </span>
           <button
@@ -496,13 +554,16 @@ async function copyConfig() {
         </div>
 
         <!-- 权限/错误提示 -->
+        <div v-if="cfgProtected" class="rounded border border-warn/40 bg-warn/10 px-2 py-1.5 text-[10px] text-warn">
+          关键系统服务受保护({{ cfgProtectReason || '关键系统服务' }}), 仅支持查看配置, 禁止编辑/新建 drop-in/恢复备份。
+        </div>
         <div v-if="cfg && !writable && cfg.message" class="rounded border border-warn/40 bg-warn/10 px-2 py-1.5 text-[10px] text-warn">{{ cfg.message }}</div>
         <div v-if="cfgError" class="rounded border border-danger/40 bg-danger/10 px-2 py-1.5 text-[10px] text-danger">{{ cfgError }}</div>
         <div v-if="cfgLoading && !cfg" class="py-8 text-center text-xs text-text-dim">正在读取服务配置…</div>
 
         <template v-else-if="cfg">
           <!-- 文件列表 -->
-          <div v-if="cfg.files.length || (writable && !editing)" class="flex flex-wrap items-center gap-1">
+          <div v-if="cfg.files.length || (cfgEditable && !editing)" class="flex flex-wrap items-center gap-1">
             <button
               v-for="(f, i) in cfg.files"
               :key="f.path"
@@ -517,7 +578,7 @@ async function copyConfig() {
               <span class="truncate font-mono">{{ f.path }}</span>
             </button>
             <button
-              v-if="writable && !editing"
+              v-if="cfgEditable && !editing"
               class="flex items-center gap-0.5 rounded border border-dashed border-primary/50 px-1.5 py-0.5 text-[10px] text-primary hover:bg-primary/10"
               title="新建 drop-in 覆盖片段 /etc/systemd/system/<unit>.service.d/override.conf"
               @click="startDropIn"
@@ -560,27 +621,28 @@ async function copyConfig() {
                 <span class="text-[10px] text-text-dim">保存前备份原文件(保留最近 3 份), verify 失败自动回滚</span>
                 <span class="ml-auto flex items-center gap-1">
                   <NButton size="tiny" :disabled="saving" @click="cancelEdit"><template #icon><X :size="11"/></template>取消编辑</NButton>
-                  <NButton size="tiny" type="primary" :loading="saving" :disabled="!writable" @click="saveConfig"><template #icon><Save :size="11"/></template>保存配置</NButton>
+                  <NButton size="tiny" type="primary" :loading="saving" :disabled="!cfgEditable" @click="saveConfig"><template #icon><Save :size="11"/></template>保存配置</NButton>
                 </span>
               </template>
               <template v-else>
                 <button
                   class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:border-primary/40 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
-                  :disabled="!writable || !cfg.files.length || saving"
-                  :title="writable ? '编辑当前配置文件(确认后保存)' : (cfg.message || '权限不足, 无法编辑')"
+                  :disabled="!cfgEditable || !cfg.files.length || saving"
+                  :title="cfgProtected ? cfgProtectTip : (writable ? '编辑当前配置文件(确认后保存)' : (cfg.message || '权限不足, 无法编辑'))"
                   @click="startEdit"
                 ><FileText :size="11"/> 编辑</button>
                 <button
                   class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:border-warn/50 hover:text-warn disabled:cursor-not-allowed disabled:opacity-40"
-                  :disabled="!writable || !cfg.files.length || saving"
-                  :title="writable ? '恢复当前文件最近一份 .bak 备份(确认)' : (cfg.message || '权限不足, 无法恢复')"
+                  :disabled="!cfgEditable || !cfg.files.length || saving"
+                  :title="cfgProtected ? cfgProtectTip : (writable ? '恢复当前文件最近一份 .bak 备份(确认)' : (cfg.message || '权限不足, 无法恢复'))"
                   @click="restoreBackup"
                 ><Undo2 :size="11"/> 恢复上一备份</button>
                 <button
                   class="flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] text-text-sub hover:text-text-main"
                   @click="copyConfig"
                 >复制内容</button>
-                <span v-if="!writable" class="text-[10px] text-text-dim">只读模式: 需 root 或在会话中启用 sudo 提权并勾选「监控」</span>
+                <span v-if="cfgProtected" class="text-[10px] text-warn">受保护模式: 关键系统服务只读, 禁止修改配置</span>
+                <span v-else-if="!writable" class="text-[10px] text-text-dim">只读模式: 需 root 或在会话中启用 sudo 提权并勾选「监控」</span>
               </template>
             </div>
           </template>

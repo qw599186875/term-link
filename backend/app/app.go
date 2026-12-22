@@ -70,6 +70,8 @@ type App struct {
 	plugins *pluginx.Manager
 	// pluginWin 插件面板独立窗口(同进程原生多窗口)管理。
 	pluginWin *pluginWindowManager
+	// monitorWin 独立监控窗口(同进程原生多窗口)管理。
+	monitorWin *monitorWindowManager
 	// capabilities 能力包注册表(汇总已授权启用插件声明的能力包, 供 AI 助手发现/预览/执行)。
 	capabilities *capability.Registry
 
@@ -136,6 +138,8 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	)
 	// 独立编辑窗口: 单进程原生多窗口, 共享同一套连接/文本读写与全局设置。
 	a.editorWin = newEditorWindowManager()
+	// 独立监控窗口管理: 与主窗口简版监控条互不干涉。
+	a.monitorWin = newMonitorWindowManager()
 	a.forwards = newNetForwardManager()
 	a.sql = sqlx.NewManager()
 	a.nosql = nosqlx.NewManager()
@@ -197,6 +201,10 @@ func (a *App) ShutdownDataServices() {
 	// 结束仍存活的会话浏览器窗口并停止其本地代理。
 	if a.browser != nil {
 		a.browser.CloseAll()
+	}
+	// 关闭独立监控窗口(窗口内轮询随窗口销毁自然停止)。
+	if a.monitorWin != nil {
+		a.monitorWin.CloseAll()
 	}
 	// 停止全部插件进程(含等待其子进程退出)并关闭插件独立窗口。
 	if a.pluginWin != nil {

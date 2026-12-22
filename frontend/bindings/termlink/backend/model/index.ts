@@ -65,6 +65,7 @@ export {
     MongoInsertResult,
     MongoWriteResult,
     MonitorSnapshot,
+    MonitorWindowInfo,
     MqConnectRequest,
     MqDestination,
     MqDestinationOps,

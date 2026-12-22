@@ -32,6 +32,7 @@ import {
   UpdateSession,
   LocalTermClose, LocalTermResize, LocalTermSpawn, LocalTermWrite,
   PickSaveFile, SaveTextFile,
+  MonitorWindowOpen,
   SshAuthRespond, SshConnect, SshDisconnect, SshElevate, SshOpenShell, SshResize, SshWrite,
   SerialClose, SerialConnect, SerialWrite,
   TelnetClose, TelnetConnect, TelnetWrite,
@@ -46,7 +47,6 @@ import {useHostKeyTrust} from '@/composables/useHostKeyTrust'
 import type {AuthInfoPayload} from '@/types/events'
 import SshSidePanel from '@/components/sidebar/SshSidePanel.vue'
 import MiniMonitorBar from '@/components/monitor/MiniMonitorBar.vue'
-import MonitorDetailDialog from '@/components/monitor/MonitorDetailDialog.vue'
 import HostKeyTrustDialog from '@/components/common/HostKeyTrustDialog.vue'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import ContextMenu from '@/components/common/ContextMenu.vue'
@@ -870,8 +870,6 @@ async function copyStopReason() {
 }
 
 /* ---- 会话监控(仅 SSH 连接可开启, 默认关闭) ---- */
-/** 监控详情弹出窗口(点击底部简版监控条打开; 也可从「工具→远程监控」入口打开选择模式) */
-const detailOpen = ref(false)
 const deployKeyOpen = ref(false)
 const rzszOpen = ref(false)
 /** SSH 代理浏览器启动确认弹窗 */
@@ -889,19 +887,20 @@ function enableMonitor() {
   monitorStore.setVisible(connId, props.active)
 }
 
-/** 关闭监控并收起详情弹窗(断开由 watch 统一停止)。 */
+/** 关闭监控并收起底部简版条(断开由 watch 统一停止)。 */
 function disableMonitor() {
   monitorStore.setEnabled(connId, false)
-  detailOpen.value = false
 }
 
-// 监控被关闭(如底部条关闭/状态重置)时同步收起详情弹窗
-watch(
-  () => monitorOn.value,
-  (on) => {
-    if (!on) detailOpen.value = false
+/** 打开独立监控窗口: 详情采集只在独立窗口进行, 主窗口仅保留底部简版监控条(互不干涉)。 */
+async function openMonitorWindow() {
+  if (!monitorOn.value) enableMonitor()
+  try {
+    await MonitorWindowOpen(connId, groupId, props.pane.title)
+  } catch (e) {
+    message.error('打开监控窗口失败: ' + String(e).slice(0, 400))
   }
-)
+}
 
 watch(
   () => state.value,
@@ -914,9 +913,8 @@ watch(
       monitorStore.openMonitor(connId, groupId)
       monitorStore.setVisible(connId, props.active)
     } else {
-      // 断开/失败: 停止轮询并释放, 收起详情弹窗
+      // 断开/失败: 停止轮询并释放
       monitorStore.stopMonitor(connId)
-      detailOpen.value = false
     }
   }
 )
@@ -1098,10 +1096,10 @@ if (typeof ResizeObserver !== 'undefined') {
           <button
             class="flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] shadow transition"
             :class="monitorOn
-              ? 'border-primary/70 bg-primary/25 text-primary hover:bg-danger/20 hover:text-danger'
+              ? 'border-primary/70 bg-primary/25 text-primary hover:bg-primary/35'
               : 'border-primary/40 bg-primary/15 text-primary hover:bg-primary/25'"
-            :title="monitorOn ? '关闭会话监控' : `开启会话监控(每 ${monitorIntervalSecs}s 采集, 简版条显示在底部)`"
-            @click="monitorOn ? disableMonitor() : enableMonitor()"
+            :title="monitorOn ? `打开独立监控窗口(每 ${monitorIntervalSecs}s 采集)` : `开启监控并打开独立监控窗口(每 ${monitorIntervalSecs}s 采集, 主窗口底部显示简版条)`"
+            @click="openMonitorWindow"
           >
             <Activity :size="11"/> {{ monitorOn ? '监控中' : '监控' }}
           </button>
@@ -1237,17 +1235,14 @@ if (typeof ResizeObserver !== 'undefined') {
       />
     </div>
 
-    <!-- 底部简版监控条(仅 SSH 开启后显示) -->
+    <!-- 底部简版监控条(仅 SSH 开启后显示); 点击详情打开独立监控窗口 -->
     <MiniMonitorBar
       v-if="monitorOn && monitorEntry"
       :conn-id="connId"
       :label="pane.title"
-      @detail="detailOpen = true"
+      @detail="openMonitorWindow"
       @close="disableMonitor"
     />
-
-    <!-- 监控详情弹窗(点击底部简版监控条打开; 也可从「工具→远程监控」入口打开选择模式) -->
-    <MonitorDetailDialog v-model:show="detailOpen" :conn-id="connId" :session-id="groupId" :title="pane.title"/>
 
     <!-- 部署公钥到服务器(检查存在性/确认覆盖) -->
     <DeployKeyDialog

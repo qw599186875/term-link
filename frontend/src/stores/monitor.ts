@@ -67,6 +67,8 @@ export interface MonitorState {
   lastAt: number
   /** 当前激活页签(用于按页懒采集与页签定时器) */
   activeTab: MonitorTab
+  /** 进程页远端过滤词(仅 processes 段生效, 远端先过滤再截断避免漏数据) */
+  processFilter: string
   /** 各页签采集状态(按 tab key 索引) */
   sections: Record<string, SectionMeta>
 }
@@ -90,6 +92,8 @@ export const useMonitorStore = defineStore('monitor', () => {
   // 模块级 timer 表: 非响应式; timers 为 base 轮询, tabTimers 为当前页签按需刷新
   const timers: Record<string, number> = {}
   const tabTimers: Record<string, number> = {}
+  // 按「连接|段」递增的请求序号: 过滤词快速变化时丢弃过期响应, 避免旧结果覆盖新结果
+  const sectionSeq: Record<string, number> = {}
 
   /** 防火墙页查看类型覆盖(connId → '' 自动 / firewalld / ufw / nftables / iptables) */
   const firewallKinds = ref<Record<string, string>>({})
@@ -136,6 +140,7 @@ export const useMonitorStore = defineStore('monitor', () => {
       error: '',
       lastAt: 0,
       activeTab: 'performance',
+      processFilter: '',
       sections: {}
     }) as MonitorState
     states.value[connId] = st
@@ -263,7 +268,7 @@ export const useMonitorStore = defineStore('monitor', () => {
     if (!st || !st.enabled || !st.visible) return
     st.loading = !st.snap
     try {
-      const part = await MonitorSample(st.sessionId, connId, ['base'], false)
+      const part = await MonitorSample(st.sessionId, connId, ['base'], false, '')
       if (part) {
         mergeSection(st, 'base', part)
         record(st, part)
@@ -278,6 +283,18 @@ export const useMonitorStore = defineStore('monitor', () => {
     }
   }
 
+  /** 设置进程页远端过滤词并立即重新采集进程段(输入防抖由 ProcessTable 负责)。 */
+  function setProcessFilter(connId: string, filter: string) {
+    const st = stateOf(connId)
+    if (!st) return
+    const next = (filter || '').trim().slice(0, 64)
+    if (st.processFilter === next) return
+    st.processFilter = next
+    if (st.enabled && st.activeTab === 'process') {
+      void fetchSection(connId, 'process', true)
+    }
+  }
+
   /**
    * 按页签采集(REQ-15): 切到对应页签才请求对应段; 5s 内重复请求用缓存;
    * docker 页由 DockerTable 自行加载, 这里仅记录状态。
@@ -288,15 +305,20 @@ export const useMonitorStore = defineStore('monitor', () => {
     const section = TAB_SECTIONS[tab]
     if (!section) return
     const meta = (st.sections[tab] ||= reactive<SectionMeta>({loading: false, loaded: false, error: '', lastAt: 0})) as SectionMeta
-    if (meta.loading) return
+    // 定时刷新不叠加请求; 过滤词变化/手动刷新(force)允许发起新请求并靠序号丢弃过期响应
+    if (meta.loading && !force) return
     if (!force && meta.loaded && Date.now() - meta.lastAt < SECTION_TTL) return
+    const seqKey = connId + '|' + section
+    const seq = (sectionSeq[seqKey] = (sectionSeq[seqKey] || 0) + 1)
     meta.loading = true
     try {
       // 防火墙页指定了查看类型时走专用接口(自动探测优先 firewalld)
       const fwKind = tab === 'firewall' ? firewallKindOf(connId) : ''
+      const filter = section === 'processes' ? st.processFilter : ''
       const part = fwKind
         ? await MonitorFirewallSample(connId, fwKind)
-        : await MonitorSample(st.sessionId, connId, [section], force)
+        : await MonitorSample(st.sessionId, connId, [section], force, filter)
+      if (sectionSeq[seqKey] !== seq) return
       if (part) {
         mergeSection(st, section, part)
         if (section === 'base') {
@@ -309,9 +331,10 @@ export const useMonitorStore = defineStore('monitor', () => {
       meta.error = ''
       meta.lastAt = Date.now()
     } catch (e) {
+      if (sectionSeq[seqKey] !== seq) return
       meta.error = String(e)
     } finally {
-      meta.loading = false
+      if (sectionSeq[seqKey] === seq) meta.loading = false
     }
   }
 
@@ -383,7 +406,7 @@ export const useMonitorStore = defineStore('monitor', () => {
       const fwKind = tab === 'firewall' ? firewallKindOf(connId) : ''
       if (fwKind) {
         const [basePart, fwPart] = await Promise.all([
-          MonitorSample(st.sessionId, connId, ['base'], true),
+          MonitorSample(st.sessionId, connId, ['base'], true, ''),
           MonitorFirewallSample(connId, fwKind)
         ])
         if (basePart) {
@@ -402,7 +425,8 @@ export const useMonitorStore = defineStore('monitor', () => {
         return
       }
       const sections = section === 'base' ? ['base'] : ['base', section]
-      const part = await MonitorSample(st.sessionId, connId, sections, true)
+      const filter = section === 'processes' ? st.processFilter : ''
+      const part = await MonitorSample(st.sessionId, connId, sections, true, filter)
       if (part) {
         mergeSection(st, 'base', part)
         if (section !== 'base') {
@@ -469,6 +493,7 @@ export const useMonitorStore = defineStore('monitor', () => {
     refreshTab,
     fetchSection,
     setActiveTab,
+    setProcessFilter,
     setIntervalMs,
     stopMonitor,
     tick,

@@ -3,6 +3,7 @@ import {createPinia} from 'pinia'
 import App from './App.vue'
 import DetachedEditorRoot from './components/editor/DetachedEditorRoot.vue'
 import PluginWindowRoot from './components/plugin/PluginWindowRoot.vue'
+import DetachedMonitorRoot from './components/monitor/DetachedMonitorRoot.vue'
 import './styles/index.css'
 import './styles/markdown.css'
 import {installNativeMenuGuard} from './utils/nativeMenuGuard'
@@ -20,8 +21,19 @@ function isPluginWindow(): boolean {
   return new URLSearchParams(window.location.search).get('plugin') === '1'
 }
 
+/** 独立监控窗口通过 URL 参数 monitor=1 区分(同进程多窗口, 窗口名由后端登记上下文)。 */
+function isMonitorWindow(): boolean {
+  return new URLSearchParams(window.location.search).get('monitor') === '1'
+}
+
 function bootstrap() {
-  const root = isEditorWindow() ? DetachedEditorRoot : isPluginWindow() ? PluginWindowRoot : App
+  const root = isEditorWindow()
+    ? DetachedEditorRoot
+    : isPluginWindow()
+      ? PluginWindowRoot
+      : isMonitorWindow()
+        ? DetachedMonitorRoot
+        : App
   const app = createApp(root)
   app.use(createPinia())
   app.mount('#app')

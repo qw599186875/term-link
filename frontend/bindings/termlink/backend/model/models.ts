@@ -3286,6 +3286,42 @@ export class MonitorSnapshot {
 }
 
 /**
+ * MonitorWindowInfo 独立监控窗口上下文(窗口名由后端生成并写入 URL)。
+ */
+export class MonitorWindowInfo {
+    "window": string;
+    "connId": string;
+    "sessionId": string;
+    "title": string;
+
+    /** Creates a new MonitorWindowInfo instance. */
+    constructor($$source: Partial<MonitorWindowInfo> = {}) {
+        if (!("window" in $$source)) {
+            this["window"] = "";
+        }
+        if (!("connId" in $$source)) {
+            this["connId"] = "";
+        }
+        if (!("sessionId" in $$source)) {
+            this["sessionId"] = "";
+        }
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MonitorWindowInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MonitorWindowInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new MonitorWindowInfo($$parsedSource as Partial<MonitorWindowInfo>);
+    }
+}
+
+/**
  * MqConnectRequest 消息队列连接测试草稿请求(SessionID 非空时由后端按会话解析)。
  */
 export class MqConnectRequest {
@@ -4797,6 +4833,12 @@ export class ProcessInfo {
     "elapsed": string;
     "command": string;
 
+    /**
+     * Protected 是否为系统关键进程(禁止终止); ProtectReason 为保护原因。
+     */
+    "protected"?: boolean;
+    "protectReason"?: string;
+
     /** Creates a new ProcessInfo instance. */
     constructor($$source: Partial<ProcessInfo> = {}) {
         if (!("pid" in $$source)) {
@@ -5559,6 +5601,12 @@ export class ServiceInfo {
      * Enabled 开机自启状态(systemctl list-unit-files): enabled/disabled/static/masked/indirect/…
      */
     "enabled": string;
+
+    /**
+     * Protected 是否为关键系统服务(禁止停止/重启/禁用/改配置); ProtectReason 为保护原因。
+     */
+    "protected"?: boolean;
+    "protectReason"?: string;
 
     /** Creates a new ServiceInfo instance. */
     constructor($$source: Partial<ServiceInfo> = {}) {

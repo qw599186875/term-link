@@ -484,6 +484,10 @@ func parseProcesses(out string) []model.ProcessInfo {
 			PID: uint32(pid), PPID: uint32(ppid), Name: comm, User: user, CPU: cpu, Mem: mem,
 			RssKB: rss, VszKB: vsz, State: state, Elapsed: elapsed, Command: cmd,
 		}
+		if reason := ProtectedProcessReason(p.PID, p.PPID, p.Name); reason != "" {
+			p.Protected = true
+			p.ProtectReason = reason
+		}
 		if d, ok := parseElapsed(elapsed); ok {
 			p.StartTime = now.Add(-d).Format("01-02 15:04")
 		}
@@ -570,14 +574,19 @@ func parseServices(out, unitFiles string) []model.ServiceInfo {
 		}
 		name := parseServiceUnitName(f[0])
 		desc := strings.Join(f[4:], " ")
-		list = append(list, model.ServiceInfo{
+		svc := model.ServiceInfo{
 			Name:        name,
 			LoadState:   f[1],
 			ActiveState: f[2],
 			SubState:    f[3],
 			Description: desc,
 			Enabled:     enabledMap[name],
-		})
+		}
+		if reason := ProtectedServiceReason(name); reason != "" {
+			svc.Protected = true
+			svc.ProtectReason = reason
+		}
+		list = append(list, svc)
 	}
 	if list == nil {
 		list = []model.ServiceInfo{}

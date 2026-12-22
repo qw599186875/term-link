@@ -15,6 +15,9 @@ type ProcessInfo struct {
 	StartTime string  `json:"startTime"`
 	Elapsed   string  `json:"elapsed"`
 	Command   string  `json:"command"`
+	// Protected 是否为系统关键进程(禁止终止); ProtectReason 为保护原因。
+	Protected     bool   `json:"protected,omitempty"`
+	ProtectReason string `json:"protectReason,omitempty"`
 }
 
 // ServiceInfo 远端 systemd 服务信息。
@@ -26,6 +29,17 @@ type ServiceInfo struct {
 	Description string `json:"description"`
 	// Enabled 开机自启状态(systemctl list-unit-files): enabled/disabled/static/masked/indirect/…
 	Enabled string `json:"enabled"`
+	// Protected 是否为关键系统服务(禁止停止/重启/禁用/改配置); ProtectReason 为保护原因。
+	Protected     bool   `json:"protected,omitempty"`
+	ProtectReason string `json:"protectReason,omitempty"`
+}
+
+// MonitorWindowInfo 独立监控窗口上下文(窗口名由后端生成并写入 URL)。
+type MonitorWindowInfo struct {
+	Window    string `json:"window"`
+	ConnID    string `json:"connId"`
+	SessionID string `json:"sessionId"`
+	Title     string `json:"title"`
 }
 
 // DiskInfo 远端文件系统(挂载点)使用信息, 供简版监控条/详情展示多分区。

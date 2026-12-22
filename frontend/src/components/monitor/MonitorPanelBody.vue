@@ -202,6 +202,8 @@ function interval(v: number) {
             <div v-if="hidden('processes')" class="py-10 text-center text-xs text-text-dim">该主机不提供进程信息(缺少 ps 命令、/proc 无读取权限或受限容器环境)</div>
             <ProcessTable
               v-else
+              :conn-id="activeConn"
+              :filter="activeState?.processFilter || ''"
               :processes="snap?.processes || []"
               :truncated="!!snap?.processesTruncated"
               :loading="metaOf('process').loading"
@@ -209,6 +211,7 @@ function interval(v: number) {
               :last-at="metaOf('process').lastAt"
               :pins="pinProcs"
               @refresh="refreshTab('process')"
+              @filter-change="(v: string) => monitor.setProcessFilter(activeConn, v)"
               @toggle-pin="(n: string) => togglePin('process', n)"
             />
           </div>
