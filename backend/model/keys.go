@@ -21,6 +21,8 @@ type KeyMeta struct {
 	UpdatedAt   uint64 `json:"updatedAt,omitempty"`
 	// PublicOnly 仅导入公钥(无托管私钥)时为 true。
 	PublicOnly bool `json:"publicOnly,omitempty"`
+	// SortOrder 列表显示顺序(1 起连续递增); 旧数据缺失时为 0, 加载时按原名称展示顺序迁移补齐。
+	SortOrder uint32 `json:"sortOrder,omitempty"`
 }
 
 // KeyImportRequest 导入密钥入参(支持私钥/公钥文本, 口令与注释)。

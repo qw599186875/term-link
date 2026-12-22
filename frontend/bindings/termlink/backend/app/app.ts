@@ -294,6 +294,13 @@ export function CredentialList(): $CancellablePromise<model$0.Credential[]> {
 }
 
 /**
+ * CredentialReorder 按给定 id 顺序重排全局凭据并持久化 sortOrder。
+ */
+export function CredentialReorder(ids: string[]): $CancellablePromise<void> {
+    return $Call.ByID(2238427715, ids);
+}
+
+/**
  * CredentialUpdate 更新凭据(解锁时加密敏感值)。
  */
 export function CredentialUpdate(item: model$0.Credential): $CancellablePromise<void> {
@@ -870,6 +877,13 @@ export function KeyList(): $CancellablePromise<model$0.KeyMeta[]> {
     return $Call.ByID(2979691652).then(($result: any) => {
         return $$createType53($result);
     });
+}
+
+/**
+ * KeyReorder 按给定 id 顺序重排托管密钥并持久化 sortOrder。
+ */
+export function KeyReorder(ids: string[]): $CancellablePromise<void> {
+    return $Call.ByID(1284704719, ids);
 }
 
 /**

@@ -21,6 +21,7 @@ import {
 import {nowISO, uid} from '@/utils/uid'
 import {protocolMeta} from '@/utils/protocol'
 import {dataFamilyOf} from '@/utils/dataProtocols'
+import {effectiveProxyChain} from '@/utils/proxyChain'
 
 type Session = model.SessionConfig
 type Folder = model.SessionFolder
@@ -133,9 +134,10 @@ function leafHoverInfoOf(leaf: LeafLike) {
   ]
   if (s.protocol === 'ssh') {
     rows.push({label: '认证', value: s.authMethod === 'publickey' ? '公钥' : s.authMethod === 'keyboard-interactive' ? '键盘交互' : '密码'})
-    if (s.proxySessionId) {
-      const p = sessionStore.sessionById(s.proxySessionId)
-      rows.push({label: '代理', value: p ? `经 ${p.name}` : '已配置'})
+    const proxyChain = effectiveProxyChain(s)
+    if (proxyChain.length) {
+      // 多级代理按链展示: 经 A → B → C(旧单代理自动视为单元素链)。
+      rows.push({label: '代理', value: `经 ${proxyChain.map((id) => sessionStore.sessionById(id)?.name || id).join(' → ')}`})
     }
   }
   if (dataFamilyOf(s.protocol) === 'sql') {

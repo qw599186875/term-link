@@ -6,6 +6,7 @@ import (
 
 	"termlink/backend/model"
 	"termlink/backend/rdpx"
+	"termlink/backend/sshx"
 )
 
 // --- Sessions ---
@@ -39,6 +40,10 @@ func (a *App) SaveSessions(list []model.SessionConfig) error {
 
 // AddSession 新增会话。
 func (a *App) AddSession(item model.SessionConfig) error {
+	if err := a.validateSessionProxyChain(item); err != nil {
+		slog.Warn("app: 拒绝保存存在冲突的代理链", "sessionID", item.ID, "name", item.Name, "err", err)
+		return err
+	}
 	if err := a.encryptSensitive(&item); err != nil {
 		return err
 	}
@@ -47,10 +52,41 @@ func (a *App) AddSession(item model.SessionConfig) error {
 
 // UpdateSession 更新会话。
 func (a *App) UpdateSession(item model.SessionConfig) error {
+	if err := a.validateSessionProxyChain(item); err != nil {
+		slog.Warn("app: 拒绝保存存在冲突的代理链", "sessionID", item.ID, "name", item.Name, "err", err)
+		return err
+	}
 	if err := a.encryptSensitive(&item); err != nil {
 		return err
 	}
 	return a.store.UpdateSession(item)
+}
+
+// validateSessionProxyChain 保存前校验代理链: 禁止自身/重复项/循环引用。
+// 旧单代理字段 ProxySessionID 自动视为单元素链参与校验, 不破坏旧数据。
+func (a *App) validateSessionProxyChain(item model.SessionConfig) error {
+	if a.store == nil {
+		return nil
+	}
+	chain := item.ProxyChain
+	if len(chain) == 0 && item.ProxySessionID != "" {
+		chain = []string{item.ProxySessionID}
+	}
+	if len(chain) == 0 {
+		return nil
+	}
+	upstream := make(map[string][]string)
+	for _, s := range a.store.Sessions() {
+		if s.ID == item.ID {
+			continue
+		}
+		if len(s.ProxyChain) > 0 {
+			upstream[s.ID] = s.ProxyChain
+		} else if s.ProxySessionID != "" {
+			upstream[s.ID] = []string{s.ProxySessionID}
+		}
+	}
+	return sshx.ValidateProxyChain(item.ID, chain, func(id string) []string { return upstream[id] })
 }
 
 // UpdateSessionQuick 仅保存快速处理面板数据, 不改动凭据等敏感字段。

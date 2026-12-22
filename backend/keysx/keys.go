@@ -10,10 +10,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -57,7 +58,63 @@ func (m *Manager) load() error {
 		return err
 	}
 	// 兼容 "[]" 与对象包装
-	return unmarshalMeta(data, &m.keys)
+	if err := unmarshalMeta(data, &m.keys); err != nil {
+		return err
+	}
+	// 旧 keys.json 无 sortOrder: 按原列表展示顺序(名称升序)补齐连续序号并落盘迁移。
+	if m.normalizeOrderLocked() {
+		if err := m.save(); err != nil {
+			slog.Warn("keysx: 迁移密钥顺序落盘失败", "err", err)
+		} else {
+			slog.Info("keysx: 已迁移密钥顺序", "count", len(m.keys))
+		}
+	}
+	return nil
+}
+
+// normalizeOrderLocked 迁移旧数据并保证顺序连续:
+// 已带 sortOrder 的条目按字段升序在前, 缺失(0)的旧条目按名称升序(原展示顺序)排在其后, 统一写为 1..N。
+func (m *Manager) normalizeOrderLocked() bool {
+	if len(m.keys) == 0 {
+		return false
+	}
+	valid := true
+	for i := range m.keys {
+		if m.keys[i].SortOrder != uint32(i+1) {
+			valid = false
+			break
+		}
+	}
+	if valid {
+		return false
+	}
+	slices.SortStableFunc(m.keys, func(a, b model.KeyMeta) int {
+		switch {
+		case a.SortOrder == 0 && b.SortOrder == 0:
+			return strings.Compare(a.Name, b.Name)
+		case a.SortOrder == 0:
+			return 1
+		case b.SortOrder == 0:
+			return -1
+		default:
+			return int(a.SortOrder) - int(b.SortOrder)
+		}
+	})
+	for i := range m.keys {
+		m.keys[i].SortOrder = uint32(i + 1)
+	}
+	return true
+}
+
+// nextSortOrder 返回追加到末尾时应写入的序号(调用方已持有 m.mu)。
+func (m *Manager) nextSortOrder() uint32 {
+	var max uint32
+	for _, k := range m.keys {
+		if k.SortOrder > max {
+			max = k.SortOrder
+		}
+	}
+	return max + 1
 }
 
 func (m *Manager) save() error {
@@ -68,23 +125,57 @@ func (m *Manager) save() error {
 	return atomicWrite(m.metaFile, data)
 }
 
-// List 返回密钥元数据(过滤密钥文件丢失项)。
+// List 返回密钥元数据(过滤密钥文件丢失项, 按用户排序展示)。
 func (m *Manager) List() []model.KeyMeta {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	valid := m.keys[:0]
+	out := make([]model.KeyMeta, 0, len(m.keys))
 	for _, k := range m.keys {
 		name := k.Filename
 		if k.PublicOnly {
 			name += ".pub"
 		}
 		if _, err := os.Stat(filepath.Join(m.dir, name)); err == nil {
-			valid = append(valid, k)
+			out = append(out, k)
 		}
 	}
-	out := append([]model.KeyMeta(nil), valid...)
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// Reorder 按给定 id 顺序重排密钥并写入连续的 sortOrder(1..N)。
+// 未出现在 ids 中的密钥保持原相对顺序排在末尾; 未知 id 与重复 id 忽略。
+func (m *Manager) Reorder(ids []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	order := make(map[string]int, len(ids))
+	for i, id := range ids {
+		if _, exists := order[id]; !exists {
+			order[id] = i
+		}
+	}
+	slices.SortStableFunc(m.keys, func(a, b model.KeyMeta) int {
+		ia, oka := order[a.ID]
+		ib, okb := order[b.ID]
+		switch {
+		case oka && okb:
+			return ia - ib
+		case oka:
+			return -1
+		case okb:
+			return 1
+		default:
+			return 0
+		}
+	})
+	for i := range m.keys {
+		m.keys[i].SortOrder = uint32(i + 1)
+	}
+	if err := m.save(); err != nil {
+		slog.Error("keysx: 保存密钥顺序失败", "err", err)
+		return err
+	}
+	slog.Info("keysx: 密钥顺序已保存", "count", len(m.keys))
+	return nil
 }
 
 // Generate 生成密钥对并写入。
@@ -161,6 +252,7 @@ func (m *Manager) storeGenerated(req model.KeyGenerateRequest, privPEM, pubKey [
 		Filename:    m.uniqueFilename(req.Name, ".pem"),
 		CreatedAt:   nowUnix(),
 		UpdatedAt:   nowUnix(),
+		SortOrder:   m.nextSortOrder(),
 	}
 	privPath := filepath.Join(m.dir, meta.Filename)
 	if err := os.WriteFile(privPath, privPEM, 0o600); err != nil {
@@ -248,6 +340,7 @@ func (m *Manager) ImportWithOptions(req model.KeyImportRequest) (*model.KeyMeta,
 			Filename:    m.uniqueFilename(req.Name, ".pem"),
 			CreatedAt:   nowUnix(),
 			UpdatedAt:   nowUnix(),
+			SortOrder:   m.nextSortOrder(),
 		}
 		if err := os.WriteFile(filepath.Join(m.dir, meta.Filename), []byte(content+"\n"), 0o600); err != nil {
 			return nil, err
@@ -283,6 +376,7 @@ func (m *Manager) ImportWithOptions(req model.KeyImportRequest) (*model.KeyMeta,
 		CreatedAt:   nowUnix(),
 		UpdatedAt:   nowUnix(),
 		PublicOnly:  true,
+		SortOrder:   m.nextSortOrder(),
 	}
 	// 仅公钥: 保存 .pubonly.pub 文件作为存在性校验
 	if err := os.WriteFile(filepath.Join(m.dir, meta.Filename+".pub"), []byte(line+"\n"), 0o644); err != nil {
@@ -349,6 +443,10 @@ func (m *Manager) Delete(id string) error {
 			_ = os.Remove(filepath.Join(m.dir, k.Filename))
 			_ = os.Remove(filepath.Join(m.dir, k.Filename+".pub"))
 			m.keys = append(m.keys[:i], m.keys[i+1:]...)
+			// 删除后重新编号, 保持 sortOrder 连续。
+			for j := range m.keys {
+				m.keys[j].SortOrder = uint32(j + 1)
+			}
 			return m.save()
 		}
 	}

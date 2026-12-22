@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -91,6 +92,7 @@ func (m *ConnManager) DialBackground(ctx context.Context, req ConnectRequest) (*
 		return nil, fmt.Errorf("SSH 握手失败(%s): %w", addr, err)
 	}
 	_ = raw.SetDeadline(time.Time{})
-	slog.Info("sshx: 建立隧道专用 SSH 连接", "addr", addr, "user", req.Username, "proxySession", req.ProxySessionID)
+	slog.Info("sshx: 建立隧道专用 SSH 连接", "addr", addr, "user", req.Username,
+		"proxyChain", strings.Join(ProxyChainOf(req), " → "))
 	return ssh.NewClient(conn, chans, reqs), nil
 }

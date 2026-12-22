@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import {computed, nextTick, reactive, ref, watch} from 'vue'
 import {NButton, NInput, NRadioButton, NRadioGroup, NSelect, NSwitch, useDialog} from 'naive-ui'
-import {CircleCheck, CircleX, Copy, PlugZap, ShieldCheck} from 'lucide-vue-next'
+import {ArrowDown, ArrowUp, CircleCheck, CircleX, Copy, GripVertical, PlugZap, ShieldCheck, X} from 'lucide-vue-next'
 import {categoryKeyOf, PROTOCOL_CATEGORIES, protocolMeta, protocolsOfCategory} from '@/utils/protocol'
 import {useMessage} from 'naive-ui'
 import {useSessionStore} from '@/stores/session'
@@ -16,6 +16,8 @@ import PropsEditor from './config/PropsEditor.vue'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
 import {sessionPickerData} from '@/utils/sessionPicker'
+import {startPointerDrag, type DropDetail} from '@/utils/pointerDrag'
+import {effectiveProxyChain, validateProxyChain} from '@/utils/proxyChain'
 import {AddSession, ClipboardSetText, MqTestConnection, NosqlTestConnection, SaveFolders, SaveSessions, SqlTestConnection, SshTestConnection, UpdateSession} from '@/bridge'
 import {buildSSHRequest} from '@/utils/sshreq'
 import {buildMqConnectDraft, buildNosqlConnectDraft, buildSqlConnectDraft} from '@/utils/datareq'
@@ -138,12 +140,72 @@ const proxyPickerSelected = computed(() =>
 /** 选择器确认: SSH/SFTP 写多级链并同步末级到 proxySessionId; 其他协议仅单代理。 */
 function onProxyConfirm(ids: string[]) {
   if (proxyMulti.value) {
-    form.proxyChain = [...ids]
-    form.proxySessionId = ids[ids.length - 1] || ''
+    setProxyChain(ids)
   } else {
     form.proxyChain = []
     form.proxySessionId = ids[0] || ''
   }
+}
+
+/** 已选代理链条目(展示序号/名称/地址, 旧单代理自动视为单元素链)。 */
+const proxyChainItems = computed(() =>
+  effectiveProxyChain(form).map((id) => {
+    const s = sessionStore.sessionById(id)
+    return {
+      id,
+      name: s?.name || id,
+      addr: s ? `${s.host || '-'}:${s.port || 22}` : '会话不存在或已删除',
+      missing: !s
+    }
+  })
+)
+
+/** 写入代理链并同步末级到旧字段 proxySessionId。 */
+function setProxyChain(next: string[]) {
+  form.proxyChain = [...next]
+  form.proxySessionId = next[next.length - 1] || ''
+}
+
+/** 移除指定序号的代理。 */
+function removeProxyAt(index: number) {
+  const next = form.proxyChain.length ? [...form.proxyChain] : effectiveProxyChain(form)
+  if (index < 0 || index >= next.length) return
+  next.splice(index, 1)
+  setProxyChain(next)
+}
+
+/** 上移/下移指定序号的代理(delta=-1 上移, +1 下移)。 */
+function moveProxy(index: number, delta: number) {
+  const next = form.proxyChain.length ? [...form.proxyChain] : effectiveProxyChain(form)
+  const target = index + delta
+  if (index < 0 || index >= next.length || target < 0 || target >= next.length) return
+  const [id] = next.splice(index, 1)
+  next.splice(target, 0, id)
+  setProxyChain(next)
+}
+
+/** 开始拖动代理链中的某一级(复用通用指针拖拽)。 */
+function startProxyChainDrag(id: string, ev: PointerEvent) {
+  const name = sessionStore.sessionById(id)?.name || id
+  startPointerDrag(ev, {type: 'proxy-chain', id, label: `代理: ${name}`})
+}
+
+/** 拖拽落点: 按松手位置把代理移到目标条目前/后。 */
+function onProxyChainDrop(targetId: string, ev: Event) {
+  const detail = (ev as CustomEvent<DropDetail>).detail
+  const payload = detail?.payload
+  if (!payload || payload.type !== 'proxy-chain') return
+  const srcId = typeof payload.id === 'string' ? payload.id : ''
+  if (!srcId || srcId === targetId) return
+  const next = effectiveProxyChain(form)
+  const from = next.indexOf(srcId)
+  if (from < 0) return
+  next.splice(from, 1)
+  let to = next.indexOf(targetId)
+  if (to < 0) to = next.length
+  if (detail.position === 'after') to += 1
+  next.splice(Math.max(0, Math.min(to, next.length)), 0, srcId)
+  setProxyChain(next)
 }
 
 interface FormState {
@@ -714,6 +776,12 @@ function validate(): string {
   if (needProxy.value && enabled('keepAlive') && (form.keepAliveInterval < 1 || form.keepAliveInterval > 3600)) {
     return '保活间隔需在 1–3600 秒之间'
   }
+  if (needProxy.value && enabled('proxy')) {
+    // 多级链校验: 禁止自身/重复/循环引用(旧单代理自动视为单元素链)。
+    const chain = effectiveProxyChain(form)
+    const proxyErr = validateProxyChain(props.session?.id || '', chain, sessionStore.sessions)
+    if (proxyErr) return proxyErr
+  }
   if (form.protocol === 'rdp') {
     const o = form.rdp
     if (enabled('rdpDisplay')) {
@@ -1224,11 +1292,55 @@ async function copyTestReport() {
                   type="button"
                   class="h-7 w-6 shrink-0 rounded border border-line text-[12px] text-text-dim hover:text-danger"
                   title="清除代理"
-                  @click="form.proxySessionId = ''; form.proxyChain = []"
+                  @click="setProxyChain([])"
                 >✕</button>
               </div>
               <div v-if="proxyMulti" class="mt-1 text-[10px] text-text-dim">
-                可按「最外层 → 最内层」顺序多选, 组成多级代理链; 其他协议仅支持单代理。
+                可按「最外层 → 最内层」顺序多选, 确认后在下方列表拖动或上移/下移调整; 其他协议仅支持单代理。
+              </div>
+              <!-- 已选代理链: 最外层 → 最内层, 支持拖拽与按钮排序 -->
+              <div v-if="proxyMulti && proxyChainItems.length" class="mt-2 space-y-1">
+                <div class="flex items-center justify-between text-[10px] text-text-dim">
+                  <span>已选代理链（最外层 → 最内层，按住拖动排序）</span>
+                  <span>{{ proxyChainItems.length }} 级</span>
+                </div>
+                <div
+                  v-for="(item, index) in proxyChainItems"
+                  :key="item.id + '-' + index"
+                  class="flex items-center gap-1 rounded border border-line/60 bg-canvas/40 px-1.5 py-1 text-[11px]"
+                  data-tl-drop="proxy-chain"
+                  data-tl-drop-accept="proxy-chain"
+                  data-tl-drop-sort="y"
+                  :title="item.missing ? '代理会话不存在或已删除, 请移除' : `第 ${index + 1} 级: ${item.name} (${item.addr})`"
+                  @pointerdown="startProxyChainDrag(item.id, $event)"
+                  @tl-drop="onProxyChainDrop(item.id, $event)"
+                >
+                  <GripVertical :size="12" class="shrink-0 cursor-grab text-text-dim"/>
+                  <span class="w-4 shrink-0 text-center text-[10px] text-text-dim">{{ index + 1 }}</span>
+                  <span class="min-w-0 flex-1 truncate" :class="item.missing ? 'text-danger' : 'text-text-main'">{{ item.name }}</span>
+                  <span class="hidden shrink-0 text-[10px] text-text-dim sm:inline">{{ item.addr }}</span>
+                  <button
+                    type="button"
+                    class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-line text-text-dim hover:text-text-main disabled:cursor-not-allowed disabled:opacity-30"
+                    title="上移"
+                    :disabled="index === 0"
+                    @click="moveProxy(index, -1)"
+                  ><ArrowUp :size="10"/></button>
+                  <button
+                    type="button"
+                    class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-line text-text-dim hover:text-text-main disabled:cursor-not-allowed disabled:opacity-30"
+                    title="下移"
+                    :disabled="index === proxyChainItems.length - 1"
+                    @click="moveProxy(index, 1)"
+                  ><ArrowDown :size="10"/></button>
+                  <button
+                    type="button"
+                    class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-line text-text-dim hover:text-danger"
+                    title="移除该级代理"
+                    @click="removeProxyAt(index)"
+                  ><X :size="10"/></button>
+                </div>
+                <div class="text-[10px] text-text-dim">连接时使用最内层（最后一级）代理拨号目标；拖动行或点击上移/下移调整顺序。</div>
               </div>
             </PropSwitchRow>
 

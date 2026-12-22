@@ -1,9 +1,10 @@
 <script lang="ts" setup>
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NInput, NModal, NSelect, useDialog, useMessage} from 'naive-ui'
-import {KeyRound, LockKeyhole, Plus, ShieldCheck, Trash2} from 'lucide-vue-next'
+import {GripVertical, KeyRound, LockKeyhole, Plus, ShieldCheck, Trash2} from 'lucide-vue-next'
 import {useCredentialStore} from '@/stores/credential'
 import {model} from '@/bridge/models'
+import {startPointerDrag, type DropDetail} from '@/utils/pointerDrag'
 import {nowISO, uid} from '@/utils/uid'
 
 const props = defineProps<{show: boolean}>()
@@ -126,6 +127,36 @@ function endDrag() {
   window.removeEventListener('mousemove', onDrag)
   window.removeEventListener('mouseup', endDrag)
 }
+
+// ---- 左侧列表拖动排序: 仅调整当前筛选类型内部的相对顺序, 另一类型条目保持原位置 ----
+function startCredDrag(c: model.Credential, ev: PointerEvent) {
+  startPointerDrag(ev, {type: 'credential', id: c.id, label: c.name || '凭据'})
+}
+
+async function onCredDrop(target: model.Credential, ev: Event) {
+  const detail = (ev as CustomEvent<DropDetail>).detail
+  const payload = detail?.payload
+  if (!payload || payload.type !== 'credential') return
+  const srcId = typeof payload.id === 'string' ? payload.id : ''
+  if (!srcId || srcId === target.id) return
+  const visible = filtered.value.map((c) => c.id)
+  const from = visible.indexOf(srcId)
+  if (from < 0) return
+  visible.splice(from, 1)
+  let to = visible.indexOf(target.id)
+  if (to < 0) to = visible.length
+  if (detail.position === 'after') to += 1
+  visible.splice(Math.max(0, Math.min(to, visible.length)), 0, srcId)
+  // 可见类型在完整列表中的槽位按重排结果依次回填, 另一类型条目位置不变
+  const visibleSet = new Set(visible)
+  let vi = 0
+  const fullIds = store.items.map((c) => (visibleSet.has(c.id) ? visible[vi++] : c.id))
+  try {
+    await store.reorder(fullIds)
+  } catch (e) {
+    message.error('保存排序失败: ' + String(e).slice(0, 200))
+  }
+}
 </script>
 
 <template>
@@ -160,21 +191,29 @@ function endDrag() {
 
       <div class="flex min-h-0 flex-1">
         <div class="w-[210px] shrink-0 overflow-y-auto border-r border-line p-1.5">
-          <button
+          <div
             v-for="c in filtered"
             :key="c.id"
-            class="flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs transition-colors"
+            class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-1.5 text-left text-xs transition-colors"
             :class="c.id === selectedId ? 'bg-primary/15 text-primary' : 'text-text-main hover:bg-white/5'"
+            data-tl-drop="credential"
+            data-tl-drop-accept="credential"
+            data-tl-drop-sort="y"
+            title="按住左侧把手拖动排序"
+            @pointerdown="startCredDrag(c, $event)"
             @click="select(c.id)"
+            @tl-drop="onCredDrop(c, $event)"
           >
+            <GripVertical :size="12" class="shrink-0 cursor-grab text-text-dim"/>
             <component :is="c.type === 'privateKey' ? KeyRound : LockKeyhole" :size="12" class="shrink-0 opacity-70"/>
             <span class="min-w-0 flex-1 truncate">{{ c.name || '(未命名)' }}</span>
-            <span
-              class="shrink-0 text-text-dim hover:text-danger"
-              role="button"
+            <button
+              type="button"
+              class="shrink-0 p-0 text-text-dim hover:text-danger"
+              title="删除凭据"
               @click.stop="remove(c.id)"
-            ><Trash2 :size="12"/></span>
-          </button>
+            ><Trash2 :size="12"/></button>
+          </div>
           <div v-if="!filtered.length" class="px-2 py-4 text-center text-[11px] text-text-dim">暂无该类型凭据</div>
         </div>
 

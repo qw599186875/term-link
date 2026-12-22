@@ -238,6 +238,14 @@ func (a *App) KeyDelete(id string) error {
 	return a.keys.Delete(id)
 }
 
+// KeyReorder 按给定 id 顺序重排托管密钥并持久化 sortOrder。
+func (a *App) KeyReorder(ids []string) error {
+	if a.keys == nil {
+		return errNoService
+	}
+	return a.keys.Reorder(ids)
+}
+
 func (a *App) KeyGetPublic(id string) (string, error) {
 	return a.keys.GetPublic(id)
 }

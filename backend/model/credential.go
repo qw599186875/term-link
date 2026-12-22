@@ -16,4 +16,6 @@ type Credential struct {
 	Passphrase string `json:"passphrase,omitempty"`
 	CreatedAt  string `json:"createdAt"`
 	UpdatedAt  string `json:"updatedAt"`
+	// SortOrder 列表显示顺序(1 起连续递增); 旧数据缺失时为 0, 加载时按原数组顺序迁移补齐。
+	SortOrder uint32 `json:"sortOrder,omitempty"`
 }

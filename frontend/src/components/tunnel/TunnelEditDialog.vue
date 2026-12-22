@@ -8,6 +8,7 @@ import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
 import {useSessionStore} from '@/stores/session'
 import {useTunnelStore} from '@/stores/tunnel'
 import {sessionPickerData} from '@/utils/sessionPicker'
+import {effectiveProxyChain} from '@/utils/proxyChain'
 import {uid} from '@/utils/uid'
 import {
   type RuleDraft,
@@ -89,6 +90,14 @@ const sshPicker = reactive({show: false})
 const sshPickerData = computed(() => sessionPickerData({sshOnly: true}))
 const selectedSession = computed(() => session.sessionById(form.sshSessionId))
 const sshSessionName = computed(() => selectedSession.value?.name || '')
+/** 承载会话的代理链展示(多级链按“A → B”, 旧单代理视为单元素链)。 */
+const selectedSessionProxyLabel = computed(() => {
+  const s = selectedSession.value
+  if (!s) return ''
+  return effectiveProxyChain(s)
+    .map((id) => session.sessionById(id)?.name || id)
+    .join(' → ')
+})
 const sshSessionAddr = computed(() => {
   const s = selectedSession.value
   if (!s) return ''
@@ -217,7 +226,7 @@ async function submit() {
           </NButton>
           <div v-if="selectedSession" class="truncate text-[11px] text-text-dim" :title="`${sshSessionName} · ${sshSessionAddr}`">
             服务器：{{ sshSessionAddr }}
-            <span v-if="selectedSession.proxySessionId" class="ml-1 text-warn">（经跳板会话）</span>
+            <span v-if="selectedSessionProxyLabel" class="ml-1 text-warn">（经 {{ selectedSessionProxyLabel }}）</span>
           </div>
           <div v-else-if="form.sshSessionId" class="text-[11px] text-danger">所选会话已不存在，请重新选择</div>
         </div>

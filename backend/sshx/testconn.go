@@ -2,6 +2,7 @@ package sshx
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -20,14 +21,14 @@ func (m *ConnManager) TestConnection(req ConnectRequest) (*model.TestConnReport,
 	addr := net.JoinHostPort(req.Host, strconv.Itoa(req.Port))
 	timeout := reqTimeout(req)
 
-	// 1) TCP 连接(有跳板时经跳板会话拨号)
+	// 1) TCP 连接(有跳板时经最内层跳板会话拨号; 多级链由 resolver 逐级自动连接)
 	start := time.Now()
 	var raw net.Conn
 	var err error
-	if req.ProxySessionID != "" {
-		proxy := m.ClientBySession(req.ProxySessionID)
-		if proxy == nil {
-			rep.Steps = append(rep.Steps, testStep("跳板会话", false, "跳板会话未连接: 请先打开承载跳板的 SSH 会话", time.Since(start)))
+	if proxyID := innermostProxy(req); proxyID != "" {
+		proxy, resolveErr := m.resolveProxyClient(proxyID)
+		if resolveErr != nil {
+			rep.Steps = append(rep.Steps, testStep("跳板会话", false, fmt.Sprintf("代理会话 %s 不可用: %v", proxyID, resolveErr), time.Since(start)))
 			return rep, nil
 		}
 		raw, err = proxy.Dial("tcp", addr)
@@ -35,7 +36,11 @@ func (m *ConnManager) TestConnection(req ConnectRequest) (*model.TestConnReport,
 			rep.Steps = append(rep.Steps, testStep("经跳板连接 "+addr, false, err.Error(), time.Since(start)))
 			return rep, nil
 		}
-		rep.Steps = append(rep.Steps, testStep("经跳板连接 "+addr, true, "已建立 TCP 通道", time.Since(start)))
+		detail := "已建立 TCP 通道"
+		if chain := ProxyChainOf(req); len(chain) > 1 {
+			detail = fmt.Sprintf("经 %d 级代理(%s)已建立 TCP 通道", len(chain), strings.Join(chain, " → "))
+		}
+		rep.Steps = append(rep.Steps, testStep("经跳板连接 "+addr, true, detail, time.Since(start)))
 	} else {
 		raw, err = net.DialTimeout("tcp", addr, timeout)
 		if err != nil {

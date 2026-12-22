@@ -39,6 +39,11 @@ func (a *App) CredentialDelete(id string) error {
 	return a.store.DeleteCredential(id)
 }
 
+// CredentialReorder 按给定 id 顺序重排全局凭据并持久化 sortOrder。
+func (a *App) CredentialReorder(ids []string) error {
+	return a.store.ReorderCredentials(ids)
+}
+
 func (a *App) encryptCredential(c *model.Credential) error {
 	if !a.crypto.IsUnlocked() {
 		return nil

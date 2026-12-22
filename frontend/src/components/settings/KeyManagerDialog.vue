@@ -6,13 +6,14 @@
  */
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSelect, useDialog, useMessage} from 'naive-ui'
-import {Clipboard, Download, Eye, EyeOff, FileUp, KeyRound, Plus, Save, Trash2, Upload, UploadCloud} from 'lucide-vue-next'
+import {Clipboard, Download, Eye, EyeOff, FileUp, GripVertical, KeyRound, Plus, Save, Trash2, Upload, UploadCloud} from 'lucide-vue-next'
 import {
   ClipboardSetText, KeyDelete, KeyDeploy, KeyExportToFile, KeyGenerate, KeyGetPath, KeyGetPrivate,
-  KeyGetPublic, KeyImportFromFile, KeyImportWithOptions, KeyList, KeyUpdateMeta
+  KeyGetPublic, KeyImportFromFile, KeyImportWithOptions, KeyList, KeyReorder, KeyUpdateMeta
 } from '@/bridge'
 import {useUiStore} from '@/stores/ui'
 import {model} from '@/bridge/models'
+import {startPointerDrag, type DropDetail} from '@/utils/pointerDrag'
 
 type KeyMeta = model.KeyMeta
 type Mode = 'detail' | 'generate' | 'import' | 'deploy'
@@ -296,6 +297,36 @@ async function deploy() {
   })
 }
 
+// ---- 左侧列表拖动排序: 乐观更新本地顺序并持久化, 失败后重新加载恢复 ----
+function startKeyDrag(k: KeyMeta, ev: PointerEvent) {
+  startPointerDrag(ev, {type: 'key', id: k.id, label: k.name || '密钥'})
+}
+
+async function onKeyDrop(target: KeyMeta, ev: Event) {
+  const detail = (ev as CustomEvent<DropDetail>).detail
+  const payload = detail?.payload
+  if (!payload || payload.type !== 'key') return
+  const srcId = typeof payload.id === 'string' ? payload.id : ''
+  if (!srcId || srcId === target.id) return
+  const ids = keys.value.map((k) => k.id)
+  const from = ids.indexOf(srcId)
+  if (from < 0) return
+  ids.splice(from, 1)
+  let to = ids.indexOf(target.id)
+  if (to < 0) to = ids.length
+  if (detail.position === 'after') to += 1
+  ids.splice(Math.max(0, Math.min(to, ids.length)), 0, srcId)
+  const byId = new Map(keys.value.map((k) => [k.id, k]))
+  keys.value = ids.map((id) => byId.get(id)).filter((k): k is KeyMeta => Boolean(k))
+  try {
+    await KeyReorder(ids)
+    await reload()
+  } catch (e) {
+    message.error('保存排序失败: ' + String(e).slice(0, 200))
+    await reload()
+  }
+}
+
 function startDrag(e: MouseEvent) {
   drag.active = true
   drag.sx = e.clientX - drag.x
@@ -349,19 +380,25 @@ function endDrag() {
             </n-button>
           </div>
           <div class="min-h-0 flex-1 overflow-y-auto p-1.5">
-            <button
+            <div
               v-for="k in keys"
               :key="k.id"
-              class="mb-0.5 flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs transition-colors"
+              class="mb-0.5 flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-1.5 text-left text-xs transition-colors"
               :class="k.id === selectedId ? 'bg-primary/15 text-primary' : 'text-text-main hover:bg-white/5'"
               :title="k.comment ? `${k.name} — ${k.comment}` : k.name"
+              data-tl-drop="key"
+              data-tl-drop-accept="key"
+              data-tl-drop-sort="y"
+              @pointerdown="startKeyDrag(k, $event)"
               @click="selectKey(k.id)"
+              @tl-drop="onKeyDrop(k, $event)"
             >
+              <GripVertical :size="12" class="shrink-0 cursor-grab text-text-dim"/>
               <KeyRound :size="12" class="shrink-0 opacity-70"/>
               <span class="min-w-0 flex-1 truncate">{{ k.name || '(未命名)' }}</span>
               <span v-if="k.publicOnly" class="shrink-0 rounded border border-line px-0.5 text-[9px] text-text-dim">公</span>
               <span class="shrink-0 text-[10px] text-text-dim">{{ k.keyType }}</span>
-            </button>
+            </div>
             <div v-if="!keys.length && !loading" class="px-2 py-6 text-center text-[11px] text-text-dim">暂无密钥, 可生成或导入</div>
           </div>
         </div>

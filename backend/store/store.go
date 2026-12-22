@@ -201,6 +201,10 @@ func (s *Store) loadAll() {
 	_, _ = s.loadNamed(StarredFile, &s.starred)
 	_, _ = s.loadNamed(TrashFile, &s.trash)
 	_, _ = s.loadNamed(CredentialsFile, &s.credentials)
+	// 旧凭据数据无 sortOrder 时按原数组顺序补充连续序号并落盘迁移。
+	if s.normalizeCredentialOrderLocked() {
+		_ = s.saveNamed(CredentialsFile, s.credentials)
+	}
 	_, _ = s.loadNamed(TunnelsFile, &s.tunnels)
 
 	// servers: 缺失或空数组 -> 预生成默认 9 条。

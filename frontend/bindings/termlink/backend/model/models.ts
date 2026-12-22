@@ -1113,6 +1113,11 @@ export class Credential {
     "createdAt": string;
     "updatedAt": string;
 
+    /**
+     * SortOrder 列表显示顺序(1 起连续递增); 旧数据缺失时为 0, 加载时按原数组顺序迁移补齐。
+     */
+    "sortOrder"?: number;
+
     /** Creates a new Credential instance. */
     constructor($$source: Partial<Credential> = {}) {
         if (!("id" in $$source)) {
@@ -2453,6 +2458,11 @@ export class KeyMeta {
      * PublicOnly 仅导入公钥(无托管私钥)时为 true。
      */
     "publicOnly"?: boolean;
+
+    /**
+     * SortOrder 列表显示顺序(1 起连续递增); 旧数据缺失时为 0, 加载时按原名称展示顺序迁移补齐。
+     */
+    "sortOrder"?: number;
 
     /** Creates a new KeyMeta instance. */
     constructor($$source: Partial<KeyMeta> = {}) {
