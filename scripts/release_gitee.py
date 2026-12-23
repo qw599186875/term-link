@@ -80,6 +80,42 @@ def build_package(version: str) -> None:
     run([wails, "task", "package", f"VERSION={version}"], env=env)
 
 
+def exe_subsystem(path: Path) -> int:
+    """读取 PE 可选头的 Subsystem 字段: 2=Windows GUI, 3=Windows 控制台; 解析失败返回 0。"""
+    try:
+        with path.open("rb") as f:
+            dos = f.read(0x40)
+            if len(dos) < 0x40 or dos[:2] != b"MZ":
+                return 0
+            pe_off = int.from_bytes(dos[0x3C:0x40], "little")
+            f.seek(pe_off)
+            # PE 签名(4) + COFF 文件头(20) + 可选头前 70 字节, Subsystem 位于可选头偏移 68。
+            header = f.read(24 + 70)
+    except OSError:
+        return 0
+    if len(header) < 24 + 70 or header[:4] != b"PE\0\0":
+        return 0
+    return int.from_bytes(header[24 + 68:24 + 70], "little")
+
+
+def assert_windows_gui_exe(path: Path) -> None:
+    """确认待打包的 TermLink.exe 是 Windows GUI 子系统。
+
+    wails3 dev / wails3 build DEV=true 会把 bin/TermLink.exe 覆盖成开发构建产物
+    (不带 -tags production, 也没有 -ldflags "-H windowsgui"), PE 子系统变成 Windows 控制台,
+    直接分发或 --skip-build 打包会多出一个控制台窗口。
+    """
+    sub = exe_subsystem(path)
+    if sub == 2:
+        return
+    sub_name = "Windows 控制台" if sub == 3 else f"未知({sub})"
+    raise SystemExit(
+        f"错误: {path} 的子系统是 {sub_name}({sub})，不是 Windows GUI(2)，打包后会多一个控制台窗口。\n"
+        "原因: 该文件是开发构建产物(wails3 dev / wails3 build DEV=true)，未带 -H windowsgui。\n"
+        "请关闭 wails3 dev 后重新执行正式生产构建再打包: wails3 task windows:package VERSION=<版本号>"
+    )
+
+
 def prepare_artifacts(version: str) -> list[Path]:
     """把构建产物整理为发布命名: 安装包 exe 与便携版 zip。"""
     installer = ROOT / "bin" / "TermLink-amd64-installer.exe"
@@ -87,6 +123,7 @@ def prepare_artifacts(version: str) -> list[Path]:
     for p in (installer, exe):
         if not p.exists():
             raise SystemExit(f"缺少构建产物: {p}")
+    assert_windows_gui_exe(exe)
     rel_dir = ROOT / "bin" / "release"
     rel_dir.mkdir(parents=True, exist_ok=True)
     setup_path = rel_dir / f"TermLink-{version}-win-x64-setup.exe"

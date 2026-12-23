@@ -44,6 +44,9 @@ wails3 task darwin:package  VERSION=0.1.0   # macOS: TermLink.app (需在 macOS 
 wails3 task linux:build     VERSION=0.1.0   # Linux: 可执行文件
 wails3 task linux:create:deb VERSION=0.1.0  # Linux: .deb 包 (需 GTK4 + WebKitGTK 6.0 开发包)
 
+# 注意: wails3 dev 会用开发构建覆盖 bin/TermLink.exe(不带 -H windowsgui, 会多一个控制台窗口),
+# 发布前必须重新执行上面的打包命令, 不要直接分发 bin/ 下的旧 exe(或使用 --skip-build)。
+
 # 版本号同步（发布前, 更新 config.yml / info.json / Info.plist / nfpm.yaml）
 python scripts/bump_version.py 0.1.1
 
