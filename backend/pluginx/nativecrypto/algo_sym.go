@@ -282,22 +282,33 @@ func newGCM(block cipher.Block, ivLen int) (cipher.AEAD, error) {
 	return gcm, nil
 }
 
+// canonicalPaddingValue 将填充方式别名(不区分大小写/首尾空白)映射为目录选项标准值。
+// 兼容外部工具/旧配置常用写法(如 ZeroPadding、NoPadding、ISO7816-4)。
+// 第二个返回值为 false 表示不是已知填充方式。
+func canonicalPaddingValue(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "pkcs7", "pkcs#7", "pkcs7padding", "pkcs7-padding":
+		return "PKCS7", true
+	case "pkcs5", "pkcs#5", "pkcs5padding", "pkcs5-padding":
+		return "PKCS5", true
+	case "zero", "zeropadding", "zero-padding", "zero padding":
+		return "Zero", true
+	case "iso10126", "iso10126padding", "iso10126-padding":
+		return "ISO10126", true
+	case "iso7816", "iso7816-4", "iso7816padding", "iso7816-padding":
+		return "ISO7816", true
+	case "none", "nopadding", "no-padding", "no padding":
+		return "None", true
+	}
+	return "", false
+}
+
 // normalizePadding 规范化填充方式(PKCS7/PKCS5/Zero/ISO10126/ISO7816/None)。
 func normalizePadding(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "pkcs5":
-		return "PKCS5"
-	case "zero", "zeropadding":
-		return "Zero"
-	case "iso10126":
-		return "ISO10126"
-	case "iso7816", "iso7816-4":
-		return "ISO7816"
-	case "none", "nopadding":
-		return "None"
-	default:
-		return "PKCS7"
+	if v, ok := canonicalPaddingValue(raw); ok {
+		return v
 	}
+	return "PKCS7"
 }
 
 // padForMode 按填充方式补齐到分组长度的整数倍(仅 ECB/CBC 使用)。

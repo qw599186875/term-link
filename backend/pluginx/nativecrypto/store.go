@@ -165,6 +165,14 @@ func cleanParams(algorithm string, raw map[string]any) (map[string]any, error) {
 		if !exists || v == nil {
 			continue
 		}
+		// 填充方式兼容 ZeroPadding/NoPadding 等别名, 避免旧配置或外部调用值静默回落到默认 PKCS7。
+		if f.Key == "padding" {
+			if s, ok := v.(string); ok {
+				if canon, ok := canonicalPaddingValue(s); ok {
+					v = canon
+				}
+			}
+		}
 		out[f.Key] = validateFieldValue(f, v, out[f.Key])
 	}
 	return out, nil

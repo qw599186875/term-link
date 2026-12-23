@@ -272,6 +272,44 @@ func TestExtendedPaddingHashAndBase64URL(t *testing.T) {
 	}
 }
 
+// TestSM4CBCZeroPaddingVector 固定 SM4-CBC/ZeroPadding 测试向量:
+// 同一串文本按 UTF-8(32 字节)与按 Hex(16 字节)输入结果不同, 用于避免输入格式语义混淆。
+func TestSM4CBCZeroPaddingVector(t *testing.T) {
+	h := NewHandler()
+	host := newFakeHost()
+	params := map[string]any{
+		"key":       "4A65463855397748464F4D6673303033",
+		"keyFormat": "hex",
+		"iv":        "2092603DC7C046DCA20B61E086161C68",
+		"ivFormat":  "hex",
+		"mode":      "CBC",
+		"padding":   "ZeroPadding",
+	}
+	const (
+		text        = "1864b7c93fb74ebf714831e1b86491df"
+		wantUTF8Hex = "bd00b72c87fd1c02a391706d27e741e1b150f0e5986f96cf36b6275d8bb0eb5e"
+		wantHexHex  = "82bf4f28f13cf67da13152f421df1adf"
+	)
+	// 明文按 UTF-8 文本处理: 32 字节(正好是分组整数倍, ZeroPadding 不再补块)。
+	encText := runCrypto(t, h, host, "encrypt", "sm4", params, text, "utf8", "hex")
+	if encText["output"] != wantUTF8Hex {
+		t.Fatalf("SM4-CBC ZeroPadding(UTF-8 文本输入) 结果不匹配: got %v want %s", encText["output"], wantUTF8Hex)
+	}
+	decText := runCrypto(t, h, host, "decrypt", "sm4", params, wantUTF8Hex, "hex", "utf8")
+	if decText["output"] != text {
+		t.Fatalf("SM4-CBC ZeroPadding(UTF-8 文本输入) 解密不匹配: got %v", decText["output"])
+	}
+	// 明文按 Hex 处理: 解码为 16 字节(1 个分组)。
+	encHex := runCrypto(t, h, host, "encrypt", "sm4", params, text, "hex", "hex")
+	if encHex["output"] != wantHexHex {
+		t.Fatalf("SM4-CBC ZeroPadding(Hex 输入) 结果不匹配: got %v want %s", encHex["output"], wantHexHex)
+	}
+	decHex := runCrypto(t, h, host, "decrypt", "sm4", params, wantHexHex, "hex", "hex")
+	if decHex["output"] != text {
+		t.Fatalf("SM4-CBC ZeroPadding(Hex 输入) 解密不匹配: got %v", decHex["output"])
+	}
+}
+
 func TestSymmetricRoundTrips(t *testing.T) {
 	h := NewHandler()
 	host := newFakeHost()

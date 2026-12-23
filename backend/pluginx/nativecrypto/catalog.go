@@ -67,7 +67,7 @@ func symModeField() Field {
 
 func paddingField() Field {
 	return selectField("padding", "填充方式", "PKCS7", opts(
-		"PKCS7", "PKCS7", "PKCS5", "PKCS5", "Zero 零填充", "Zero",
+		"PKCS7", "PKCS7", "PKCS5", "PKCS5", "ZeroPadding（零填充）", "Zero",
 		"ISO10126", "ISO10126", "ISO7816", "ISO7816", "None 不填充", "None",
 	)).withWhen("mode", []string{"CBC", "ECB"}, nil)
 }
