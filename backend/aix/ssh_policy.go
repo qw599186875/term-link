@@ -44,6 +44,77 @@ func ClassifySSHCommand(command string) (level, reason string) {
 	return classifySSHCommand(command, 0)
 }
 
+// 命令决策动作。
+const (
+	// SSHDecisionAuto 直接自动执行。
+	SSHDecisionAuto = "auto"
+	// SSHDecisionConfirm 暂停并等待用户二次确认。
+	SSHDecisionConfirm = "confirm"
+	// SSHDecisionScript 不执行, 转为脚本卡片由用户自行决定。
+	SSHDecisionScript = "script"
+	// SSHDecisionDeny 强制拒绝, 不执行。
+	SSHDecisionDeny = "deny"
+)
+
+// SSHCommandDecision 统一权限决策结果。
+type SSHCommandDecision struct {
+	Risk     string // normal | write | destructive | deny
+	Reason   string
+	Action   string // auto | confirm | script | deny
+	ReadOnly bool
+}
+
+// DecideSSHCommand 按当前模式对一条 shell 命令做唯一决策(fail-safe):
+//   - 建议模式: 只读自动执行; 写/危险操作转脚本卡片; 硬性禁止直接拒绝。
+//   - 标准模式: 只读自动执行; 其余(含无法识别为只读的命令)与危险操作一律确认; 硬性禁止拒绝。
+//   - 全权限模式: 除硬性禁止需逐条确认外全部自动执行。
+//
+// 三种模式共用此函数, 避免判断逻辑分散。
+func DecideSSHCommand(mode, command string) SSHCommandDecision {
+	level, reason := ClassifySSHCommand(command)
+	readOnly := level == model.AISshRiskNormal && IsSSHReadOnlyCommand(command)
+	risk := level
+	if level == model.AISshRiskNormal && !readOnly {
+		risk = model.AISshRiskWrite
+	}
+	d := SSHCommandDecision{Risk: risk, Reason: reason, ReadOnly: readOnly}
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case model.AISshModeFull:
+		if level == model.AISshRiskDeny {
+			d.Action = SSHDecisionConfirm
+			if d.Reason == "" {
+				d.Reason = "命中硬性禁止清单"
+			}
+			return d
+		}
+		d.Action = SSHDecisionAuto
+		return d
+	case model.AISshModeStandard:
+		switch {
+		case level == model.AISshRiskDeny:
+			d.Action = SSHDecisionDeny
+		case readOnly:
+			d.Action = SSHDecisionAuto
+		default:
+			d.Action = SSHDecisionConfirm
+			if d.Reason == "" {
+				d.Reason = "该命令会改变服务器状态，执行前需二次确认"
+			}
+		}
+		return d
+	default: // 建议模式(及未知模式按最保守的建议模式处理)
+		switch {
+		case level == model.AISshRiskDeny:
+			d.Action = SSHDecisionDeny
+		case readOnly:
+			d.Action = SSHDecisionAuto
+		default:
+			d.Action = SSHDecisionScript
+		}
+		return d
+	}
+}
+
 // classifySSHCommand 递归判定(处理 sh -c 嵌套命令, 最多两层)。
 func classifySSHCommand(command string, depth int) (string, string) {
 	raw := strings.TrimSpace(command)

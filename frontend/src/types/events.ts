@@ -28,7 +28,8 @@ export const EVT = {
   vncBell: 'vnc-bell',
   pluginStatus: 'plugin-status',
   updateProgress: 'update-progress',
-  xshellOpen: 'xshell-open'
+  xshellOpen: 'xshell-open',
+  aiSshStream: 'ai-ssh-stream'
 } as const
 
 export interface AuthPromptItem {
@@ -252,4 +253,41 @@ export interface UpdateProgressPayload {
   total: number
   /** 0-100, 总大小未知时为 0。 */
   percent: number
+}
+
+/** SSH AI 助手流式过程事件(与后端 model.AISshStreamPayload 对应)。 */
+export interface AISshStreamPayload {
+  sessionKey: string
+  taskId?: string
+  runId?: string
+  seq: number
+  round?: number
+  kind: 'round_start' | 'text_delta' | 'step_upsert' | 'pending' | string
+  channel?: 'answer' | 'reasoning' | 'progress' | string
+  delta?: string
+  step?: {
+    id?: string
+    kind?: string
+    skillId?: string
+    pluginId?: string
+    pluginName?: string
+    toolName?: string
+    capabilityId?: string
+    capabilityName?: string
+    preview?: boolean
+    command: string
+    risk?: string
+    readOnly?: boolean
+    status: string
+    output?: string
+    error?: string
+    durationMs?: number
+  }
+  pending?: {
+    kind?: string
+    command: string
+    reason?: string
+    risk?: string
+    mode?: string
+  }
 }

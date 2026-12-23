@@ -3,7 +3,11 @@
  * 每个 SSH 会话可维护多个独立任务: 各自保存消息记录、模式、Provider/模型与终端上下文开关。
  * 数据按会话配置 ID 隔离存入 localStorage; 保存前裁剪过长内容与数量, 避免超出浏览器配额。
  */
-export type SshAiMode = 'suggest' | 'standard'
+export type SshAiMode = 'suggest' | 'standard' | 'full'
+
+function normalizeMode(v: unknown): SshAiMode {
+  return v === 'standard' || v === 'full' ? v : 'suggest'
+}
 
 /** 待用户确认执行的命令卡片(写操作 / 危险操作 / 强制拒绝)。 */
 export interface SshAiCommand {
@@ -15,6 +19,8 @@ export interface SshAiCommand {
 
 /** 自动执行的命令步骤(建议模式只读查询 / 标准模式全部执行 / 技能加载步骤 / 插件 AI 工具调用 / 能力包调用)。 */
 export interface SshAiStep {
+  /** 步骤唯一标识(流式事件用于原位上更新) */
+  id?: string
   /** exec(shell 命令, 默认) | skill(加载技能步骤, command 为技能名称) | plugin(插件 AI 工具, command 为工具标题) | capability(能力包发现/预览/执行, command 为能力名称) */
   kind?: string
   /** 技能步骤对应的技能 ID */
@@ -44,6 +50,8 @@ export interface SshAiMsg {
   id: number
   role: 'user' | 'assistant'
   content: string
+  /** 推理/中间过程文本(折叠展示, 与最终回答分开) */
+  process?: string
   /** 用户消息显式选择的技能名称(仅用于气泡展示) */
   skill?: string
   commands?: SshAiCommand[]
@@ -100,7 +108,7 @@ export function newSshAiTask(defaults: Partial<Pick<SshAiTask, 'mode' | 'provide
     createdAt: now,
     updatedAt: now,
     messages: [],
-    mode: defaults.mode === 'standard' ? 'standard' : 'suggest',
+    mode: normalizeMode(defaults.mode),
     providerId: defaults.providerId || '',
     model: defaults.model || '',
     includeContext: defaults.includeContext !== false
@@ -147,6 +155,7 @@ function normalizeMsg(raw: unknown, fallbackId: number): SshAiMsg | null {
     msg.steps = r.steps
       .filter((s): s is Record<string, unknown> => !!s && typeof s === 'object')
       .map((s) => ({
+        id: typeof s.id === 'string' ? s.id : '',
         kind: typeof s.kind === 'string' ? s.kind : '',
         skillId: typeof s.skillId === 'string' ? s.skillId : '',
         pluginId: typeof s.pluginId === 'string' ? s.pluginId : '',
@@ -165,6 +174,7 @@ function normalizeMsg(raw: unknown, fallbackId: number): SshAiMsg | null {
       }))
   }
   if (r.cancelled) msg.cancelled = true
+  if (typeof r.process === 'string' && r.process) msg.process = r.process
   if (typeof r.skill === 'string' && r.skill) msg.skill = r.skill
   if (typeof r.providerName === 'string') msg.providerName = r.providerName
   if (typeof r.model === 'string') msg.model = r.model
@@ -189,7 +199,7 @@ function normalizeTask(raw: unknown): SshAiTask | null {
     createdAt: typeof r.createdAt === 'number' ? r.createdAt : now,
     updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : now,
     messages,
-    mode: r.mode === 'standard' ? 'standard' : 'suggest',
+    mode: normalizeMode(r.mode),
     providerId: typeof r.providerId === 'string' ? r.providerId : '',
     model: typeof r.model === 'string' ? r.model : '',
     includeContext: r.includeContext !== false
@@ -213,6 +223,7 @@ function taskForPersist(t: SshAiTask): SshAiTask {
     }
     if (m.steps?.length) {
       out.steps = m.steps.slice(-PERSIST_STEP_LIMIT).map((s) => ({
+        id: s.id || '',
         kind: s.kind || '',
         skillId: s.skillId || '',
         pluginId: s.pluginId || '',
@@ -231,6 +242,7 @@ function taskForPersist(t: SshAiTask): SshAiTask {
       }))
     }
     if (m.cancelled) out.cancelled = true
+    if (m.process) out.process = clipText(m.process, PERSIST_CONTENT_LIMIT)
     if (m.skill) out.skill = m.skill
     if (m.providerName) out.providerName = m.providerName
     if (m.model) out.model = m.model
@@ -240,6 +252,11 @@ function taskForPersist(t: SshAiTask): SshAiTask {
     ...t,
     messages
   }
+}
+
+/** 把后端返回的任务(JSON)规范化为前端任务对象, 供任务加载/迁移共用。 */
+export function hydrateSshAiTask(raw: unknown): SshAiTask | null {
+  return normalizeTask(raw)
 }
 
 /** 从 localStorage 载入某会话的任务列表(无数据或损坏时返回空数组)。 */
@@ -289,6 +306,16 @@ export function saveSshAiTasks(scope: string, tasks: SshAiTask[]): void {
     localStorage.setItem(key, JSON.stringify(light))
   } catch {
     /* localStorage 不可用或配额仍不足: 放弃持久化, 不影响当前会话使用 */
+  }
+}
+
+/** 清除旧版 localStorage 中某会话的任务与激活记录(迁移到后端成功后调用)。 */
+export function clearSshAiLegacy(scope: string): void {
+  try {
+    localStorage.removeItem(storageKey(TASK_STORAGE_PREFIX, scope))
+    localStorage.removeItem(storageKey(ACTIVE_STORAGE_PREFIX, scope))
+  } catch {
+    /* 忽略清理失败 */
   }
 }
 

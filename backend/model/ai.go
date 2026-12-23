@@ -125,9 +125,11 @@ const (
 	// AISshModeSuggest 建议模式(默认): AI 可自动执行只读查询命令并读取输出;
 	// 写操作(增删改文件、改权限、启停服务等)只生成脚本, 由用户决定是否执行。
 	AISshModeSuggest = "suggest"
-	// AISshModeStandard 标准模式: AI 可通过 ssh_exec 工具直接在当前 SSH 连接上执行命令(含写操作);
-	// 危险命令需二次确认, 强制拒绝类命令直接拒绝。
+	// AISshModeStandard 标准模式: 只读命令直接执行; 写/敏感操作与危险命令需二次确认;
+	// 强制拒绝类命令直接拒绝。
 	AISshModeStandard = "standard"
+	// AISshModeFull 全权限模式: 除硬性禁止清单外全部直接执行; 硬性禁止清单需逐条确认后仅放行本次。
+	AISshModeFull = "full"
 )
 
 // SSH 命令风险等级。
@@ -146,6 +148,7 @@ const (
 	AISshStepRejected = "rejected"      // 用户拒绝执行
 	AISshStepBlocked  = "blocked"       // 参数无效等原因未执行
 	AISshStepNeedsOK  = "needs_confirm" // 需要用户确认(仅出现在 Pending, 不会作为步骤返回)
+	AISshStepRunning  = "running"       // 正在执行(仅流式事件中出现)
 )
 
 // AISshCommand 从模型回复/工具调用中整理出的一条待用户确认执行的命令(写操作或危险操作)。
@@ -174,6 +177,8 @@ type AISkillInfo struct {
 
 // AISshStep 执行的一步命令及其结果(建议模式的只读查询 / 标准模式的执行步骤 / 技能加载步骤 / 插件工具调用 / 能力包调用)。
 type AISshStep struct {
+	// ID 步骤唯一标识(流式事件用于原位上更新, 同一步骤 running -> done/failed 使用相同 ID)。
+	ID string `json:"id,omitempty"`
 	// Kind 步骤类型: exec(默认, shell 命令) | skill(加载技能, Command 为技能名称, SkillID 为技能 ID)
 	// | plugin(调用插件 AI 工具, Command 为工具标题, PluginID/PluginName/ToolName 为来源信息)
 	// | capability(能力包发现/预览/执行, Command 为能力名称, CapabilityID/CapabilityName 为能力信息)。
@@ -200,6 +205,10 @@ type AISshPending struct {
 	Kind    string `json:"kind,omitempty"`
 	Command string `json:"command"`
 	Reason  string `json:"reason,omitempty"`
+	// Risk 触发确认的风险等级(deny 表示全权限模式下命中硬性禁止清单)。
+	Risk string `json:"risk,omitempty"`
+	// Mode 发起确认时的权限模式(suggest | standard | full)。
+	Mode string `json:"mode,omitempty"`
 }
 
 // AISshRequest SSH AI 助手请求(建议模式 / 标准模式通用)。
@@ -209,8 +218,11 @@ type AISshRequest struct {
 	SessionID  string `json:"sessionId,omitempty"` // 会话配置 ID(取名称/主机/用户作为提示词上下文)
 	ProviderID string `json:"providerId,omitempty"`
 	Model      string `json:"model,omitempty"` // 临时指定模型(空则用 Provider 默认模型)
-	Mode       string `json:"mode"`            // suggest(默认) | standard
-	Prompt     string `json:"prompt"`
+	// Mode suggest(默认) | standard | full
+	Mode   string `json:"mode"`
+	Prompt string `json:"prompt"`
+	// RunID 前端生成的单次运行标识, 用于流式事件与最终结果对应; 为空时后端自动生成。
+	RunID string `json:"runId,omitempty"`
 	// Context 终端最近输出(仅在 IncludeContext 为 true 时由前端附带)。
 	Context        string `json:"context,omitempty"`
 	IncludeContext bool   `json:"includeContext,omitempty"`
@@ -222,7 +234,9 @@ type AISshRequest struct {
 
 // AISshResult SSH AI 助手返回。
 type AISshResult struct {
-	SessionKey   string         `json:"sessionKey"`
+	SessionKey string `json:"sessionKey"`
+	// RunID 当前运行标识(供前端校准流式事件; 与请求中的 RunID 一致)。
+	RunID        string         `json:"runId,omitempty"`
 	Mode         string         `json:"mode"`
 	Content      string         `json:"content"`             // 模型文本回复
 	Commands     []AISshCommand `json:"commands,omitempty"`  // 建议模式: 需用户确认执行的写操作脚本
@@ -237,5 +251,95 @@ type AISshResult struct {
 // AISshConfirmRequest 危险命令确认请求。
 type AISshConfirmRequest struct {
 	SessionKey string `json:"sessionKey"`
-	Approve    bool   `json:"approve"` // true 允许执行, false 拒绝
+	// SessionID SSH 会话配置 ID(用于定位该会话的落盘对话, 保持隔离)。
+	SessionID string `json:"sessionId,omitempty"`
+	Approve   bool   `json:"approve"` // true 允许执行, false 拒绝
+	RunID     string `json:"runId,omitempty"`
 }
+
+// AISshTaskMessage 一条持久化的展示消息(与前端 SshAiMsg 对应)。
+type AISshTaskMessage struct {
+	ID        int64          `json:"id"`
+	Role      string         `json:"role"` // user | assistant
+	Content   string         `json:"content"`
+	Skill     string         `json:"skill,omitempty"`
+	Commands  []AISshCommand `json:"commands,omitempty"`
+	Steps     []AISshStep    `json:"steps,omitempty"`
+	Cancelled bool           `json:"cancelled,omitempty"`
+	// Process 推理/过程文本(折叠展示; 与最终回答分开)。
+	Process      string `json:"process,omitempty"`
+	ProviderName string `json:"providerName,omitempty"`
+	Model        string `json:"model,omitempty"`
+}
+
+// AISshTask 一个独立的 AI 对话任务(按 SSH 会话配置隔离)。
+type AISshTask struct {
+	ID             string             `json:"id"`
+	Title          string             `json:"title"`
+	CreatedAt      int64              `json:"createdAt"`
+	UpdatedAt      int64              `json:"updatedAt"`
+	Messages       []AISshTaskMessage `json:"messages"`
+	Mode           string             `json:"mode"`
+	ProviderID     string             `json:"providerId,omitempty"`
+	Model          string             `json:"model,omitempty"`
+	IncludeContext bool               `json:"includeContext"`
+}
+
+// AISshTaskSummary 任务列表摘要(不包含消息正文)。
+type AISshTaskSummary struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	CreatedAt    int64  `json:"createdAt"`
+	UpdatedAt    int64  `json:"updatedAt"`
+	Mode         string `json:"mode"`
+	MessageCount int    `json:"messageCount"`
+}
+
+// AISshTaskListResult 当前会话的任务列表与激活任务。
+type AISshTaskListResult struct {
+	Tasks    []AISshTaskSummary `json:"tasks"`
+	ActiveID string             `json:"activeId,omitempty"`
+}
+
+// AISshTaskCreateRequest 新建任务参数。
+type AISshTaskCreateRequest struct {
+	Title          string `json:"title,omitempty"`
+	Mode           string `json:"mode,omitempty"`
+	ProviderID     string `json:"providerId,omitempty"`
+	Model          string `json:"model,omitempty"`
+	IncludeContext bool   `json:"includeContext"`
+}
+
+// AISshTaskImportRequest 旧版浏览器数据一次性导入请求。
+type AISshTaskImportRequest struct {
+	SessionID string      `json:"sessionId"`
+	Tasks     []AISshTask `json:"tasks"`
+}
+
+// AISshStreamPayload 流式过程事件负载(事件名 ai-ssh-stream)。
+// Kind: round_start(新一轮模型输出) | text_delta(文本增量) |
+//
+//	step_upsert(步骤新增/原位上更新) | pending(进入确认节点)。
+type AISshStreamPayload struct {
+	SessionKey string `json:"sessionKey"`
+	TaskID     string `json:"taskId,omitempty"`
+	RunID      string `json:"runId,omitempty"`
+	Seq        int64  `json:"seq"`
+	Round      int    `json:"round,omitempty"`
+	Kind       string `json:"kind"`
+	// Channel 文本通道: answer(最终回答候选) | reasoning(推理/中间过程) | progress(本地 Agent 过程进度)。
+	Channel string `json:"channel,omitempty"`
+	Delta   string `json:"delta,omitempty"`
+	// Step 步骤事件携带的步骤(执行中 Status=running, 完成后同 ID 更新)。
+	Step *AISshStep `json:"step,omitempty"`
+	// Pending 进入确认节点时携带待确认信息。
+	Pending *AISshPending `json:"pending,omitempty"`
+}
+
+// 流式事件类型常量。
+const (
+	AISshStreamRoundStart = "round_start"
+	AISshStreamTextDelta  = "text_delta"
+	AISshStreamStepUpsert = "step_upsert"
+	AISshStreamPending    = "pending"
+)

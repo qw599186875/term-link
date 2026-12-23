@@ -371,6 +371,17 @@ func templateUsesPlaceholder(tpl []string, ph string) bool {
 // Chat 实现 ChatClient 接口: 以无头单次模式调用本地 Agent CLI。
 // 带工具时按 JSON 协议解析 tool_calls(不解析成功则按普通文本返回); 不带工具时直接返回stdout文本。
 func (c *CLIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error) {
+	return c.chat(ctx, req, nil)
+}
+
+// ChatStream 实现 StreamingChatClient: CLI 无头模式无法逐 token, 运行中把 stdout 作为过程进度节流推送,
+// 结束后仍按原有协议解析, 把最终结果作为 content 增量补发。协议 JSON 不会出现在过程文本中。
+func (c *CLIClient) ChatStream(ctx context.Context, req ChatRequest, sink StreamSink) (*ChatResponse, error) {
+	return c.chat(ctx, req, sink)
+}
+
+// chat 执行一次 CLI 无头调用; sink 非空时推送过程进度与最终文本。
+func (c *CLIClient) chat(ctx context.Context, req ChatRequest, sink StreamSink) (*ChatResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -446,10 +457,19 @@ func (c *CLIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, e
 		cmd.Stdin = strings.NewReader(prompt)
 	}
 	var outBuf, errBuf bytes.Buffer
-	cmd.Stdout = &limitedBuffer{buf: &outBuf, limit: cliMaxStdoutBytes}
+	stdoutWriter := &limitedBuffer{buf: &outBuf, limit: cliMaxStdoutBytes}
+	var progress *cliProgressWriter
+	if sink != nil {
+		progress = &cliProgressWriter{sink: sink}
+		stdoutWriter.onWrite = func(p []byte) { _, _ = progress.Write(p) }
+	}
+	cmd.Stdout = stdoutWriter
 	cmd.Stderr = &limitedBuffer{buf: &errBuf, limit: cliMaxStderrBytes}
 
 	runErr := runCLIProcess(ctx, cmd)
+	if progress != nil {
+		progress.Flush()
+	}
 	stdout := cleanCLIOutput(outBuf.String())
 	stderr := cleanCLIOutput(errBuf.String())
 	if runErr != nil {
@@ -484,10 +504,16 @@ func (c *CLIClient) Chat(ctx context.Context, req ChatRequest) (*ChatResponse, e
 				calls[i].Type = "function"
 			}
 			resp.ToolCalls = calls
+			if sink != nil && content != "" {
+				sink(StreamEvent{Kind: StreamKindContent, Delta: content})
+			}
 			return resp, nil
 		}
 	}
 	resp.Content = stdout
+	if sink != nil && stdout != "" {
+		sink(StreamEvent{Kind: StreamKindContent, Delta: stdout})
+	}
 	return resp, nil
 }
 
@@ -651,17 +677,70 @@ func normalizeCLIArguments(raw json.RawMessage) string {
 type limitedBuffer struct {
 	buf   *bytes.Buffer
 	limit int
+	// onWrite 可选增量回调(收到实际写入的字节, 用于流式过程进度)。
+	onWrite func([]byte)
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
+	written := p
 	if room := b.limit - b.buf.Len(); room > 0 {
 		if len(p) <= room {
 			b.buf.Write(p)
 		} else {
 			b.buf.Write(p[:room])
+			written = p[:room]
 		}
+	} else {
+		written = nil
+	}
+	if b.onWrite != nil && len(written) > 0 {
+		b.onWrite(written)
 	}
 	return len(p), nil
+}
+
+// cliProgressWriter 把本地 Agent 的 stdout 节流后作为过程进度推送。
+// 输出以 { / ` / [ 开头时视为工具协议 JSON, 不展示原文(避免过程区出现大段 JSON)。
+type cliProgressWriter struct {
+	sink       StreamSink
+	decided    bool
+	suppressed bool
+	pending    strings.Builder
+	lastEmit   time.Time
+}
+
+func (w *cliProgressWriter) Write(p []byte) (int, error) {
+	if !w.decided {
+		trimmed := strings.TrimLeft(string(p), " \t\r\n")
+		if trimmed != "" {
+			w.decided = true
+			switch trimmed[0] {
+			case '{', '[', '`':
+				w.suppressed = true
+			}
+		}
+	}
+	if w.suppressed {
+		return len(p), nil
+	}
+	w.pending.WriteString(stripANSI(string(p)))
+	if time.Since(w.lastEmit) >= 80*time.Millisecond {
+		w.Flush()
+	}
+	return len(p), nil
+}
+
+// Flush 把累积的进度文本作为一个事件发出。
+func (w *cliProgressWriter) Flush() {
+	if w.pending.Len() == 0 {
+		return
+	}
+	text := w.pending.String()
+	w.pending.Reset()
+	w.lastEmit = time.Now()
+	if w.sink != nil && text != "" {
+		w.sink(StreamEvent{Kind: "progress", Delta: text})
+	}
 }
 
 var cliANSIPattern = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[@-Z\\-_]`)

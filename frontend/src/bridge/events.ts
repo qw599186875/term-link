@@ -1,6 +1,7 @@
 import {Events} from '@wailsio/runtime'
 import {EVT} from '@/types/events'
 import type {
+  AISshStreamPayload,
   AuthInfoPayload,
   DockerStreamDataPayload,
   DockerStreamExitPayload,
@@ -22,7 +23,6 @@ import type {
   VncFramePayload,
   VncStatusPayload
 } from '@/types/events'
-
 export {EVT}
 
 type Unsub = () => void
@@ -72,3 +72,5 @@ export const onUpdateProgress = (cb: (p: UpdateProgressPayload) => void) =>
   on(EVT.updateProgress, cb)
 /** 收到 .xsh 临时会话入队通知(无负载, 收到后调用 XshellTakeLaunches 取走)。 */
 export const onXshellOpen = (cb: () => void) => on<unknown>(EVT.xshellOpen, () => cb())
+/** SSH AI 助手流式过程事件(文本增量/步骤更新/进入确认节点)。 */
+export const onAISshStream = (cb: (p: AISshStreamPayload) => void) => on(EVT.aiSshStream, cb)

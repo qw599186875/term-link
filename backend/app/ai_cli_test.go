@@ -272,7 +272,7 @@ func TestAISshChatSuggestModeWithCLIProvider(t *testing.T) {
 	// 标准模式未连接: 应报“需要已连接的 SSH 会话”, 而不是“未配置默认模型”。
 	if _, err := a.AISshChat(model.AISshRequest{
 		SessionKey: "cli-sess-2", ProviderID: saved.ID, Mode: model.AISshModeStandard, Prompt: "hi", ConnID: "",
-	}); err == nil || !strings.Contains(err.Error(), "标准模式需要已连接的 SSH 会话") {
+	}); err == nil || !strings.Contains(err.Error(), "标准/全权限模式需要已连接的 SSH 会话") {
 		t.Errorf("标准模式未连接应报连接错误: %v", err)
 	}
 }

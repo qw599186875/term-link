@@ -3,12 +3,14 @@
  * SSH 会话 AI 助手面板(右侧栏 AI tab)。
  *
  * 布局参考 CodeBuddy: 上方任务栏(多任务管理) + 中间消息流 + 底部输入卡片(下方切换模式与模型)。
- * 两种模式(切换模式/模型均保留当前任务的多轮对话，不清空):
+ * 三种模式(切换模式/模型均保留当前任务的多轮对话，不清空):
  *  - 建议模式(默认): AI 自动执行只读查询命令(步骤标注「只读」)并读取输出;
  *    写操作/危险操作不自动执行, 生成脚本卡片由用户决定复制、填入终端或确认执行; deny 规则强制拒绝。
- *  - 标准模式: AI 直接执行命令(含写操作); 危险命令弹窗二次确认, deny 规则直接拒绝。
+ *  - 标准模式: 只读直接执行; 写操作/高危命令弹窗二次确认; deny 规则直接拒绝。
+ *  - 全权限模式: 除硬性禁止清单外全部直接执行; 硬性禁止清单逐条确认后仅放行本次。
  * 多任务: 每个任务各自保存消息、模式、模型与上下文开关, 支持新建/切换/重命名/删除/清空;
- *    任务数据按会话持久化到 localStorage, 后端上下文以「窗格Key#任务ID」隔离。
+ *    任务数据按 SSH 会话配置落盘到后端数据目录, 后端模型上下文同样按任务持久化;
+ *    前端订阅 ai-ssh-stream 实时展示文本增量与步骤状态。
  * 终端最近输出由 TerminalView 经 getTerminalContext 提供, 仅在勾选「附带终端输出」时附带(不可信上下文)。
  */
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
@@ -20,15 +22,19 @@ import {
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import ConfirmDialog from '@/components/data/common/ConfirmDialog.vue'
 import {
-  AIProviderList, AISkillsList, AISshCancel, AISshChat, AISshConfirm, AISshReset, ClipboardSetText
+  AIProviderList, AISkillsList, AISshCancel, AISshChat, AISshConfirm, AISshReset,
+  AISshTaskCreate, AISshTaskDelete, AISshTaskImport, AISshTaskList, AISshTaskLoad,
+  AISshTaskResetConversation, AISshTaskSave, AISshTaskSetActive,
+  ClipboardSetText, onAISshStream
 } from '@/bridge'
+import type {AISshStreamPayload} from '@/types/events'
 import {model} from '@/bridge/models'
 import {useTabStore} from '@/stores/tab'
 import {execOnPane, execRawOnPane, paneLive} from '@/utils/exec'
 import {aiReplyToHtmlCached} from '@/utils/markdown'
 import {
-  SSH_AI_MAX_TASKS, defaultTaskTitle, loadSshAiActiveTask, loadSshAiTasks, newSshAiTask,
-  saveSshAiActiveTask, saveSshAiTasks
+  SSH_AI_MAX_TASKS, clearSshAiLegacy, defaultTaskTitle, hydrateSshAiTask,
+  loadSshAiTasks, newSshAiTask
 } from '@/utils/sshAiTasks'
 import type {
   SshAiCommand as UiCommand, SshAiMode as Mode, SshAiMsg as UiMsg, SshAiStep as UiStep, SshAiTask
@@ -83,6 +89,58 @@ const renameInputRef = ref<InstanceType<typeof NInput> | null>(null)
 let msgSeq = 1
 /** 载入期间暂停 watch 写回, 避免把空列表写入存储。 */
 let hydrated = false
+/** 当前流式运行标识: 仅处理与本任务、本次请求匹配的事件。 */
+let activeRunId = ''
+/** 持久化防抖定时器(流式高频更新合并落盘)。 */
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 转成后端任务结构(模型上下文由后端独立维护, 这里只传展示数据)。 */
+function toBackendTask(t: SshAiTask): any {
+  return {
+    id: t.id,
+    title: t.title,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+    mode: t.mode,
+    providerId: t.providerId,
+    model: t.model,
+    includeContext: t.includeContext,
+    messages: t.messages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      process: m.process || '',
+      skill: m.skill || '',
+      commands: m.commands || [],
+      steps: m.steps || [],
+      cancelled: !!m.cancelled,
+      providerName: m.providerName || '',
+      model: m.model || ''
+    }))
+  }
+}
+
+/** 立即把单个任务保存到后端数据目录(按会话隔离)。 */
+async function saveTaskNow(t: SshAiTask | undefined | null): Promise<void> {
+  if (!t || !hydrated) return
+  try {
+    await AISshTaskSave(taskScope.value, toBackendTask(t))
+  } catch (e) {
+    err.value = '保存对话失败: ' + errText(e)
+  }
+}
+
+/** 防抖保存(文本流式更新时避免每个增量都写盘)。 */
+function scheduleSave(t: SshAiTask | undefined | null): void {
+  if (!t || !hydrated) return
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveTimer = null
+    void saveTaskNow(t)
+  }, 500)
+}
+
+/** 把任务列表与激活任务同步到后端(任务切换/卸载前调用)。 */
 /** 切换任务/重新载入后滚动到底部。 */
 function scrollToBottom() {
   void nextTick(() => {
@@ -132,22 +190,10 @@ function normalizeAllTaskModels() {
   for (const t of tasks.value) ensureTaskModel(t)
 }
 
-/** 立即把当前任务列表与激活任务写入 localStorage。 */
-function persistNow() {
-  saveSshAiTasks(taskScope.value, tasks.value)
-  saveSshAiActiveTask(taskScope.value, activeTaskId.value)
-}
-
-/** 从本地存储载入当前会话的任务列表。 */
-function loadTasksForScope() {
+/** 从后端数据目录载入当前会话的任务列表(首次访问时迁移旧版 localStorage 数据)。 */
+async function loadTasksForScope() {
   hydrated = false
-  let list = loadSshAiTasks(taskScope.value)
-  if (!list.length) list = [newSshAiTask()]
-  tasks.value = list
-  normalizeAllTaskModels()
-  const saved = loadSshAiActiveTask(taskScope.value)
-  activeTaskId.value = list.some((t) => t.id === saved) ? saved : list[0].id
-  msgSeq = Math.max(0, ...list.flatMap((t) => t.messages.map((m) => m.id))) + 1
+  const scope = taskScope.value
   taskMenuOpen.value = false
   renaming.value = false
   skillMenuOpen.value = false
@@ -155,11 +201,67 @@ function loadTasksForScope() {
   err.value = ''
   expandedSteps.value = {}
   filledCommand.value = ''
+  activeRunId = ''
   runSeq++
   busy.value = false
   resolveConfirm('stop')
+
+  let listRes: {tasks?: Array<{id: string}>; activeId?: string} = {tasks: []}
+  try {
+    listRes = await AISshTaskList(scope)
+  } catch (e) {
+    err.value = '加载对话记录失败: ' + errText(e)
+  }
+  let summaries = listRes.tasks || []
+
+  // 旧版 localStorage 数据一次性导入: 仅当后端该会话域为空时执行。
+  if (!summaries.length) {
+    const legacy = loadSshAiTasks(scope)
+    if (legacy.length) {
+      try {
+        await AISshTaskImport({sessionId: scope, tasks: legacy.map(toBackendTask)} as any)
+        clearSshAiLegacy(scope)
+        listRes = await AISshTaskList(scope)
+        summaries = listRes.tasks || []
+      } catch (e) {
+        err.value = '迁移旧对话失败: ' + errText(e)
+      }
+    }
+  }
+  if (!summaries.length) {
+    try {
+      const created = await AISshTaskCreate(scope, {mode: 'suggest', includeContext: true} as any)
+      summaries = [created as any]
+      listRes = {tasks: summaries, activeId: created.id}
+    } catch (e) {
+      err.value = '创建任务失败: ' + errText(e)
+    }
+  }
+
+  const loaded: SshAiTask[] = []
+  for (const s of summaries) {
+    try {
+      const raw = await AISshTaskLoad(scope, s.id)
+      const task = hydrateSshAiTask(raw)
+      if (task) loaded.push(task)
+    } catch {
+      /* 单个任务损坏时跳过, 不影响其他任务 */
+    }
+  }
+  if (!loaded.length) {
+    const blank = newSshAiTask({mode: 'suggest', providerId: defaultProviderId(), includeContext: true})
+    loaded.push(blank)
+  }
+  tasks.value = loaded
+  normalizeAllTaskModels()
+  const saved = listRes.activeId || ''
+  activeTaskId.value = loaded.some((t) => t.id === saved) ? saved : loaded[0].id
+  msgSeq = Math.max(0, ...loaded.flatMap((t) => t.messages.map((m) => m.id))) + 1
   hydrated = true
-  persistNow()
+  if (activeTaskId.value) {
+    void AISshTaskSetActive(scope, activeTaskId.value).catch(() => undefined)
+  }
+  scheduleSave(activeTask.value)
   scrollToBottom()
 }
 
@@ -187,24 +289,33 @@ function switchTask(id: string) {
   filledCommand.value = ''
   skillMenuOpen.value = false
   selectedSkillId.value = ''
-  saveSshAiActiveTask(taskScope.value, id)
+  void AISshTaskSetActive(taskScope.value, id).catch(() => undefined)
   scrollToBottom()
 }
 
 /** 新建任务(默认建议模式, 沿用当前 Provider 与上下文开关)。 */
-function createTask() {
+async function createTask() {
   if (busy.value) {
     message.warning('请等待当前请求完成或先停止后再新建任务')
     return
   }
   const cur = activeTask.value
-  const task = newSshAiTask({
-    mode: 'suggest',
-    providerId: cur?.providerId || defaultProviderId(),
-    model: '',
-    includeContext: cur?.includeContext !== false
-  })
+  let task: SshAiTask | null = null
+  try {
+    const created = await AISshTaskCreate(taskScope.value, {
+      mode: 'suggest',
+      providerId: cur?.providerId || defaultProviderId(),
+      includeContext: cur?.includeContext !== false
+    } as any)
+    task = hydrateSshAiTask(created)
+    if (!task) throw new Error('后端返回的任务数据无效')
+  } catch (e) {
+    message.error('新建任务失败: ' + errText(e))
+    return
+  }
+  if (!task) return
   ensureTaskModel(task)
+  hydrateTaskMessageSeq(task)
   tasks.value.unshift(task)
   if (tasks.value.length > SSH_AI_MAX_TASKS) tasks.value = tasks.value.slice(0, SSH_AI_MAX_TASKS)
   activeTaskId.value = task.id
@@ -215,7 +326,8 @@ function createTask() {
   filledCommand.value = ''
   skillMenuOpen.value = false
   selectedSkillId.value = ''
-  saveSshAiActiveTask(taskScope.value, task.id)
+  void AISshTaskSetActive(taskScope.value, task.id).catch(() => undefined)
+  void saveTaskNow(task)
   message.success('已新建任务')
   scrollToBottom()
 }
@@ -239,8 +351,14 @@ function commitRename() {
   if (t && name) {
     t.title = name
     t.updatedAt = Date.now()
+    void saveTaskNow(t)
   }
   renaming.value = false
+}
+
+/** 维护消息 ID 递增序号, 避免与后端载入的消息冲突。 */
+function hydrateTaskMessageSeq(t: SshAiTask) {
+  msgSeq = Math.max(msgSeq, ...t.messages.map((m) => m.id || 0)) + 1
 }
 
 function cancelRename() {
@@ -273,13 +391,28 @@ async function doDeleteTask() {
   deleteOpen.value = false
   deleteTarget.value = null
   if (!t) return
-  void AISshReset(backendKeyFor(t.id)).catch(() => undefined)
+  try {
+    await AISshTaskDelete(taskScope.value, t.id)
+  } catch (e) {
+    message.error('删除任务失败: ' + errText(e))
+    return
+  }
   const idx = tasks.value.findIndex((x) => x.id === t.id)
   if (idx < 0) return
   tasks.value.splice(idx, 1)
   if (!tasks.value.length) {
-    const blank = newSshAiTask({ providerId: defaultProviderId() })
+    let blank: SshAiTask | null = null
+    try {
+      const created = await AISshTaskCreate(taskScope.value, {
+        mode: 'suggest', providerId: defaultProviderId(), includeContext: true
+      } as any)
+      blank = hydrateSshAiTask(created)
+    } catch {
+      blank = null
+    }
+    if (!blank) blank = newSshAiTask({mode: 'suggest', providerId: defaultProviderId()})
     ensureTaskModel(blank)
+    hydrateTaskMessageSeq(blank)
     tasks.value.push(blank)
   }
   if (t.id === activeTaskId.value) {
@@ -291,7 +424,7 @@ async function doDeleteTask() {
     err.value = ''
     scrollToBottom()
   }
-  saveSshAiActiveTask(taskScope.value, activeTaskId.value)
+  void AISshTaskSetActive(taskScope.value, activeTaskId.value).catch(() => undefined)
   message.success('任务已删除')
 }
 
@@ -306,7 +439,12 @@ async function doClear() {
   const t = activeTask.value
   if (!t) return
   runSeq++
-  await AISshReset(backendKeyFor(t.id)).catch(() => undefined)
+  try {
+    await AISshTaskResetConversation(taskScope.value, t.id)
+  } catch (e) {
+    message.error('清空对话失败: ' + errText(e))
+    return
+  }
   t.messages = []
   t.title = '新任务'
   t.updatedAt = Date.now()
@@ -315,6 +453,7 @@ async function doClear() {
   selectedSkillId.value = ''
   skillMenuOpen.value = false
   err.value = ''
+  void saveTaskNow(t)
   message.success('已清空当前对话')
   scrollToBottom()
 }
@@ -422,9 +561,14 @@ function switchMode(next: Mode) {
   if (!t || t.mode === next) return
   t.mode = next
   t.updatedAt = Date.now()
-  message.info(next === 'standard'
-    ? '已切换到标准模式（直接执行命令，危险命令需确认），对话已保留'
-    : '已切换到建议模式（只读查询自动执行，写操作生成脚本），对话已保留')
+  if (next === 'full') {
+    message.warning('已切换到全权限模式：命令会直接执行，仅硬性禁止操作需逐条确认，对话已保留')
+  } else if (next === 'standard') {
+    message.info('已切换到标准模式（只读直接执行，写操作与危险命令需确认），对话已保留')
+  } else {
+    message.info('已切换到建议模式（只读查询自动执行，写操作生成脚本），对话已保留')
+  }
+  void saveTaskNow(t)
 }
 
 function toggleIncludeContext() {
@@ -434,26 +578,31 @@ function toggleIncludeContext() {
   t.updatedAt = Date.now()
 }
 
-const modeHint = computed(() => activeTask.value?.mode === 'standard'
-  ? '标准模式：直接执行命令，危险命令需二次确认'
-  : '建议模式：只读查询自动执行，写操作生成脚本由你确认')
+const modeHint = computed(() => {
+  const m = activeTask.value?.mode
+  if (m === 'full') return '全权限模式：命令直接执行，硬性禁止操作需逐条确认'
+  if (m === 'standard') return '标准模式：只读直接执行，写操作与危险命令需确认'
+  return '建议模式：只读查询自动执行，写操作生成脚本由你确认'
+})
 
 const inputPlaceholder = computed(() => {
-  const standard = activeTask.value?.mode === 'standard'
-  return standard
-    ? '标准模式：描述要执行的运维任务（Ctrl+Enter 发送）'
-    : '建议模式：描述你要排查的问题（Ctrl+Enter 发送）'
+  const m = activeTask.value?.mode
+  if (m === 'full') return '全权限模式：描述要执行的运维任务（Ctrl+Enter 发送）'
+  if (m === 'standard') return '标准模式：描述要执行的运维任务（Ctrl+Enter 发送）'
+  return '建议模式：描述你要排查的问题（Ctrl+Enter 发送）'
 })
 
 const emptyTitle = computed(() => {
-  if (activeTask.value?.mode === 'standard') return '描述要完成的运维任务，AI 会直接执行并汇报结果'
+  const m = activeTask.value?.mode
+  if (m === 'full') return '全权限模式：AI 会直接执行命令并汇报结果（硬性禁止操作仍需确认）'
+  if (m === 'standard') return '标准模式：只读查询直接执行，写操作与危险操作确认后执行'
   if (connected.value) return '描述你要排查的问题：只读查询自动执行，写操作生成脚本由你确认'
   return '当前会话未连接：AI 只生成命令脚本，连接后可自动执行只读查询'
 })
 
-const quickPrompts = computed(() => activeTask.value?.mode === 'standard'
-  ? ['检查 nginx 服务状态', '查看系统负载与磁盘使用', '查看最近的系统错误日志']
-  : ['查看磁盘占用前 5 的目录', '检查系统负载与内存使用', '查看最近的系统错误日志'])
+const quickPrompts = computed(() => activeTask.value?.mode === 'suggest'
+  ? ['查看磁盘占用前 5 的目录', '检查系统负载与内存使用', '查看最近的系统错误日志']
+  : ['检查 nginx 服务状态', '查看系统负载与磁盘使用', '查看最近的系统错误日志'])
 
 /* ===================== 对话状态 ===================== */
 
@@ -467,6 +616,16 @@ let runSeq = 0
 const filledCommand = ref('')
 /** 步骤输出展开状态: key = `${msgId}:${stepIndex}`。 */
 const expandedSteps = ref<Record<string, boolean>>({})
+/** 「过程」折叠区展开状态: key = msgId。 */
+const expandedProcess = ref<Record<number, boolean>>({})
+
+function toggleProcess(msgId: number) {
+  expandedProcess.value = {...expandedProcess.value, [msgId]: !expandedProcess.value[msgId]}
+}
+
+function isProcessOpen(msgId: number): boolean {
+  return !!expandedProcess.value[msgId]
+}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -481,29 +640,37 @@ function useQuickPrompt(q: string) {
 /* ===================== 危险命令确认弹窗(标准模式) ===================== */
 
 const confirmOpen = ref(false)
-/** kind: ''(空值/exec, 危险 shell 命令) | 'plugin'(插件声明的危险 AI 工具)。 */
-const confirmState = ref({command: '', reason: '', kind: ''})
+/** 三档模式确认弹窗状态: risk=deny 表示全权限下命中硬性禁止清单。 */
+const confirmState = ref({command: '', reason: '', kind: '', risk: '', mode: ''})
 let confirmResolve: ((v: 'approve' | 'reject' | 'stop') => void) | null = null
 
-/** 危险操作确认弹窗文案(按 kind 区分: 空值/exec 危险命令、plugin 插件工具、capability 能力包)。 */
+/** 确认弹窗文案(按操作类型、风险与当前模式区分)。 */
 const confirmTitle = computed(() => {
+  if (confirmState.value.risk === 'deny') return '全权限模式：确认执行硬性禁止操作'
   if (confirmState.value.kind === 'plugin') return '确认执行插件工具'
   if (confirmState.value.kind === 'capability') return '确认执行能力包'
-  return '确认执行危险命令'
+  return confirmState.value.risk === 'destructive' ? '确认执行高危命令' : '确认执行写操作'
 })
 const confirmDesc = computed(() => {
-  if (confirmState.value.kind === 'plugin') return '标准模式下 AI 请求调用插件声明的危险工具（在本机插件进程中执行，不会访问 SSH 服务器），请确认是否允许执行。'
-  if (confirmState.value.kind === 'capability') return '标准模式下 AI 请求执行插件声明的危险能力包（在本机插件进程中执行，不会访问 SSH 服务器），请确认是否允许执行。'
-  return '标准模式下 AI 请求在服务器上执行以下危险命令，请确认是否允许执行。'
+  if (confirmState.value.risk === 'deny') {
+    return '当前为全权限模式，AI 请求执行命中硬性禁止清单的操作。该操作可能造成不可恢复的破坏，确认后仅本次放行。'
+  }
+  if (confirmState.value.kind === 'plugin') return '标准模式下 AI 请求调用会改变状态的插件工具（在本机插件进程中执行，不会访问 SSH 服务器），请确认是否允许执行。'
+  if (confirmState.value.kind === 'capability') return '标准模式下 AI 请求执行会改变状态的插件能力包（在本机插件进程中执行，不会访问 SSH 服务器），请确认是否允许执行。'
+  if (confirmState.value.risk === 'destructive') return '标准模式下 AI 请求在服务器上执行以下高危命令，请确认是否允许执行。'
+  return '标准模式下 AI 请求在服务器上执行会改变状态的写操作，请确认是否允许执行。'
 })
 const confirmHint = computed(() => {
+  if (confirmState.value.risk === 'deny') {
+    return '允许：仅本次执行该操作并把结果交给 AI；拒绝：不执行，让 AI 换方案；停止：结束当前任务。'
+  }
   if (confirmState.value.kind === 'plugin') return '允许：立即调用该插件工具并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。'
   if (confirmState.value.kind === 'capability') return '允许：立即执行该能力包并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。'
   return '允许：立即执行该命令并把结果交给 AI 继续处理；拒绝：不执行，让 AI 换一种方案；停止：结束当前任务。'
 })
 
-function askDangerConfirm(command: string, reason: string, kind = ''): Promise<'approve' | 'reject' | 'stop'> {
-  confirmState.value = {command, reason, kind}
+function askDangerConfirm(command: string, reason: string, kind = '', risk = '', mode = ''): Promise<'approve' | 'reject' | 'stop'> {
+  confirmState.value = {command, reason, kind, risk, mode}
   confirmOpen.value = true
   return new Promise((resolve) => {
     confirmResolve = resolve
@@ -575,6 +742,7 @@ function mergeCommands(prev: UiCommand[] | undefined, next: UiCommand[]): UiComm
 
 function mapSteps(list: model.AISshStep[] | null | undefined): UiStep[] {
   return (list || []).map((s) => ({
+    id: s.id || '',
     kind: s.kind || '',
     skillId: s.skillId || '',
     pluginId: s.pluginId || '',
@@ -601,25 +769,71 @@ function mapCommands(list: model.AISshCommand[] | null | undefined): UiCommand[]
   }))
 }
 
-/** 首次应用一轮结果(文本/命令卡片/执行步骤)。中途中止时只显示"对话已停止", 不重复展示占位文本。 */
-function applyResult(msg: UiMsg, res: model.AISshResult) {
+/** 应用一次请求(首轮或确认后)的最终结果: 用返回值校准流式内容与步骤, 避免重复。 */
+function applyRunResult(msg: UiMsg, res: model.AISshResult, stepBase: UiStep[]) {
   if (res.content && !res.cancelled) msg.content = res.content
   if (res.commands?.length) msg.commands = mergeCommands(msg.commands, mapCommands(res.commands))
-  if (res.steps?.length) msg.steps = [...(msg.steps || []), ...mapSteps(res.steps)]
+  // 本次请求的 steps 覆盖该请求流式阶段产生的 running/中间步骤。
+  if (res.steps) msg.steps = [...stepBase, ...mapSteps(res.steps)]
   if (res.providerName) msg.providerName = res.providerName
   if (res.model) msg.model = res.model
   if (res.cancelled) msg.cancelled = true
   scrollToBottom()
 }
 
-/** 追加确认/后续结果(可能再有步骤/命令/文本/取消)。 */
-function appendResult(msg: UiMsg, res: model.AISshResult) {
-  if (res.steps?.length) msg.steps = [...(msg.steps || []), ...mapSteps(res.steps)]
-  if (res.commands?.length) msg.commands = mergeCommands(msg.commands, mapCommands(res.commands))
-  if (res.content && !res.cancelled) msg.content = res.content
-  if (res.providerName) msg.providerName = res.providerName
-  if (res.model) msg.model = res.model
-  if (res.cancelled) msg.cancelled = true
+/* ===================== 流式过程事件 ===================== */
+
+let streamUnsub: (() => void) | null = null
+let runCounter = 0
+
+function nextRunId(): string {
+  runCounter++
+  return `fe-${Date.now().toString(36)}-${runCounter}`
+}
+
+/** 把流式事件应用到当前任务的最后一条助手消息(仅处理 key 与 runId 都匹配的事件)。 */
+function handleStreamEvent(p: AISshStreamPayload) {
+  if (!hydrated || !p || !p.sessionKey) return
+  if (activeRunId && p.runId && p.runId !== activeRunId) return
+  const t = activeTask.value
+  if (!t || p.sessionKey !== backendKeyFor(t.id)) return
+  if (p.runId && activeRunId && p.runId !== activeRunId) return
+  let msg: UiMsg | undefined
+  for (let i = t.messages.length - 1; i >= 0; i--) {
+    if (t.messages[i].role === 'assistant') {
+      msg = t.messages[i]
+      break
+    }
+  }
+  if (!msg) return
+
+  if (p.kind === 'round_start') {
+    // 新一轮开始: 上一轮的 answer 文本其实是工具调用前的中间说明, 折叠进「过程」。
+    if ((p.round || 0) > 1 && msg.content) {
+      msg.process = (msg.process ? msg.process + '\n\n' : '') + msg.content
+      msg.content = ''
+    }
+  } else if (p.kind === 'text_delta') {
+    const delta = p.delta || ''
+    if (!delta) return
+    if ((p.channel || 'answer') === 'answer') {
+      msg.content = (msg.content || '') + delta
+    } else {
+      msg.process = (msg.process || '') + delta
+    }
+  } else if (p.kind === 'step_upsert' && p.step) {
+    const st = mapSteps([p.step as any])[0]
+    if (!st) return
+    const steps = msg.steps || (msg.steps = [])
+    let idx = -1
+    if (st.id) idx = steps.findIndex((s) => s.id === st.id)
+    if (idx >= 0) steps[idx] = st
+    else steps.push(st)
+  } else {
+    return
+  }
+  t.updatedAt = Date.now()
+  scheduleSave(t)
   scrollToBottom()
 }
 
@@ -644,13 +858,14 @@ async function send() {
     message.warning('当前 Provider 未配置模型，请先在 设置 → AI 助手 中填写默认模型')
     return
   }
-  if (t.mode === 'standard' && !connected.value) {
-    message.warning('当前 SSH 会话尚未连接，标准模式不可用；可切换到建议模式生成脚本')
+  if (t.mode !== 'suggest' && !connected.value) {
+    message.warning('当前 SSH 会话尚未连接，标准/全权限模式不可用；可切换到建议模式生成脚本')
     return
   }
 
   const token = ++runSeq
   const key = backendKeyFor(t.id)
+  const scope = taskScope.value
   // 本条消息显式选择的技能(仅本条生效): 发送后清除选择, 用户气泡保留技能名称标记。
   const chosenSkill = selectedSkill.value
   const userMsg: UiMsg = {id: ++msgSeq, role: 'user', content: text}
@@ -665,55 +880,80 @@ async function send() {
   err.value = ''
   filledCommand.value = ''
   busy.value = true
+  // 先落盘用户消息与助手占位, 再发起请求; 流式/最终结果更新后继续防抖保存。
+  void saveTaskNow(t)
   scrollToBottom()
 
   try {
     const includeCtx = t.includeContext
+    const runId = nextRunId()
+    activeRunId = runId
     const req = new model.AISshRequest({
       // 每个任务独立的上下文 key; 未连接时建议模式不携带 connId(后端退化为纯文本建议)
       sessionKey: key,
       connId: connected.value ? (props.connId || '') : '',
-      sessionId: props.sessionId || '',
+      sessionId: scope,
       providerId: t.providerId,
       model: t.model,
       mode: t.mode,
       prompt: text,
+      runId,
       skills: chosenSkill ? [chosenSkill.id] : [],
       context: includeCtx ? (props.getTerminalContext?.() || '') : '',
       includeContext: includeCtx
-    })
+    } as any)
+    let stepBase: UiStep[] = []
     let res = await AISshChat(req)
     if (token !== runSeq) return
-    applyResult(aiMsg, res)
+    applyRunResult(aiMsg, res, stepBase)
+    void saveTaskNow(t)
 
-    // 标准模式: 危险命令二次确认; 确认/拒绝后继续推进, 直到完成或用户停止。
+    // 进入确认节点说明本轮是工具调用轮: 已流出的文字属于中间过程, 折叠后等待确认。
+    if (res.pending && aiMsg.content) {
+      aiMsg.process = (aiMsg.process ? aiMsg.process + '\n\n' : '') + aiMsg.content
+      aiMsg.content = ''
+    }
+    // 标准/全权限模式: 写操作、高危或硬性禁止操作二次确认; 确认/拒绝后继续推进, 直到完成或停止。
     while (res.pending) {
+      activeRunId = ''
       const pending = res.pending
-      const answer = await askDangerConfirm(pending.command || '', pending.reason || '', pending.kind || '')
+      const answer = await askDangerConfirm(
+        pending.command || '', pending.reason || '', pending.kind || '', pending.risk || '', pending.mode || t.mode
+      )
       if (token !== runSeq) return
       if (answer === 'stop') {
-        // 停止整个流程: 清理后端挂起命令与上下文(保留前端已展示的记录)。
+        // 停止整个流程: 清理后端挂起命令与该任务模型上下文(保留前端已展示记录)。
         await AISshReset(key).catch(() => undefined)
+        await AISshTaskResetConversation(scope, t.id).catch(() => undefined)
         aiMsg.cancelled = true
         break
       }
+      stepBase = [...(aiMsg.steps || [])]
+      const confirmRunId = nextRunId()
+      activeRunId = confirmRunId
       const confirmReq = new model.AISshConfirmRequest({
         sessionKey: key,
-        approve: answer === 'approve'
-      })
+        sessionId: scope,
+        approve: answer === 'approve',
+        runId: confirmRunId
+      } as any)
       res = await AISshConfirm(confirmReq)
       if (token !== runSeq) return
-      appendResult(aiMsg, res)
+      applyRunResult(aiMsg, res, stepBase)
+      void saveTaskNow(t)
     }
   } catch (e) {
     if (token === runSeq) {
       err.value = errText(e)
       message.error(err.value)
+      void saveTaskNow(t)
     }
   } finally {
     if (token === runSeq) {
+      activeRunId = ''
       busy.value = false
       t.updatedAt = Date.now()
+      void saveTaskNow(t)
       scrollToBottom()
     }
   }
@@ -788,6 +1028,7 @@ function stepLabel(status: string): string {
     case 'denied': return '强制拒绝'
     case 'rejected': return '已拒绝'
     case 'blocked': return '未执行'
+    case 'running': return '执行中'
     default: return status || '—'
   }
 }
@@ -798,6 +1039,7 @@ function stepBadgeClass(status: string): string {
     case 'failed': return 'border-danger/40 bg-danger/10 text-danger'
     case 'denied': return 'border-danger/40 bg-danger/10 text-danger'
     case 'rejected': return 'border-warn/40 bg-warn/10 text-warn'
+    case 'running': return 'border-primary/40 bg-primary/10 text-primary'
     default: return 'border-line bg-canvas text-text-dim'
   }
 }
@@ -827,35 +1069,48 @@ function isLiveAssistant(m: UiMsg): boolean {
 watch(
   tasks,
   () => {
-    if (hydrated) saveSshAiTasks(taskScope.value, tasks.value)
+    if (hydrated) scheduleSave(activeTask.value)
   },
   {deep: true}
 )
 
 watch(activeTaskId, (id) => {
-  if (hydrated) saveSshAiActiveTask(taskScope.value, id)
+  if (hydrated && id) {
+    void AISshTaskSetActive(taskScope.value, id).catch(() => undefined)
+  }
 })
 
 watch(taskScope, () => {
-  loadTasksForScope()
+  void loadTasksForScope()
 })
 
+// 渲染前确认任务 ID 序号已提升, 避免新建消息 ID 与载入消息冲突(见 loadTasksForScope)。
+
 onMounted(() => {
-  loadTasksForScope()
+  streamUnsub = onAISshStream(handleStreamEvent)
+  void loadTasksForScope()
   void loadProviders()
   void loadSkills()
 })
 
 onBeforeUnmount(() => {
   runSeq++
+  activeRunId = ''
+  if (streamUnsub) {
+    streamUnsub()
+    streamUnsub = null
+  }
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
   resolveConfirm('stop')
   scriptConfirm.value = null
-  persistNow()
-  // 释放各任务的后端会话与挂起请求, 避免残留上下文占用内存。
+  // 离开面板只中断进行中的请求; 对话数据已按会话落盘, 不再清空后端上下文。
   for (const t of tasks.value) {
     const k = backendKeyFor(t.id)
-    void AISshCancel(k).catch(() => undefined)
-    void AISshReset(k).catch(() => undefined)
+    if (t.id === activeTaskId.value) void saveTaskNow(t)
+    if (busy.value) void AISshCancel(k).catch(() => undefined)
   }
 })
 </script>
@@ -951,7 +1206,11 @@ onBeforeUnmount(() => {
                   class="min-w-0 flex-1 truncate text-[11px]"
                   :class="t.id === activeTaskId ? 'text-primary' : 'text-text-main'"
                 >{{ t.title }}</span>
-                <span v-if="t.mode === 'standard'" class="shrink-0 rounded border border-warn/40 px-0.5 text-[9px] leading-3 text-warn">标准</span>
+                <span
+                  v-if="t.mode !== 'suggest'"
+                  class="shrink-0 rounded border px-0.5 text-[9px] leading-3"
+                  :class="t.mode === 'full' ? 'border-danger/40 text-danger' : 'border-warn/40 text-warn'"
+                >{{ t.mode === 'full' ? '全权限' : '标准' }}</span>
               </div>
               <div class="mt-0.5 truncate text-[9px] text-text-dim">{{ t.messages.length }} 条消息 · {{ timeText(t.updatedAt) }}</div>
             </button>
@@ -1018,11 +1277,27 @@ onBeforeUnmount(() => {
             </span>
           </div>
 
+          <!-- 推理/工具调用前的中间文字: 折叠展示, 与最终回答分开 -->
+          <div v-if="m.process" class="mb-1.5 rounded border border-line/50 bg-canvas/30">
+            <button
+              type="button"
+              class="flex w-full items-center gap-1 px-1.5 py-1 text-left text-[10px] text-text-dim transition hover:text-text-main"
+              @click="toggleProcess(m.id)"
+            >
+              <span class="shrink-0">{{ isProcessOpen(m.id) ? '收起过程' : '查看过程' }}</span>
+              <span class="min-w-0 flex-1 truncate">{{ m.process.slice(0, 80) }}</span>
+            </button>
+            <pre
+              v-if="isProcessOpen(m.id)"
+              class="max-h-48 overflow-auto whitespace-pre-wrap break-words border-t border-line/40 px-1.5 py-1 font-mono text-[10px] leading-4 text-text-sub select-text"
+            >{{ m.process }}</pre>
+          </div>
+
           <!-- 自动执行的步骤(建议模式只读查询 / 标准模式执行) -->
           <div v-if="m.steps?.length" class="mb-1.5 space-y-1">
             <div
               v-for="(s, i) in m.steps"
-              :key="i"
+              :key="s.id || i"
               class="rounded border px-1.5 py-1"
               :class="s.kind === 'skill' || s.kind === 'plugin' || s.kind === 'capability' ? 'border-primary/25 bg-primary/5' : 'border-line/60 bg-canvas/40'"
             >
@@ -1210,7 +1485,11 @@ onBeforeUnmount(() => {
       <!-- 运行中提示 -->
       <div v-if="busy" class="flex items-center gap-1.5 px-0.5 text-[11px] text-text-dim">
         <LoaderCircle :size="12" class="shrink-0 animate-spin text-primary"/>
-        <span>{{ activeTask?.mode === 'suggest' ? 'AI 正在分析（只读查询自动执行，写操作会生成脚本）…' : 'AI 正在分析并执行命令，请稍候（危险命令会暂停请求确认）…' }}</span>
+        <span>{{ activeTask?.mode === 'suggest'
+          ? 'AI 正在分析（只读查询自动执行，写操作会生成脚本）…'
+          : activeTask?.mode === 'full'
+            ? 'AI 正在分析并执行命令（仅硬性禁止操作会暂停确认）…'
+            : 'AI 正在分析，写操作与危险命令会暂停请求确认…' }}</span>
       </div>
     </div>
 
@@ -1223,10 +1502,10 @@ onBeforeUnmount(() => {
         尚未配置 AI Provider，请先到「设置 → AI 助手」中添加。
       </div>
       <div
-        v-if="activeTask?.mode === 'standard' && !connected && providers.length"
+        v-if="activeTask && activeTask.mode !== 'suggest' && !connected && providers.length"
         class="mb-1.5 rounded border border-warn/40 bg-warn/10 px-2 py-1 text-[10px] leading-4 text-warn"
       >
-        当前 SSH 会话尚未连接，标准模式不可用；可切换到建议模式生成脚本。
+        当前 SSH 会话尚未连接，标准/全权限模式不可用；可切换到建议模式生成脚本。
       </div>
 
       <div class="rounded-lg border border-line bg-canvas/50 transition focus-within:border-primary/50">
@@ -1279,10 +1558,20 @@ onBeforeUnmount(() => {
               class="rounded-sm px-1.5 py-1 transition disabled:opacity-40"
               :class="activeTask?.mode === 'standard' ? 'bg-warn/20 text-warn' : 'text-text-dim hover:text-text-main'"
               :disabled="busy"
-              title="标准模式：直接执行命令，危险命令需二次确认"
+              title="标准模式：只读直接执行，写操作与危险命令需确认"
               @click="switchMode('standard')"
             >
               标准
+            </button>
+            <button
+              type="button"
+              class="rounded-sm px-1.5 py-1 transition disabled:opacity-40"
+              :class="activeTask?.mode === 'full' ? 'bg-danger/20 text-danger' : 'text-text-dim hover:text-text-main'"
+              :disabled="busy"
+              title="全权限模式：命令直接执行，硬性禁止操作需逐条确认"
+              @click="switchMode('full')"
+            >
+              全权限
             </button>
           </div>
           <!-- 附带终端输出开关 -->
@@ -1381,7 +1670,11 @@ onBeforeUnmount(() => {
       <div class="mt-1 flex items-center gap-1 px-0.5 text-[10px] leading-4 text-text-dim">
         <span class="min-w-0 truncate">{{ modeHint }}</span>
         <span class="ml-auto shrink-0">
-          {{ activeTask?.mode === 'suggest' ? (connected ? '只读可自动执行' : '未连接：仅生成脚本') : (connected ? '可直接执行' : '未连接') }}
+          {{ activeTask?.mode === 'suggest'
+            ? (connected ? '只读可自动执行' : '未连接：仅生成脚本')
+            : activeTask?.mode === 'full'
+              ? (connected ? '命令直接执行' : '未连接')
+              : (connected ? '只读直接执行 · 写操作确认' : '未连接') }}
         </span>
       </div>
     </div>

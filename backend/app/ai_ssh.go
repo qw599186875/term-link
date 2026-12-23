@@ -71,6 +71,11 @@ type sshAIConversation struct {
 	messages []aix.ChatMessage
 	// pending 等待用户确认的危险命令(非空表示流程停在确认节点)。
 	pending *sshAIPending
+	// stream 当前运行的流式事件上下文(仅运行期间非空, 由 conv.mu 保护)。
+	stream  *sshStreamCtx
+	stepSeq int
+	// persistScope 当前会话隔离域(用于运行过程中断点式保存模型上下文)。
+	persistScope string
 
 	// 运行取消: 与 mu 分开, AISshCancel 不需要等待正在进行的模型/命令调用。
 	runMu  sync.Mutex
@@ -90,6 +95,10 @@ type sshAIPending struct {
 	reason    string
 	// kind 待确认操作类型: 空值/exec 为 shell 命令, plugin 为插件的危险 AI 工具, capability 为能力包。
 	kind string
+	// mode 进入确认节点时的权限模式(恢复后按原模式继续)。
+	mode string
+	// risk 触发确认的风险等级(deny 表示全权限模式下命中硬性禁止清单)。
+	risk string
 }
 
 // startRun 为一次对话/确认请求创建可取消的运行上下文, 返回清理函数。
@@ -151,7 +160,7 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	if mode == "" {
 		mode = model.AISshModeSuggest
 	}
-	if mode != model.AISshModeSuggest && mode != model.AISshModeStandard {
+	if mode != model.AISshModeSuggest && mode != model.AISshModeStandard && mode != model.AISshModeFull {
 		return model.AISshResult{}, fmt.Errorf("不支持的 SSH 助手模式: %s", req.Mode)
 	}
 	prompt := strings.TrimSpace(req.Prompt)
@@ -180,6 +189,12 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	defer conv.mu.Unlock()
 
 	// 待确认命令未处理时(且不是主动开新对话), 不允许直接发起新一轮。
+	scope := strings.TrimSpace(req.SessionID)
+	conv.persistScope = scope
+	if !req.NewSession {
+		// 首次访问该任务时从磁盘恢复模型上下文(重启后仍可续聊; 不恢复待确认命令)。
+		a.loadSSHConvFromStore(scope, sshTaskFromKey(key), conv)
+	}
 	if conv.pending != nil && !req.NewSession {
 		return model.AISshResult{}, errors.New("存在等待确认的危险命令，请先确认或拒绝后再继续")
 	}
@@ -194,7 +209,7 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 	// 系统提示词每轮刷新(会话信息取最新值); 不包含任何凭据。
 	// 末尾附带技能目录(ID/名称/描述), 带工具路径下模型可调用 skill_load 工具按需加载完整步骤。
 	skills := a.aiSSHSkills()
-	withTools := mode == model.AISshModeStandard || strings.TrimSpace(req.ConnID) != ""
+	withTools := mode != model.AISshModeSuggest || strings.TrimSpace(req.ConnID) != ""
 	metaName, metaHost, metaUser := a.sshSessionMeta(req.SessionID)
 	sysPrompt := aix.BuildSSHSystemPrompt(aix.SSHAssistInput{
 		Mode:        mode,
@@ -236,12 +251,25 @@ func (a *App) AISshChat(req model.AISshRequest) (model.AISshResult, error) {
 		Content: aix.BuildSSHUserMessageWithSkills(prompt, ctxText, selectedSkills),
 	})
 	conv.messages = trimSSHMessages(conv.messages, aiSSHMaxMessages)
+	// 用户消息与当前已有步骤先落盘, 进程中途退出也能保留提问。
+	a.persistSSHConv(scope, key, conv)
 
 	runCtx, finish := conv.startRun()
 	defer finish()
 
-	if mode == model.AISshModeStandard && connID == "" {
-		return model.AISshResult{}, errors.New("标准模式需要已连接的 SSH 会话")
+	// 创建本次运行的流式上下文; 同一任务同一时刻只有一个运行, 事件用 runId 区分迟到消息。
+	runID := strings.TrimSpace(req.RunID)
+	if runID == "" {
+		runID = fmt.Sprintf("run-%d", time.Now().UnixNano())
+	}
+	st := a.newSSHStream(key, runID)
+	conv.stream = st
+	defer func() { conv.stream = nil }()
+	// 无论成功/失败/取消, 退出时保存模型上下文(前端展示数据由前端另行保存)。
+	defer a.persistSSHConv(scope, key, conv)
+
+	if mode != model.AISshModeSuggest && connID == "" {
+		return model.AISshResult{}, errors.New("标准/全权限模式需要已连接的 SSH 会话")
 	}
 	// 建议模式没有可用 SSH 连接时退化为纯文本建议(只生成脚本, 不执行、不携带工具)。
 	if mode == model.AISshModeSuggest && connID == "" {
@@ -263,6 +291,7 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 	}
 	conv.mu.Lock()
 	defer conv.mu.Unlock()
+	conv.persistScope = strings.TrimSpace(req.SessionID)
 
 	pending := conv.pending
 	if pending == nil || len(pending.toolCalls) == 0 {
@@ -284,16 +313,33 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 	runCtx, finish := conv.startRun()
 	defer finish()
 
+	runID := strings.TrimSpace(req.RunID)
+	if runID == "" {
+		runID = fmt.Sprintf("run-%d", time.Now().UnixNano())
+	}
+	conv.stream = a.newSSHStream(key, runID)
+	defer func() { conv.stream = nil }()
+	confirmScope := strings.TrimSpace(req.SessionID)
+	defer a.persistSSHConv(confirmScope, key, conv)
+
 	steps := make([]model.AISshStep, 0, 4)
 	tc := pending.toolCalls[0]
 	conv.pending = nil
+	confirmMode := pending.mode
+	if confirmMode == "" {
+		confirmMode = model.AISshModeStandard
+	}
+	confirmRisk := pending.risk
+	if confirmRisk == "" {
+		confirmRisk = model.AISshRiskDestructive
+	}
 	switch pending.kind {
 	case model.AISshStepKindPlugin:
 		// 危险插件工具: 允许则调用插件后端方法, 拒绝则记录步骤并写回模型。
-		a.confirmPluginToolCall(runCtx, conv, tc, req.Approve, &steps)
+		a.confirmPluginToolCall(runCtx, conv, tc, req.Approve, confirmRisk, &steps)
 	case model.AISshStepKindCapability:
 		// 危险能力包: 允许则调用能力方法, 拒绝则记录步骤并写回模型。
-		a.confirmCapabilityCall(runCtx, conv, tc, req.Approve, &steps)
+		a.confirmCapabilityCall(runCtx, conv, tc, req.Approve, confirmRisk, &steps)
 	default:
 		command, timeout, parseErr := parseSSHExecArgs(tc)
 		switch {
@@ -305,9 +351,8 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 			})
 			steps = append(steps, model.AISshStep{Status: model.AISshStepBlocked, Error: parseErr.Error()})
 		case req.Approve:
-			step, content := a.executeSSHStep(runCtx, pending.connID, command, timeout)
-			// 该步骤来自用户确认后的危险命令, 标注真实风险等级。
-			step.Risk = model.AISshRiskDestructive
+			step, content := a.executeSSHStepLive(runCtx, conv, pending.connID, command, timeout, false, confirmRisk)
+			// 该步骤来自用户确认后的命令, 保留发起确认时的真实风险等级。
 			steps = append(steps, step)
 			conv.messages = append(conv.messages, aix.ChatMessage{Role: "tool", ToolCallID: tc.ID, Content: content})
 		default:
@@ -316,7 +361,7 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 				Content: "用户拒绝执行该命令，未执行。请不要重复尝试同一操作，改为说明情况或给出安全替代方案。",
 			})
 			steps = append(steps, model.AISshStep{
-				Command: command, Risk: model.AISshRiskDestructive,
+				Command: command, Risk: confirmRisk,
 				Status: model.AISshStepRejected, Error: "用户拒绝执行",
 			})
 		}
@@ -325,7 +370,7 @@ func (a *App) AISshConfirm(req model.AISshConfirmRequest) (model.AISshResult, er
 	// 继续处理同一轮剩余的 tool_calls(若又遇到危险命令会再次暂停)。
 	rest := pending.toolCalls[1:]
 	skills := a.aiSSHSkills()
-	return a.runSSHAgent(runCtx, conv, client, p, pending.connID, model.AISshModeStandard, a.aiSSHMaxSteps(), skills, steps, nil, nil, rest)
+	return a.runSSHAgent(runCtx, conv, client, p, pending.connID, confirmMode, a.aiSSHMaxSteps(), skills, steps, nil, nil, rest)
 }
 
 // AISshCancel 停止当前正在进行的 SSH AI 请求(模型调用与远端命令会随上下文中断)。
@@ -418,7 +463,8 @@ func plainSSHChatMessages(msgs []aix.ChatMessage) []aix.ChatMessage {
 func (a *App) runSSHSuggest(ctx context.Context, conv *sshAIConversation, client aix.ChatClient, p model.AIProvider) (model.AISshResult, error) {
 	chatCtx, cancel := context.WithTimeout(ctx, providerTimeout(p))
 	defer cancel()
-	resp, err := client.Chat(chatCtx, aix.ChatRequest{Model: p.Model, Messages: plainSSHChatMessages(conv.messages)})
+	conv.stream.nextRound()
+	resp, err := a.chatWithStream(chatCtx, client, aix.ChatRequest{Model: p.Model, Messages: plainSSHChatMessages(conv.messages)}, conv.stream)
 	if err != nil {
 		if ctx.Err() != nil {
 			return cancelledSSHResult(conv.key, model.AISshModeSuggest, p, nil, nil), nil
@@ -428,14 +474,20 @@ func (a *App) runSSHSuggest(ctx context.Context, conv *sshAIConversation, client
 	// 记入历史, 支持后续追问(如"改用 systemctl 方式")。
 	conv.messages = append(conv.messages, aix.ChatMessage{Role: "assistant", Content: resp.Content})
 	conv.messages = trimSSHMessages(conv.messages, aiSSHMaxMessages)
+	a.persistSSHConv(conv.persistScope, conv.key, conv)
 
 	cmds := make([]model.AISshCommand, 0, 2)
 	for _, c := range aix.ExtractShellCommands(resp.Content) {
 		appendSuggestCommand(&cmds, c)
 	}
 	usage := resp.Usage
+	runID := ""
+	if conv.stream != nil {
+		runID = conv.stream.runID
+	}
 	return model.AISshResult{
 		SessionKey:   conv.key,
+		RunID:        runID,
 		Mode:         model.AISshModeSuggest,
 		Content:      resp.Content,
 		Commands:     cmds,
@@ -478,8 +530,13 @@ func (a *App) runSSHAgent(
 			cp := *usage
 			u = &cp
 		}
+		runID := ""
+		if conv.stream != nil {
+			runID = conv.stream.runID
+		}
 		r := model.AISshResult{
 			SessionKey:   conv.key,
+			RunID:        runID,
 			Mode:         mode,
 			Steps:        steps,
 			ProviderName: p.Name,
@@ -504,14 +561,16 @@ func (a *App) runSSHAgent(
 				// 建议模式: 只读自动执行, 写操作/危险命令转为脚本卡片, deny 拒绝。
 				a.processSSHSuggestCalls(ctx, conv, connID, skills, toolCalls, &steps, &commands)
 			} else {
-				// 标准模式: 普通命令直接执行, destructive 暂停等待确认, deny 拒绝。
-				if pause := a.processSSHExecCalls(ctx, conv, connID, p, skills, toolCalls, &steps); pause != nil {
+				// 标准/全权限模式统一走权限决策矩阵。
+				if pause := a.processSSHExecCalls(ctx, conv, connID, p, mode, skills, toolCalls, &steps); pause != nil {
+					conv.stream.pending(pause)
 					r := build()
 					r.Pending = pause
 					return r, nil
 				}
 			}
 			toolCalls = nil
+			a.persistSSHConv(conv.persistScope, conv.key, conv)
 			if ctx.Err() != nil {
 				closeDanglingSSHToolCalls(conv, "对话已停止，该工具调用未执行。")
 				return cancelledSSHResult(conv.key, mode, p, steps, usage), nil
@@ -520,11 +579,12 @@ func (a *App) runSSHAgent(
 
 		// 2) 调用模型(内置 ssh_exec/skill_load + 当前已启用插件的 AI 工具)。
 		chatCtx, cancel := context.WithTimeout(ctx, providerTimeout(p))
-		resp, err := client.Chat(chatCtx, aix.ChatRequest{
+		conv.stream.nextRound()
+		resp, err := a.chatWithStream(chatCtx, client, aix.ChatRequest{
 			Model:    p.Model,
 			Messages: conv.messages,
 			Tools:    a.sshTools(),
-		})
+		}, conv.stream)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -533,6 +593,9 @@ func (a *App) runSSHAgent(
 			}
 			if mode == model.AISshModeSuggest {
 				return model.AISshResult{}, fmt.Errorf("AI 请求失败（建议模式要求模型支持工具调用/Function Calling，可更换模型）: %w", err)
+			}
+			if mode == model.AISshModeFull {
+				return model.AISshResult{}, fmt.Errorf("AI 请求失败（全权限模式要求模型支持工具调用/Function Calling，可更换模型或改用建议模式）: %w", err)
 			}
 			return model.AISshResult{}, fmt.Errorf("AI 请求失败（标准模式要求模型支持工具调用/Function Calling，可更换模型或改用建议模式）: %w", err)
 		}
@@ -551,6 +614,7 @@ func (a *App) runSSHAgent(
 			}
 			conv.messages = append(conv.messages, aix.ChatMessage{Role: "assistant", Content: content})
 			conv.messages = trimSSHMessages(conv.messages, aiSSHMaxMessages)
+			a.persistSSHConv(conv.persistScope, conv.key, conv)
 			r := build()
 			r.Content = content
 			return r, nil
@@ -561,6 +625,7 @@ func (a *App) runSSHAgent(
 			Content:   resp.Content,
 			ToolCalls: resp.ToolCalls,
 		})
+		a.persistSSHConv(conv.persistScope, conv.key, conv)
 		toolCalls = resp.ToolCalls
 	}
 
@@ -631,7 +696,7 @@ func (a *App) processSSHSuggestCalls(
 		}
 		// 能力包工具: 建议模式只自动执行 read 能力, write/destructive 不执行并写回原因。
 		if isCapabilityToolName(tc.Function.Name) {
-			a.handleCapabilityToolCall(ctx, conv, tc, steps, true)
+			a.handleCapabilityToolCall(ctx, conv, tc, steps, model.AISshModeSuggest)
 			continue
 		}
 		// 插件 AI 工具: 建议模式只自动执行 read 工具, write/destructive 不执行并写回原因。
@@ -661,21 +726,20 @@ func (a *App) processSSHSuggestCalls(
 			})
 			continue
 		}
-		level, reason := aix.ClassifySSHCommand(command)
-		if level == model.AISshRiskDeny {
+		decision := aix.DecideSSHCommand(model.AISshModeSuggest, command)
+		if decision.Action == aix.SSHDecisionDeny {
 			conv.messages = append(conv.messages, aix.ChatMessage{
 				Role: "tool", ToolCallID: tc.ID,
-				Content: "命令被安全策略强制拒绝，未执行。原因: " + reason + "。请不要重复尝试，改用安全的方式完成目标，或向用户说明无法执行。",
+				Content: "命令被安全策略强制拒绝，未执行。原因: " + decision.Reason + "。请不要重复尝试，改用安全的方式完成目标，或向用户说明无法执行。",
 			})
-			*steps = append(*steps, model.AISshStep{
-				Command: command, Risk: level, Status: model.AISshStepDenied, Error: reason,
+			conv.appendStep(steps, model.AISshStep{
+				Command: command, Risk: model.AISshRiskDeny, Status: model.AISshStepDenied, Error: decision.Reason,
 			})
 			continue
 		}
-		if level == model.AISshRiskNormal && aix.IsSSHReadOnlyCommand(command) {
+		if decision.Action == aix.SSHDecisionAuto && decision.ReadOnly {
 			// 只读查询: 自动执行, 输出回传模型继续推理。
-			step, content := a.executeSSHStep(ctx, connID, command, timeout)
-			step.ReadOnly = true
+			step, content := a.executeSSHStepLive(ctx, conv, connID, command, timeout, true, decision.Risk)
 			*steps = append(*steps, step)
 			conv.messages = append(conv.messages, aix.ChatMessage{
 				Role: "tool", ToolCallID: tc.ID, Content: content,
@@ -691,13 +755,14 @@ func (a *App) processSSHSuggestCalls(
 	}
 }
 
-// processSSHExecCalls 顺序处理同一轮工具调用: 普通命令直接执行; deny 直接拒绝;
-// destructive 暂停并保存 pending, 返回待确认信息(由调用方拼装结果)。
+// processSSHExecCalls 顺序处理同一轮工具调用(标准/全权限模式):
+// 按 DecideSSHCommand 的决策矩阵执行: 只读自动(全权限更多), 写/危险确认, deny 按模式拒绝或确认。
 func (a *App) processSSHExecCalls(
 	ctx context.Context,
 	conv *sshAIConversation,
 	connID string,
 	p model.AIProvider,
+	mode string,
 	skills []aix.Skill,
 	calls []aix.ToolCall,
 	steps *[]model.AISshStep,
@@ -711,9 +776,13 @@ func (a *App) processSSHExecCalls(
 			a.processSSHSkillCall(conv, skills, tc, steps)
 			continue
 		}
-		// 能力包工具: read/write 直接执行; destructive 暂停等待用户二次确认(同轮剩余调用一并保存)。
+		// 能力包工具: read 自动执行; 标准模式 write/destructive 确认; 全权限全部自动执行。
 		if isCapabilityToolName(tc.Function.Name) {
-			if pause := a.handleCapabilityToolCall(ctx, conv, tc, steps, false); pause != nil {
+			if pause := a.handleCapabilityToolCall(ctx, conv, tc, steps, mode); pause != nil {
+				pauseRisk := pause.Risk
+				if pauseRisk == "" {
+					pauseRisk = model.PluginToolRiskWrite
+				}
 				conv.pending = &sshAIPending{
 					connID:     connID,
 					providerID: p.ID,
@@ -722,16 +791,23 @@ func (a *App) processSSHExecCalls(
 					command:    pause.Command,
 					reason:     pause.Reason,
 					kind:       model.AISshStepKindCapability,
+					mode:       mode,
+					risk:       pauseRisk,
 				}
+				pause.Mode = mode
 				return pause
 			}
 			continue
 		}
-		// 插件 AI 工具: read/write 直接执行; destructive 暂停等待用户二次确认。
+		// 插件 AI 工具: read 自动执行; 标准模式 write/destructive 确认; 全权限全部自动执行。
 		if b, ok := a.findPluginAgentTool(tc.Function.Name); ok {
-			if b.Tool.Risk == model.PluginToolRiskDestructive {
+			needConfirm := mode == model.AISshModeStandard && b.Tool.Risk != model.PluginToolRiskRead
+			if needConfirm {
 				summary := pluginToolSummary(b, tc.Function.Arguments)
-				reason := fmt.Sprintf("插件工具「%s」由插件声明为危险操作（destructive），执行前需用户确认", pluginToolTitle(b.Tool))
+				reason := fmt.Sprintf("插件工具「%s」会改变状态（%s），执行前需用户确认", pluginToolTitle(b.Tool), b.Tool.Risk)
+				if b.Tool.Risk == model.PluginToolRiskDestructive {
+					reason = fmt.Sprintf("插件工具「%s」由插件声明为危险操作（destructive），执行前需用户确认", pluginToolTitle(b.Tool))
+				}
 				conv.pending = &sshAIPending{
 					connID:     connID,
 					providerID: p.ID,
@@ -740,8 +816,13 @@ func (a *App) processSSHExecCalls(
 					command:    summary,
 					reason:     reason,
 					kind:       model.AISshStepKindPlugin,
+					mode:       mode,
+					risk:       b.Tool.Risk,
 				}
-				return &model.AISshPending{Kind: model.AISshStepKindPlugin, Command: summary, Reason: reason}
+				return &model.AISshPending{
+					Kind: model.AISshStepKindPlugin, Command: summary, Reason: reason,
+					Risk: b.Tool.Risk, Mode: mode,
+				}
 			}
 			step, content := a.execPluginAgentTool(ctx, b, tc.Function.Arguments)
 			*steps = append(*steps, step)
@@ -772,30 +853,32 @@ func (a *App) processSSHExecCalls(
 			})
 			continue
 		}
-		level, reason := aix.ClassifySSHCommand(command)
-		switch level {
-		case model.AISshRiskDeny:
+		decision := aix.DecideSSHCommand(mode, command)
+		switch decision.Action {
+		case aix.SSHDecisionDeny:
 			// 强制拒绝: 不可覆盖, 直接写回拒绝结果让模型换方案。
 			conv.messages = append(conv.messages, aix.ChatMessage{
 				Role: "tool", ToolCallID: tc.ID,
-				Content: "命令被安全策略强制拒绝，未执行。原因: " + reason + "。请不要重复尝试，改用安全的方式完成目标，或向用户说明无法执行。",
+				Content: "命令被安全策略强制拒绝，未执行。原因: " + decision.Reason + "。请不要重复尝试，改用安全的方式完成目标，或向用户说明无法执行。",
 			})
 			*steps = append(*steps, model.AISshStep{
-				Command: command, Risk: level, Status: model.AISshStepDenied, Error: reason,
+				Command: command, Risk: model.AISshRiskDeny, Status: model.AISshStepDenied, Error: decision.Reason,
 			})
-		case model.AISshRiskDestructive:
-			// 危险命令: 暂停, 等用户二次确认; 同轮剩余调用一并保存。
+		case aix.SSHDecisionConfirm:
+			// 写/敏感/危险命令(或全权限下的硬性禁止命令): 暂停等待用户确认; 同轮剩余调用一并保存。
 			conv.pending = &sshAIPending{
 				connID:     connID,
 				providerID: p.ID,
 				model:      p.Model,
 				toolCalls:  append([]aix.ToolCall(nil), calls[i:]...),
 				command:    command,
-				reason:     reason,
+				reason:     decision.Reason,
+				mode:       mode,
+				risk:       decision.Risk,
 			}
-			return &model.AISshPending{Command: command, Reason: reason}
+			return &model.AISshPending{Command: command, Reason: decision.Reason, Risk: decision.Risk, Mode: mode}
 		default:
-			step, content := a.executeSSHStep(ctx, connID, command, timeout)
+			step, content := a.executeSSHStepLive(ctx, conv, connID, command, timeout, decision.ReadOnly, decision.Risk)
 			*steps = append(*steps, step)
 			conv.messages = append(conv.messages, aix.ChatMessage{
 				Role: "tool", ToolCallID: tc.ID, Content: content,

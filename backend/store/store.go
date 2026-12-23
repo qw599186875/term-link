@@ -67,6 +67,8 @@ type Store struct {
 	transferOrderNew bool // true: transfer_history.json 内容按最新在前
 	// aiProviders AI Provider 配置(API Key 在解锁主密码时为密文)。
 	aiProviders []model.AIProvider
+	// aiSSHMu 串行化 AI 对话落盘(任务文件与索引独立于业务集合, 避免与 s.mu 长时间耦合)。
+	aiSSHMu sync.Mutex
 }
 
 // Options Open 可选参数。

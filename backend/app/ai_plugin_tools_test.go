@@ -171,20 +171,31 @@ func TestAISshPluginToolsStandardMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AISshChat: %v", err)
 	}
-	if res.Pending != nil {
-		t.Fatalf("read/write 工具不应暂停: %+v", res.Pending)
+	// 标准模式: read 直接执行, write 需确认(不因同轮有 read 而自动执行)。
+	if res.Pending == nil || res.Pending.Kind != model.AISshStepKindPlugin || res.Pending.Risk != model.PluginToolRiskWrite {
+		t.Fatalf("write 插件工具应暂停待确认: %+v", res)
 	}
-	if len(res.Steps) != 2 || res.Steps[0].Status != model.AISshStepDone || res.Steps[1].Status != model.AISshStepDone {
-		t.Fatalf("read/write 工具应都成功执行: %+v", res.Steps)
+	if len(res.Steps) != 1 || res.Steps[0].Status != model.AISshStepDone {
+		t.Fatalf("read 工具应先自动执行: %+v", res.Steps)
 	}
-	if res.Steps[0].ReadOnly {
-		t.Errorf("标准模式执行的工具不应标记只读: %+v", res.Steps[0])
+	if n := pluginNotesCount(t, a); n != 0 {
+		t.Fatalf("确认前写操作不应落库, 便签数=%d", n)
 	}
-	if !strings.Contains(res.Steps[1].Output, "便签已保存") {
-		t.Fatalf("写工具输出异常: %q", res.Steps[1].Output)
+	confirmed, err := a.AISshConfirm(model.AISshConfirmRequest{SessionKey: "plg-std-auto", Approve: true})
+	if err != nil {
+		t.Fatalf("AISshConfirm: %v", err)
+	}
+	if confirmed.Pending != nil {
+		t.Fatalf("确认后不应再次暂停: %+v", confirmed.Pending)
+	}
+	if len(confirmed.Steps) != 1 || confirmed.Steps[0].Status != model.AISshStepDone || confirmed.Steps[0].Risk != model.PluginToolRiskWrite {
+		t.Fatalf("确认后 write 工具应成功执行: %+v", confirmed.Steps)
+	}
+	if !strings.Contains(confirmed.Steps[0].Output, "便签已保存") {
+		t.Fatalf("写工具输出异常: %q", confirmed.Steps[0].Output)
 	}
 	if n := pluginNotesCount(t, a); n != 1 {
-		t.Fatalf("标准模式下写操作应落库, 便签数=%d", n)
+		t.Fatalf("确认后写操作应落库, 便签数=%d", n)
 	}
 
 	// 第二轮: destructive 工具暂停等待确认, 拒绝后不执行。

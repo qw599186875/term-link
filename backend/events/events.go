@@ -58,6 +58,9 @@ const (
 
 	// XshellOpen 收到通过 .xsh 文件启动的临时会话(前端收到后调用 XshellTakeLaunches 取走)。
 	XshellOpen = "xshell-open"
+
+	// AISshStream SSH AI 助手流式过程事件(负载 model.AISshStreamPayload)。
+	AISshStream = "ai-ssh-stream"
 )
 
 // UpdateProgressPayload 更新包下载进度负载。

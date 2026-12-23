@@ -247,14 +247,28 @@ func TestAISshCapabilitiesStandardMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AISshChat: %v", err)
 	}
-	if res.Pending != nil {
-		t.Fatalf("read/write 能力不应暂停: %+v", res.Pending)
+	if res.Pending == nil || res.Pending.Kind != model.AISshStepKindCapability || res.Pending.Risk != model.PluginToolRiskWrite {
+		t.Fatalf("write 能力应暂停等待确认: %+v", res)
 	}
-	if len(res.Steps) != 3 {
-		t.Fatalf("应有 3 个能力步骤, got %+v", res.Steps)
+	if len(res.Steps) != 1 || res.Steps[0].CapabilityID != "notes.dedupe" || !res.Steps[0].Preview {
+		t.Fatalf("write 能力前的预览应直接执行: %+v", res.Steps)
 	}
-	previewStep, runStep, noPreviewStep := res.Steps[0], res.Steps[1], res.Steps[2]
-
+	if n := len(pluginNoteNames(t, a)); n != 3 {
+		t.Fatalf("确认前不应修改便签, 数量=%d", n)
+	}
+	// 允许 write 能力后继续处理同轮剩余调用(不支持预览的 read 能力)。
+	confirmed, err := a.AISshConfirm(model.AISshConfirmRequest{SessionKey: "cap-standard", Approve: true})
+	if err != nil {
+		t.Fatalf("AISshConfirm: %v", err)
+	}
+	if confirmed.Pending != nil {
+		t.Fatalf("确认后不应再次暂停: %+v", confirmed.Pending)
+	}
+	if len(confirmed.Steps) != 2 {
+		t.Fatalf("确认后应执行 2 个能力步骤, got %+v", confirmed.Steps)
+	}
+	previewStep := res.Steps[0]
+	runStep, noPreviewStep := confirmed.Steps[0], confirmed.Steps[1]
 	if previewStep.CapabilityID != "notes.dedupe" || !previewStep.Preview || previewStep.Status != model.AISshStepDone ||
 		!previewStep.ReadOnly || previewStep.Risk != model.PluginToolRiskRead {
 		t.Fatalf("预览步骤异常: %+v", previewStep)
