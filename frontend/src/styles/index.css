@@ -45,6 +45,11 @@
   --tl-icon-fg-rgb: 11 15 20;
   --tl-overlay: #000000;
   --tl-overlay-rgb: 0 0 0;
+  /* 输入控件统一边框(与 Naive Input/Select 主题覆盖同源, 运行时由 skins.ts 按皮肤重写) */
+  --tl-input-border: rgba(139, 149, 167, 0.35);
+  --tl-input-border-hover: rgba(139, 149, 167, 0.6);
+  --tl-input-bg: #121822;
+  --tl-input-ring: rgba(61, 139, 255, 0.18);
   /* 终端专用配色(SSH 连接界面独立方案, 固定深色, 不随皮肤切换) */
   --tl-term-bg: #070A0E;
   --tl-term-bg-rgb: 7 10 14;
@@ -152,6 +157,31 @@ body.tl-pointer-dragging * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * 原生 input/select 统一边框样式: 仅统一边框/底色/聚焦光晕, 尺寸与圆角沿用各组件 Tailwind 类。
+ * 颜色全部读 --tl-input-* 变量, 与 Naive 的 Input/InternalSelection 覆盖保持一致并随皮肤切换。
+ */
+.tl-input {
+  border: 1px solid var(--tl-input-border);
+  background: var(--tl-input-bg);
+}
+.tl-input:hover {
+  border-color: var(--tl-input-border-hover);
+}
+.tl-input:focus {
+  outline: none;
+  border-color: var(--tl-primary);
+  box-shadow: 0 0 0 2px var(--tl-input-ring);
+}
+/* 标签栏横向滚动容器: 隐藏原生滚动条, 由底部进度条/滑块与滚轮代替 */
+.tl-tab-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.tl-tab-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 /* 呼吸圆点(连接状态) */

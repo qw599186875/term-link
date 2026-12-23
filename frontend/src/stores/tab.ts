@@ -17,6 +17,8 @@ export interface TabPane {
   title: string
   /** 会话类连接 id(标签级会话)。连接引擎绑定用 */
   sessionId?: string
+  /** SSH/SFTP 多账号: 当前窗格使用的账号下标(默认 0=默认账号), 标签右键可按账号重连。 */
+  accountIndex?: number
   protocol?: string
   connectionId?: string
   status?: 'connecting' | 'connected' | 'disconnected' | 'error'

@@ -5,10 +5,11 @@
  */
 import {computed, ref, watch} from 'vue'
 import {NButton, NSelect, useDialog, useMessage} from 'naive-ui'
-import {CheckCircle2, KeyRound, RefreshCw, ShieldAlert, ShieldCheck, UploadCloud} from 'lucide-vue-next'
-import {KeyList, SshDeployKey, SshDeployKeyCheck} from '@/bridge'
+import {CheckCircle2, ClipboardCopy, KeyRound, RefreshCw, ShieldAlert, ShieldCheck, UploadCloud} from 'lucide-vue-next'
+import {ClipboardSetText, KeyList, SshDeployKey, SshDeployKeyCheck} from '@/bridge'
 import {model} from '@/bridge/models'
 import ModalFrame from '@/components/common/ModalFrame.vue'
+import {buildDeployKeyCommand} from '@/utils/keyDeployCommand'
 
 const props = defineProps<{show: boolean; connectionId: string; targetLabel?: string}>()
 const emit = defineEmits<{'update:show': [v: boolean]}>()
@@ -28,6 +29,27 @@ const keyOptions = computed(() => keys.value.map((k) => ({
   value: k.id
 })))
 const selected = computed(() => keys.value.find((k) => k.id === selectedId.value) || null)
+/** 复制命令用的部署脚本: 末尾会校验公钥是否部署成功, 无法解析公钥时为空。 */
+const deployCommand = computed(() => {
+  const k = selected.value
+  return k ? buildDeployKeyCommand(k.publicKey || '', k.comment || '') : ''
+})
+
+/** 复制部署命令: 供用户直接粘贴到服务器终端执行(只读操作, 无需二次确认)。 */
+async function copyCommand() {
+  const cmd = deployCommand.value
+  if (!cmd) {
+    message.warning('当前公钥内容无法生成部署命令')
+    return
+  }
+  try {
+    const ok = await ClipboardSetText(cmd)
+    if (ok) message.success('部署命令已复制, 可粘贴到服务器终端执行(末尾会提示是否部署成功)')
+    else message.error('复制失败, 请检查系统剪贴板权限')
+  } catch (e) {
+    message.error(`复制失败：${String(e)}`)
+  }
+}
 
 watch(
   () => props.show,
@@ -143,6 +165,20 @@ function deploy() {
           <span class="ml-auto text-[10px] text-text-dim">{{ selected.fingerprint }}</span>
         </div>
         <pre class="mt-1 max-h-16 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-4 text-text-dim">{{ selected.publicKey }}</pre>
+      </div>
+
+      <!-- 手动部署命令: 复制后粘贴到服务器终端执行, 末尾自动校验公钥是否部署成功 -->
+      <div v-if="selected" class="rounded border border-line/60 bg-canvas/30 p-2">
+        <div class="flex items-center gap-2">
+          <span class="text-[11px] font-semibold text-text-sub">手动部署命令</span>
+          <span class="text-[10px] text-text-dim">粘贴到服务器终端执行, 末尾输出「公钥部署成功」</span>
+          <NButton size="tiny" secondary class="ml-auto" :disabled="!deployCommand" @click="copyCommand">
+            <template #icon><ClipboardCopy :size="11"/></template>
+            复制命令
+          </NButton>
+        </div>
+        <pre v-if="deployCommand" class="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-4 text-text-dim">{{ deployCommand }}</pre>
+        <div v-else class="mt-1 text-[10px] text-warn">公钥内容无法解析, 不能生成部署命令</div>
       </div>
 
       <!-- 检查结果 -->

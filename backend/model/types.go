@@ -69,6 +69,19 @@ type LoginScriptRef struct {
 	Content string `json:"content,omitempty"`
 }
 
+// SessionAccount SSH/SFTP 登录账号(支持多账号配置, 列表第一个为默认账号)。
+// 密码与私钥分字段保存: 无论当前 AuthMethod 是密码还是公钥, 两套数据都保留, 认证方式来回切换不丢数据。
+// 敏感字段(Password/PrivateKey/Passphrase)与 SessionConfig 顶层字段同样在开启主密码时加密存储。
+type SessionAccount struct {
+	Username               string `json:"username"`
+	AuthMethod             string `json:"authMethod,omitempty"`
+	Password               string `json:"password,omitempty"`
+	PrivateKey             string `json:"privateKey,omitempty"`
+	Passphrase             string `json:"passphrase,omitempty"`
+	PasswordCredentialID   string `json:"passwordCredentialId,omitempty"`
+	PrivateKeyCredentialID string `json:"privateKeyCredentialId,omitempty"`
+}
+
 // SessionConfig 会话配置(sessions.json)。password/privateKey/passphrase
 // 在未开启主密码时为明文；开启后为 base64(nonce||AES-GCM密文)。
 type SessionConfig struct {
@@ -140,6 +153,10 @@ type SessionConfig struct {
 
 	// SftpInitialDir SFTP 面板默认起始目录: 空=用户家目录; 支持 /abs、~/sub、相对家目录的 sub。
 	SftpInitialDir string `json:"sftpInitialDir,omitempty"`
+
+	// Accounts SSH/SFTP 多账号列表: 第一个为默认账号; 顶层 username/password/privateKey 等字段
+	// 始终作为默认账号的镜像(兼容旧数据与后台连接链路), 旧 sessions.json 无该字段时回退顶层字段。
+	Accounts []SessionAccount `json:"accounts,omitempty"`
 }
 
 // SessionFolder 会话文件夹(folders.json)。

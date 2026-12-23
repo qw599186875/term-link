@@ -177,24 +177,93 @@ func (a *App) SetDataDir(newDir string) (model.SetDataDirResult, error) {
 
 // --- 加密字段辅助 ---
 
+// encryptAccount 加密单个 SSH/SFTP 账号的敏感字段(密码/私钥/口令)。
+func (a *App) encryptAccount(acc *model.SessionAccount) error {
+	var err error
+	if acc.Password != "" {
+		if acc.Password, err = a.crypto.EncryptField(acc.Password); err != nil {
+			return err
+		}
+	}
+	if acc.PrivateKey != "" {
+		if acc.PrivateKey, err = a.crypto.EncryptField(acc.PrivateKey); err != nil {
+			return err
+		}
+	}
+	if acc.Passphrase != "" {
+		if acc.Passphrase, err = a.crypto.EncryptField(acc.Passphrase); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// decryptAccount 解密单个账号的敏感字段。
+func (a *App) decryptAccount(acc *model.SessionAccount) error {
+	var err error
+	if acc.Password != "" {
+		if acc.Password, err = a.crypto.DecryptField(acc.Password); err != nil {
+			return err
+		}
+	}
+	if acc.PrivateKey != "" {
+		if acc.PrivateKey, err = a.crypto.DecryptField(acc.PrivateKey); err != nil {
+			return err
+		}
+	}
+	if acc.Passphrase != "" {
+		if acc.Passphrase, err = a.crypto.DecryptField(acc.Passphrase); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mirrorDefaultAccount 把默认账号(Accounts[0])的账号与凭据字段镜像到顶层旧字段。
+// 加密阶段镜像密文、解密阶段镜像明文, 保证顶层字段始终与默认账号一致,
+// 旧读取方(隧道/代理链/数据连接等)无需感知多账号模型。
+func mirrorDefaultAccount(s *model.SessionConfig) {
+	if len(s.Accounts) == 0 {
+		return
+	}
+	acc := s.Accounts[0]
+	s.Username = acc.Username
+	s.AuthMethod = acc.AuthMethod
+	s.Password = acc.Password
+	s.PrivateKey = acc.PrivateKey
+	s.Passphrase = acc.Passphrase
+	s.PasswordCredentialID = acc.PasswordCredentialID
+	s.PrivateKeyCredentialID = acc.PrivateKeyCredentialID
+}
+
 func (a *App) encryptSensitive(s *model.SessionConfig) error {
 	if !a.crypto.IsUnlocked() {
 		return nil
 	}
 	var err error
-	if s.Password != "" {
-		if s.Password, err = a.crypto.EncryptField(s.Password); err != nil {
-			return err
+	if len(s.Accounts) > 0 {
+		// 多账号: 逐个加密后把默认账号镜像到顶层, 避免顶层字段明文残留或重复加密。
+		for i := range s.Accounts {
+			if err := a.encryptAccount(&s.Accounts[i]); err != nil {
+				return err
+			}
 		}
-	}
-	if s.PrivateKey != "" {
-		if s.PrivateKey, err = a.crypto.EncryptField(s.PrivateKey); err != nil {
-			return err
+		mirrorDefaultAccount(s)
+	} else {
+		if s.Password != "" {
+			if s.Password, err = a.crypto.EncryptField(s.Password); err != nil {
+				return err
+			}
 		}
-	}
-	if s.Passphrase != "" {
-		if s.Passphrase, err = a.crypto.EncryptField(s.Passphrase); err != nil {
-			return err
+		if s.PrivateKey != "" {
+			if s.PrivateKey, err = a.crypto.EncryptField(s.PrivateKey); err != nil {
+				return err
+			}
+		}
+		if s.Passphrase != "" {
+			if s.Passphrase, err = a.crypto.EncryptField(s.Passphrase); err != nil {
+				return err
+			}
 		}
 	}
 	if s.ElevatePassword != "" {
@@ -223,19 +292,29 @@ func (a *App) encryptSensitive(s *model.SessionConfig) error {
 
 func (a *App) decryptSensitive(s *model.SessionConfig) error {
 	var err error
-	if s.Password != "" {
-		if s.Password, err = a.crypto.DecryptField(s.Password); err != nil {
-			return err
+	if len(s.Accounts) > 0 {
+		// 多账号: 逐账号解密后镜像默认账号到顶层, 密码与私钥两套数据都保留。
+		for i := range s.Accounts {
+			if err := a.decryptAccount(&s.Accounts[i]); err != nil {
+				return err
+			}
 		}
-	}
-	if s.PrivateKey != "" {
-		if s.PrivateKey, err = a.crypto.DecryptField(s.PrivateKey); err != nil {
-			return err
+		mirrorDefaultAccount(s)
+	} else {
+		if s.Password != "" {
+			if s.Password, err = a.crypto.DecryptField(s.Password); err != nil {
+				return err
+			}
 		}
-	}
-	if s.Passphrase != "" {
-		if s.Passphrase, err = a.crypto.DecryptField(s.Passphrase); err != nil {
-			return err
+		if s.PrivateKey != "" {
+			if s.PrivateKey, err = a.crypto.DecryptField(s.PrivateKey); err != nil {
+				return err
+			}
+		}
+		if s.Passphrase != "" {
+			if s.Passphrase, err = a.crypto.DecryptField(s.Passphrase); err != nil {
+				return err
+			}
 		}
 	}
 	if s.ElevatePassword != "" {

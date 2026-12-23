@@ -98,6 +98,7 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 	if err := validateOwnershipToken(target, "提权用户"); err != nil {
 		return false, err.Error(), nil
 	}
+	m.emitProgress(h, "elevate", "开始提权("+h.elevMode+" → "+target+")…", true)
 	if h.elevMode == modeSu && h.elevPassword == "" {
 		return false, "su 提权需要配置密码", nil
 	}
@@ -109,6 +110,7 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 				msg = err.Error()
 			}
 			slog.Warn("sshx elevate", "conn", connID, "sudo probe failed", msg)
+			m.emitProgress(h, "elevate", "sudo 校验失败: "+msg, false)
 			return false, "sudo 校验失败: " + msg, nil
 		}
 	}
@@ -125,32 +127,75 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 	}
 
 	if h.elevMode == modeSudo {
-		// 先关闭回显再输入密码, 避免密码明文显示; 提权成功后恢复回显
-		if err := write("stty -echo\n"); err != nil {
-			return false, "", err
-		}
-		time.Sleep(120 * time.Millisecond)
-		flags := sudoFlags(h.elevPassword)
+		// 与 su 一致改为观察终端输出: 先关闭回显再启动 sudo, 出现密码提示后才写密码;
+		// 失败(密码错误/无 sudo 权限/需要密码)时 Ctrl+C 清理并恢复回显, 避免终端停在无回显等待态。
+		watch := h.expectSuPrompt()
+		defer h.stopSuPrompt()
+		_ = write("stty -echo\n")
+		time.Sleep(100 * time.Millisecond)
 		var cmd string
-		if target == "" {
-			cmd = "sudo " + flags + " -i"
+		if h.elevPassword == "" {
+			// 未配置提权密码: -n 只允许免密 sudo, 需要密码时立即报错
+			cmd = "sudo -n -p '' -u " + target + " -i"
 		} else {
-			cmd = "sudo " + flags + " -u " + target + " -i"
+			// 固定提示文案以带冒号的 password 结尾, notifyOutput 据此识别密码提示
+			cmd = "sudo -p '[sudo] password: ' -u " + target + " -i"
 		}
 		if err := write(cmd + "\n"); err != nil {
+			_ = write("stty echo\n")
 			return false, "", err
 		}
-		time.Sleep(250 * time.Millisecond)
-		if h.elevPassword != "" {
-			if err := write(h.elevPassword + "\n"); err != nil {
-				return false, "", err
+		restore := func() {
+			if err := write("stty echo\n"); err != nil {
+				slog.Warn("sshx elevate", "conn", connID, "restore echo failed", err)
 			}
 		}
-		time.Sleep(450 * time.Millisecond)
-		if err := write("stty echo\n"); err != nil {
-			slog.Warn("sshx elevate", "conn", connID, "restore echo failed", err)
+		// 等待密码提示或失败文案; 返回 (是否出现密码提示, 是否收到失败文案)
+		waitSignal := func(timeout time.Duration) (bool, bool) {
+			select {
+			case <-watch.prompt:
+				return true, false
+			case <-watch.fail:
+				return false, true
+			case <-time.After(timeout):
+				return false, false
+			}
 		}
+		if h.elevPassword != "" {
+			prompted, failed := waitSignal(1500 * time.Millisecond)
+			if failed {
+				restore()
+				return false, "sudo 提权失败: 当前账号无 sudo 权限或目标用户被拒绝", nil
+			}
+			if prompted {
+				if err := write(h.elevPassword + "\n"); err != nil {
+					_ = write("\x03")
+					restore()
+					return false, "", err
+				}
+				prompted2, failed2 := waitSignal(1500 * time.Millisecond)
+				if failed2 || prompted2 {
+					// 密码错误会再次提示或输出失败文案: Ctrl+C 结束 sudo, 避免残留提示吞掉后续命令
+					_ = write("\x03")
+					time.Sleep(120 * time.Millisecond)
+					restore()
+					if prompted2 {
+						return false, "sudo 密码错误: 服务器再次要求输入密码", nil
+					}
+					return false, "sudo 认证失败: 密码错误或当前账号无 sudo 权限", nil
+				}
+			}
+			// 未出现密码提示(免密 sudo)或已写密码且无失败/再次提示: 视为提权成功
+		} else {
+			_, failed := waitSignal(1200 * time.Millisecond)
+			if failed {
+				restore()
+				return false, "sudo 需要密码: 当前账号未配置免密 sudo, 请在会话提权设置中填写提权密码, 或改用 su 方式", nil
+			}
+		}
+		restore()
 		slog.Info("sshx elevate", "conn", connID, "mode", h.elevMode, "user", target)
+		m.emitProgress(h, "elevate", "已通过 sudo 提权到 "+target, true)
 		return true, "已通过 sudo 提权到 " + target, nil
 	}
 
@@ -166,12 +211,14 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 	case <-watch.prompt:
 	case <-watch.fail:
 		_ = write("stty echo\n")
+		m.emitProgress(h, "elevate", "su 切换失败: 目标用户不允许切换或认证被拒绝", false)
 		return false, "su 切换失败: 目标用户不允许切换或认证被拒绝", nil
 	case <-time.After(5 * time.Second):
 		// 未等到提示时 su 可能仍在等待密码, 先 Ctrl+C 结束它, 否则后续命令会被当成密码输入。
 		_ = write("\x03")
 		time.Sleep(120 * time.Millisecond)
 		_ = write("stty echo\n")
+		m.emitProgress(h, "elevate", "未检测到 su 密码提示(5s), 可能已免密切换或 su 不可用", false)
 		return false, "未检测到 su 密码提示(5s), 可能已免密切换或 su 不可用", nil
 	}
 	if h.elevPassword != "" {
@@ -185,9 +232,11 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 		_ = write("\x03")
 		time.Sleep(120 * time.Millisecond)
 		_ = write("stty echo\n")
+		m.emitProgress(h, "elevate", "su 密码错误: 终端再次要求输入密码", false)
 		return false, "su 密码错误: 终端再次要求输入密码", nil
 	case <-watch.fail:
 		_ = write("stty echo\n")
+		m.emitProgress(h, "elevate", "su 认证失败: 密码错误或目标用户不可切换", false)
 		return false, "su 认证失败: 密码错误或目标用户不可切换", nil
 	case <-time.After(1200 * time.Millisecond):
 	}
@@ -195,6 +244,7 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 		slog.Warn("sshx elevate", "conn", connID, "restore echo failed", err)
 	}
 	slog.Info("sshx elevate", "conn", connID, "mode", h.elevMode, "user", target)
+	m.emitProgress(h, "elevate", "已通过 su 提权到 "+target, true)
 	return true, "已通过 su 提权到 " + target, nil
 }
 
@@ -235,7 +285,23 @@ func (h *ConnHandle) notifyOutput(data []byte) {
 		default:
 		}
 	}
-	if bytes.Contains(data, []byte("Authentication failure")) || bytes.Contains(data, []byte("认证失败")) {
+	// sudo/su 认证失败与参数错误文案(命中任一即视为提权失败)
+	failPatterns := [][]byte{
+		[]byte("Authentication failure"),
+		[]byte("认证失败"),
+		[]byte("Sorry, try again"),
+		[]byte("incorrect password attempt"),
+		[]byte("not in the sudoers"),
+		[]byte("a password is required"),
+	}
+	failed := false
+	for _, p := range failPatterns {
+		if bytes.Contains(data, p) {
+			failed = true
+			break
+		}
+	}
+	if failed {
 		select {
 		case w.fail <- struct{}{}:
 		default:

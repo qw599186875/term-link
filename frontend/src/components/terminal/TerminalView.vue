@@ -6,7 +6,7 @@ import {SearchAddon} from '@xterm/addon-search'
 import {WebLinksAddon} from '@xterm/addon-web-links'
 import {WebglAddon} from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
-import {NButton, NInput, NModal, useMessage} from 'naive-ui'
+import {NButton, NInput, NModal, NSelect, useMessage} from 'naive-ui'
 import {
   Activity, ArrowDownToLine, ArrowLeftRight, CaseSensitive, ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser,
   Globe, KeyRound, LoaderCircle, PlugZap, RotateCw, Save, Search, TextSelect, X
@@ -18,6 +18,7 @@ import {useMonitorStore} from '@/stores/monitor'
 import {useUiStore} from '@/stores/ui'
 import type {TabPane} from '@/stores/tab'
 import {getTarget} from '@/utils/transient'
+import type {model} from '@/bridge/models'
 import {stringToBase64} from '@/utils/binary'
 import {formatLocalShort} from '@/utils/time'
 import {hasOpenModal, isActiveTermPane, isTypingFocus, setActiveTermPane} from '@/utils/focusGuard'
@@ -36,10 +37,11 @@ import {
   SshAuthRespond, SshConnect, SshDisconnect, SshElevate, SshOpenShell, SshResize, SshWrite,
   SerialClose, SerialConnect, SerialWrite,
   TelnetClose, TelnetConnect, TelnetWrite,
-  onLocalTermData, onLocalTermStatus, onSerialData, onSshAuthRequest, onSshData, onSshShellReady,
-  onSshStatus, onTelnetData
+  onLocalTermData, onLocalTermStatus, onSerialData, onSshAuthRequest, onSshData, onSshProgress,
+  onSshShellReady, onSshStatus, onTelnetData
 } from '@/bridge'
 import {buildSSHRequest} from '@/utils/sshreq'
+import {accountAt, accountsOf, withAccountPatch} from '@/utils/sessionAccounts'
 import {showOpError} from '@/utils/opError'
 import {useLoginScripts} from '@/composables/useLoginScripts'
 import {useTabClose} from '@/composables/useTabClose'
@@ -85,32 +87,100 @@ const authOpen = ref(false)
 const authReq = ref<AuthInfoPayload | null>(null)
 const authAnswers = ref<string[]>([])
 
-/* 连接前补录登录密码: 会话未配置密码时仅用于本次连接, 不落盘。 */
+/** 连接过程日志(由 ssh-progress 事件追加): 连接/失败遮罩内逐行展示, 失败原因可一并复制。 */
+const connLogs = ref<{time: string; stage: string; message: string; ok: boolean}[]>([])
+function pushConnLog(p: {stage?: string; message: string; ok: boolean}) {
+  const d = new Date()
+  const time = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':')
+  connLogs.value.push({time, stage: p.stage || '', message: p.message, ok: p.ok})
+  if (connLogs.value.length > 120) connLogs.value.splice(0, connLogs.value.length - 120)
+}
+
+/* 连接前补录登录密码 / 认证失败重输密码: 同一弹窗复用, 输入密码默认仅用于本次连接。 */
 const pwdPromptOpen = ref(false)
 const pwdPromptValue = ref('')
+/** 密码弹窗模式: missing=连接前缺少密码; auth=认证失败后重输/切换账号。 */
+const pwdPromptMode = ref<'missing' | 'auth'>('missing')
+/** 认证失败弹窗展示的失败原因。 */
+const pwdAuthReason = ref('')
+/** 密码弹窗选中的账号下标(认证失败多账号可切换, 默认当前窗格账号)。 */
+const pwdAccountIndex = ref(0)
 /** 密码弹窗: 是否勾选"保存密码"(仅非全局密码场景可选)。 */
 const pwdSaveWanted = ref(false)
 /** 密码弹窗: 会话是否引用了全局密码凭据(全局密码不允许自动保存)。 */
 const pwdGlobalHint = ref('')
-/** 本次连接成功后是否要把输入密码写回会话(由 pwdSaveWanted 决定)。 */
+/** 本次连接成功后是否要把输入密码写回会话(由 pwdSaveWanted 决定)及对应账号下标。 */
 let pendingSavePassword = ''
+let pendingSaveAccountIndex = 0
+/** 认证失败弹窗提交的密码: 供下一次 start() 临时覆盖连接请求(不落盘也能重试)。 */
+let pendingConnectPassword = ''
 let pwdResolve: ((v: string | null) => void) | null = null
 
-/** 取会话的全局密码提示: 配置了全局密码凭据时返回说明文案, 否则空串。 */
-function globalPasswordHint(): string {
+/** 当前窗格使用的 SSH 账号下标(默认 0=默认账号)。 */
+function currentAccountIndex(): number {
+  return props.pane.accountIndex ?? 0
+}
+
+/** 取当前会话/临时连接目标对象(供账号列表与凭据提示复用)。 */
+function sshAccountSource(): (model.SessionConfig | {
+  username?: string; authMethod?: string; password?: string; privateKey?: string; passphrase?: string
+  passwordCredentialId?: string; privateKeyCredentialId?: string; accounts?: unknown
+}) | null {
   const s = sessionStore.sessionById(groupId)
-  if (s?.passwordCredentialId) return '当前会话使用全局密码凭据, 密码由凭据库统一管理, 不能自动保存到会话。'
+  if (s) return s
+  const t = getTarget(groupId)
+  if (!t) return null
+  return {
+    username: t.username, authMethod: t.authMethod, password: t.password,
+    privateKey: t.privateKey, passphrase: t.passphrase,
+    passwordCredentialId: t.passwordCredentialId, privateKeyCredentialId: t.privateKeyCredentialId,
+    accounts: t.accounts
+  }
+}
+
+/** 取指定账号的全局密码提示: 配置了全局密码凭据时返回说明文案, 否则空串。 */
+function globalPasswordHint(index = currentAccountIndex()): string {
+  const src = sshAccountSource()
+  if (!src) return ''
+  const acc = accountAt(src as never, index)
+  if (acc?.passwordCredentialId) return '当前账号使用全局密码凭据, 密码由凭据库统一管理, 不能自动保存到会话。'
   const globalId = useUiStore().settings?.sshPasswordCredentialId
-  if (s && !s.password && !s.passwordCredentialId && globalId) {
-    return '当前使用全局默认密码, 不能自动保存到会话。'
+  if (!acc?.password && !acc?.passwordCredentialId && globalId) {
+    return '当前账号使用全局默认密码, 不能自动保存到会话。'
   }
   return ''
 }
 
-function askPassword(): Promise<string | null> {
+/** 认证失败弹窗的账号下拉选项(多账号时显示, 默认选中当前窗格账号)。 */
+const pwdAccountOptions = computed(() => {
+  const src = sshAccountSource()
+  const list = accountsOf(src as never)
+  return list.map((a, i) => ({
+    label: `${a.username || `账号 #${i + 1}`}${i === 0 ? '（默认）' : ''}`,
+    value: i
+  }))
+})
+
+/** 认证失败弹窗当前选中账号的 用户名@主机:端口 说明。 */
+const pwdAccountHint = computed(() => {
+  const src = sshAccountSource()
+  if (!src) return ''
+  const idx = pwdPromptMode.value === 'auth' ? pwdAccountIndex.value : currentAccountIndex()
+  const acc = accountAt(src as never, idx)
+  const s = sessionStore.sessionById(groupId)
+  const t = s ? undefined : getTarget(groupId)
+  const host = s?.host || t?.host || ''
+  const port = Number(s?.port || t?.port || 22)
+  return `${acc?.username || '(未填写用户名)'}@${host}:${port}`
+})
+
+function askPassword(mode: 'missing' | 'auth' = 'missing', reason = ''): Promise<string | null> {
+  pwdPromptMode.value = mode
+  pwdAuthReason.value = reason
   pwdPromptValue.value = ''
   pwdSaveWanted.value = false
-  pwdGlobalHint.value = globalPasswordHint()
+  pwdAccountIndex.value = currentAccountIndex()
+  pwdGlobalHint.value = globalPasswordHint(pwdAccountIndex.value)
   pwdPromptOpen.value = true
   return new Promise((resolve) => {
     pwdResolve = resolve
@@ -121,6 +191,7 @@ function submitPwdPrompt() {
   pwdPromptOpen.value = false
   // 有全局密码提示时不允许保存(禁用勾选框, 此处再兜底一次)
   pendingSavePassword = pwdSaveWanted.value && !pwdGlobalHint.value ? pwdPromptValue.value : ''
+  pendingSaveAccountIndex = pwdPromptMode.value === 'auth' ? pwdAccountIndex.value : currentAccountIndex()
   pwdResolve?.(pwdPromptValue.value)
   pwdResolve = null
 }
@@ -131,20 +202,57 @@ function cancelPwdPrompt() {
   pwdResolve = null
 }
 
+watch(pwdAccountIndex, (v) => {
+  if (pwdPromptOpen.value) pwdGlobalHint.value = globalPasswordHint(v)
+})
+
+/** 将密码写回会话指定账号(同步顶层默认账号镜像, 并清除该账号的全局密码引用使手填密码优先)。 */
+async function savePasswordToSession(pwd: string, index: number): Promise<boolean> {
+  const s = sessionStore.sessionById(groupId)
+  if (!s) return false
+  const next = withAccountPatch(s, index, {
+    password: pwd,
+    authMethod: 'password',
+    passwordCredentialId: ''
+  })
+  await UpdateSession(next)
+  await sessionStore.refreshSessions()
+  return true
+}
+
 /** 连接成功后把临时输入的密码写回会话(用户勾选了"保存密码"时)。 */
 async function persistPendingPassword() {
   if (!pendingSavePassword) return
   const pwd = pendingSavePassword
+  const idx = pendingSaveAccountIndex
   pendingSavePassword = ''
-  const s = sessionStore.sessionById(groupId)
-  if (!s) return
   try {
-    await UpdateSession({...s, password: pwd, authMethod: 'password'})
-    await sessionStore.refreshSessions()
-    message.success('密码已保存到会话')
+    const saved = await savePasswordToSession(pwd, idx)
+    if (saved) message.success('密码已保存到会话')
   } catch (e) {
     showOpError('保存密码失败', e)
   }
+}
+
+/** 认证失败处理: 弹出密码框, 允许重输密码或切换账号后立即重连。 */
+async function handleAuthFailure(reason: string) {
+  pushConnLog({stage: 'auth', message: '认证失败, 等待重新输入密码或切换账号', ok: false})
+  const pwd = await askPassword('auth', reason)
+  if (!pwd) return
+  const idx = pwdAccountIndex.value
+  if (idx !== currentAccountIndex()) tabStore.patchPane(connId, {accountIndex: idx})
+  const wantSave = pendingSavePassword
+  pendingSavePassword = ''
+  if (wantSave) {
+    try {
+      const saved = await savePasswordToSession(pwd, idx)
+      if (saved) message.success('密码已保存到会话')
+    } catch (e) {
+      showOpError('保存密码失败', e)
+    }
+  }
+  pendingConnectPassword = pwd
+  retry()
 }
 
 /* 主机密钥指纹确认(首次连接 TOFU): 信任后自动重连本窗格。 */
@@ -343,8 +451,9 @@ function currentDim() {
 }
 
 function sshRequest() {
+  const idx = currentAccountIndex()
   const s = sessionStore.sessionById(groupId)
-  if (s) return buildSSHRequest(s)
+  if (s) return buildSSHRequest(s, idx)
   const t = getTarget(groupId)
   if (!t) return null
   return buildSSHRequest({
@@ -357,8 +466,9 @@ function sshRequest() {
     privateKey: t.privateKey || '',
     passphrase: t.passphrase || '',
     passwordCredentialId: t.passwordCredentialId,
-    privateKeyCredentialId: t.privateKeyCredentialId
-  })
+    privateKeyCredentialId: t.privateKeyCredentialId,
+    accounts: t.accounts
+  }, idx)
 }
 
 function serialOpt() {
@@ -375,6 +485,7 @@ function serialOpt() {
 }
 
 async function start() {
+  if (engine() === 'ssh') connLogs.value = []
   patchStatus('connecting')
   if (engine() === 'local') {
     const {cols, rows} = currentDim()
@@ -406,6 +517,13 @@ async function start() {
     patchStatus('error')
     return
   }
+  // 认证失败弹窗提交的密码: 仅本次连接临时覆盖请求(未勾选保存时不落盘)
+  const override = pendingConnectPassword
+  pendingConnectPassword = ''
+  if (override) {
+    req.authMethod = 'password'
+    req.password = override
+  }
   // 会话未配置密码: 先提示输入, 避免直接以 [none] 认证失败。
   if (req.authMethod === 'password' && !req.password) {
     const pwd = await askPassword()
@@ -414,6 +532,7 @@ async function start() {
       stopReason.value = '未配置登录密码, 已取消输入'
       stoppedAt.value = new Date().toISOString()
       patchStatus('error')
+      pushConnLog({stage: 'auth', message: stopReason.value, ok: false})
       return
     }
     req.password = pwd
@@ -476,6 +595,10 @@ function subscribe() {
   offs.push(onSshShellReady((p) => {
     if (p.connectionId === connId) void afterShellReady()
   }))
+  offs.push(onSshProgress((p) => {
+    if (p.connectionId !== connId) return
+    pushConnLog({stage: p.stage, message: p.message, ok: p.ok})
+  }))
   offs.push(onSshStatus((p) => {
     if (p.connectionId !== connId) return
     if (p.status === 'connected') {
@@ -498,6 +621,10 @@ function subscribe() {
       patchStatus('error')
       // 主机密钥校验失败(未知主机/密钥变更): 弹指纹确认, 信任后自动重连本窗格。
       promptHostKey(p, retry)
+      // 认证失败(缺凭据/私钥不可用/密码错误等): 弹密码框, 允许重输密码或切换账号重连。
+      if (p.authFailed && !p.hostKeyFingerprint) {
+        void handleAuthFailure(p.message || stopReason.value)
+      }
     } else if (p.status === 'disconnected') {
       state.value = 'disconnected'
       stopReason.value = p.message || '连接已断开'
@@ -544,19 +671,34 @@ async function shutdown() {
  * 交互 shell 就绪后的初始化: 先按会话配置尝试提权(sudo/su), 再执行登录脚本。
  * 提权会向终端写入密码序列, 因此必须在登录脚本之前完成, 避免脚本输出干扰密码输入。
  */
+/** 提权失败时在终端内写出醒目提示(原因 + 处置建议), 避免界面无反馈让用户误以为已切换。 */
+function writeElevateFailureNotice(msg: string) {
+  const s = sessionStore.sessionById(groupId)
+  const mode = s?.elevateMode === 'sudo' ? 'sudo' : 'su'
+  const hint = mode === 'sudo'
+    ? 'sudo 需该账号具备 sudoers 授权且密码正确; 普通用户建议在会话编辑中改用 su 提权方式。'
+    : '请检查提权目标用户与密码是否正确。'
+  const text = `[自动提权失败] ${msg || '未执行提权'}。${hint}`
+  term?.write(`\r\n\x1b[1;33m${text}\x1b[0m\r\n`)
+  pushConnLog({stage: 'elevate', message: text, ok: false})
+}
+
 async function afterShellReady() {
   // 提权会向终端写入密码: 期间关闭输入提示, 避免候选层抢输入
   elevateBusy = true
   try {
     const r = await SshElevate(connId)
     const msg = String(r?.message || '').trim()
-    if (msg) {
-      if (r?.ok) message.success(msg)
-      else message.warning(msg)
+    if (r?.ok) {
+      if (msg) message.success(msg)
+    } else {
+      if (msg) message.warning(msg)
+      writeElevateFailureNotice(msg)
     }
   } catch (e) {
     console.error('提权执行失败', e)
     message.error('提权执行失败, 请查看日志')
+    writeElevateFailureNotice(String((e as Error)?.message || e || '提权执行异常'))
   } finally {
     elevateBusy = false
   }
@@ -861,6 +1003,10 @@ async function copyStopReason() {
     `原因: ${stopReason.value || '未知'}`,
     `断开时间: ${stoppedAt.value ? formatLocalShort(stoppedAt.value) : '—'}`
   ]
+  if (connLogs.value.length) {
+    lines.push('', '连接过程:')
+    for (const l of connLogs.value) lines.push(`[${l.time}] ${l.ok ? '通过' : '失败'} ${l.message}`)
+  }
   try {
     await ClipboardSetText(lines.join('\n'))
     message.success('已复制断开详情')
@@ -1161,13 +1307,26 @@ if (typeof ResizeObserver !== 'undefined') {
             <X :size="13"/>
           </button>
         </div>
-      <!-- 连接中遮罩 -->
+      <!-- 连接中遮罩: 展示连接过程日志(ssh-progress), 一眼看出卡在哪一步 -->
       <div
         v-if="state === 'connecting'"
-        class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/40"
+        class="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/55 px-4"
       >
         <LoaderCircle :size="26" class="tl-spin text-primary"/>
         <div class="text-xs text-text-sub">正在连接 {{ pane.title }} …</div>
+        <div
+          v-if="connLogs.length"
+          class="pointer-events-auto max-h-36 w-[82%] max-w-[620px] overflow-auto rounded border border-line/60 bg-black/50 p-2 text-left font-mono text-[10px] leading-4 select-text"
+        >
+          <div
+            v-for="(l, i) in connLogs"
+            :key="i"
+            class="whitespace-pre-wrap break-all"
+            :class="l.ok ? 'text-text-sub' : 'text-danger'"
+          >
+            <span class="text-text-dim">{{ l.time }}</span> {{ l.ok ? '·' : '✗' }} {{ l.message }}
+          </div>
+        </div>
       </div>
       <!-- 停止态遮罩: MobaXterm 风格提示 + 快捷键 -->
       <div
@@ -1185,6 +1344,26 @@ if (typeof ResizeObserver !== 'undefined') {
         </div>
         <div class="text-[11px] text-text-dim">
           断开时间 {{ stoppedAt ? formatLocalShort(stoppedAt) : '—' }}
+        </div>
+        <!-- 连接过程日志: 失败时保留并支持复制, 快速定位卡点/认证失败原因 -->
+        <div
+          v-if="connLogs.length"
+          class="w-[82%] max-w-[680px] rounded border border-line/60 bg-black/50 p-2"
+        >
+          <div class="mb-1 flex items-center justify-between text-[10px] text-text-dim">
+            <span>连接过程</span>
+            <span>{{ connLogs.length }} 条</span>
+          </div>
+          <div class="max-h-28 overflow-auto text-left font-mono text-[10px] leading-4 select-text">
+            <div
+              v-for="(l, i) in connLogs"
+              :key="i"
+              class="whitespace-pre-wrap break-all"
+              :class="l.ok ? 'text-text-sub' : 'text-danger'"
+            >
+              <span class="text-text-dim">{{ l.time }}</span> {{ l.ok ? '·' : '✗' }} {{ l.message }}
+            </div>
+          </div>
         </div>
         <div class="flex flex-col items-center gap-0.5 text-[11px] text-text-dim">
           <span>按 <kbd class="rounded border border-line bg-white/5 px-1">回车</kbd> 退出选项卡</span>
@@ -1265,20 +1444,33 @@ if (typeof ResizeObserver !== 'undefined') {
       :target-label="pane.title"
     />
 
-    <!-- 连接前补录密码(仅本次连接, 不落盘); 关闭弹窗等同取消, 避免连接一直等待 -->
+    <!-- 密码弹窗: missing=连接前补录密码; auth=认证失败后重输密码/切换账号(仅本次连接, 勾选后保存) -->
     <ModalFrame
       :show="pwdPromptOpen"
-      title="需要登录密码"
-      :width="380"
-      max-height="40vh"
+      :title="pwdPromptMode === 'auth' ? 'SSH 认证失败，请重新输入密码' : '需要登录密码'"
+      :width="430"
+      max-height="55vh"
       @update:show="(v: boolean) => { if (!v) cancelPwdPrompt() }"
     >
-      <div class="text-[11px] leading-5 text-text-dim">会话未配置密码，请输入登录密码。</div>
+      <div
+        v-if="pwdPromptMode === 'auth'"
+        class="rounded border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] leading-4 break-all text-danger"
+      >
+        认证失败原因: {{ pwdAuthReason || '认证被拒绝' }}
+      </div>
+      <div v-else class="text-[11px] leading-5 text-text-dim">会话未配置密码，请输入登录密码。</div>
+      <div v-if="pwdAccountOptions.length > 1" class="mt-2">
+        <div class="mb-1 text-[11px] text-text-dim">登录账号（可切换其它账号重连）</div>
+        <NSelect v-model:value="pwdAccountIndex" :options="pwdAccountOptions" size="small"/>
+      </div>
+      <div v-if="pwdAccountOptions.length" class="mt-1 text-[10px] text-text-dim">
+        当前账号: {{ pwdAccountHint }}
+      </div>
       <NInput
         v-model:value="pwdPromptValue"
         type="password"
         show-password-on="click"
-        placeholder="登录密码"
+        :placeholder="pwdPromptMode === 'auth' ? '重新输入登录密码' : '登录密码'"
         class="mt-2"
         autofocus
         @keydown.enter="submitPwdPrompt"
@@ -1296,7 +1488,9 @@ if (typeof ResizeObserver !== 'undefined') {
       >{{ pwdGlobalHint }}</div>
       <template #footer>
         <NButton size="small" @click="cancelPwdPrompt">取消</NButton>
-        <NButton size="small" type="primary" :disabled="!pwdPromptValue" @click="submitPwdPrompt">连接</NButton>
+        <NButton size="small" type="primary" :disabled="!pwdPromptValue" @click="submitPwdPrompt">
+          {{ pwdPromptMode === 'auth' ? '重新连接' : '连接' }}
+        </NButton>
       </template>
     </ModalFrame>
 

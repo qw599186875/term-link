@@ -271,7 +271,7 @@ func (m *ConnManager) Connect(connID, sessionID string, req ConnectRequest) {
 
 	go func() {
 		m.emitStatus(h, model.StatusConnecting, "正在连接 "+req.Host)
-		client, err := m.dial(connID, req)
+		client, err := m.dial(h, req)
 		if err != nil {
 			m.emitConnectError(h, err)
 			// 仅移除自己, 避免 dial 期间被重连时误删新 handle。
@@ -292,6 +292,7 @@ func (m *ConnManager) Connect(connID, sessionID string, req ConnectRequest) {
 		h.client = client
 		h.mu.Unlock()
 		m.startKeepAlive(h, req)
+		m.emitProgress(h, "connected", "连接已建立, 等待打开交互终端…", true)
 		m.emitStatus(h, model.StatusConnected, "已连接")
 	}()
 }
@@ -409,7 +410,8 @@ func (m *ConnManager) handleDisconnected(h *ConnHandle, reason string) {
 	m.emitStatus(h, model.StatusDisconnected, reason)
 }
 
-func (m *ConnManager) dial(connID string, req ConnectRequest) (*ssh.Client, error) {
+func (m *ConnManager) dial(h *ConnHandle, req ConnectRequest) (*ssh.Client, error) {
+	connID := h.id
 	clientVersion := req.ClientVersion
 	if clientVersion == "" {
 		clientVersion = "SSH-2.0-TermLink_0.1"
@@ -419,8 +421,11 @@ func (m *ConnManager) dial(connID string, req ConnectRequest) (*ssh.Client, erro
 	if req.VerifyHostKey {
 		hostKeyCb = m.hostKeyCallback(connID)
 	}
+	addr := net.JoinHostPort(req.Host, strconv.Itoa(req.Port))
+	m.emitProgress(h, "auth", "检查登录凭据: "+req.Username+"@"+addr+" · 认证方式 "+authMethodLabel(req.AuthMethod), true)
 	auth, err := m.authMethods(req, connID)
 	if err != nil {
+		m.emitProgress(h, "auth", "登录凭据不可用: "+err.Error(), false)
 		return nil, err
 	}
 	cfg := &ssh.ClientConfig{
@@ -430,12 +435,66 @@ func (m *ConnManager) dial(connID string, req ConnectRequest) (*ssh.Client, erro
 		Timeout:         reqTimeout(req),
 		ClientVersion:   clientVersion,
 	}
-	addr := net.JoinHostPort(req.Host, strconv.Itoa(req.Port))
 	// 代理链: ProxyChain 从最外层到最内层, 最后一级离目标最近; 未配置时回退单代理 ProxySessionID。
 	if proxyID := innermostProxy(req); proxyID != "" {
-		return m.dialViaProxy(req, proxyID, addr, cfg)
+		m.emitProgress(h, "proxy", "经跳板会话拨号 "+addr+" 并建立 SSH 握手…", true)
+		c, err := m.dialViaProxy(req, proxyID, addr, cfg)
+		if err != nil {
+			m.emitProgress(h, "proxy", "经跳板连接失败("+addr+"): "+err.Error(), false)
+			return nil, err
+		}
+		m.emitProgress(h, "handshake", "SSH 握手与认证成功("+addr+")", true)
+		return c, nil
 	}
-	return ssh.Dial("tcp", addr, cfg)
+	m.emitProgress(h, "tcp", "建立 TCP 连接 "+addr+" …", true)
+	c, err := ssh.Dial("tcp", addr, cfg)
+	if err != nil {
+		reason := "连接失败(" + addr + "): " + err.Error()
+		if authFailureReason(err) != "" {
+			reason = "SSH 认证失败(" + addr + "): " + err.Error()
+		}
+		m.emitProgress(h, "tcp", reason, false)
+		return nil, err
+	}
+	m.emitProgress(h, "handshake", "SSH 握手与认证成功("+addr+")", true)
+	return c, nil
+}
+
+// authMethodLabel 认证方式显示名(进度日志用)。
+func authMethodLabel(method string) string {
+	switch method {
+	case "password":
+		return "密码"
+	case "publickey":
+		return "公钥"
+	case "keyboard-interactive":
+		return "键盘交互"
+	default:
+		return method
+	}
+}
+
+// authFailureReason 判断连接错误是否属于认证失败(缺少凭据/私钥不可用/密码错误等), 命中返回原因, 否则空串。
+// 前端据此在认证失败时弹出密码输入框引导重新输入或切换账号。
+func authFailureReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	keywords := []string{
+		"unable to authenticate",
+		"no supported methods remain",
+		"authentication failed",
+		"未配置登录密码",
+		"私钥不可用",
+		"未配置登录凭据",
+	}
+	for _, kw := range keywords {
+		if strings.Contains(msg, kw) {
+			return msg
+		}
+	}
+	return ""
 }
 
 // innermostProxy 返回离目标最近的代理会话 id: 多级链取最后一级, 否则单代理。
@@ -547,6 +606,7 @@ func (m *ConnManager) OpenShell(connID string, cols, rows int) error {
 	}()
 
 	// shell 与 stdin 已就绪, 通知前端按顺序执行登录脚本。
+	m.emitProgress(h, "ready", "交互终端已就绪", true)
 	if h.emitter != nil {
 		h.emitter.Emit(events.SshShellReady, events.SshShellReadyPayload{
 			ConnectionID: h.id, SessionID: h.sessionID,
@@ -711,7 +771,7 @@ func (m *ConnManager) ConnectSftpOnly(connID, sessionID string, req ConnectReque
 	}
 	copyElevation(h, req)
 	m.emitStatus(h, model.StatusConnecting, "正在连接 "+req.Host)
-	client, err := m.dial(connID, req)
+	client, err := m.dial(h, req)
 	if err != nil {
 		m.emitConnectError(h, err)
 		return err
@@ -806,6 +866,20 @@ func (m *ConnManager) emitStatus(h *ConnHandle, status, msg string) {
 	slog.Info("sshx", "conn", h.id, "status", status, "msg", msg)
 }
 
+// emitProgress 推送连接/提权阶段进度(前端遮罩日志逐行展示, 便于排查卡点)。
+func (m *ConnManager) emitProgress(h *ConnHandle, stage, msg string, ok bool) {
+	if h == nil || m.emitter == nil {
+		return
+	}
+	m.emitter.Emit(events.SshProgress, events.SshProgressPayload{
+		ConnectionID: h.id,
+		SessionID:    h.sessionID,
+		Stage:        stage,
+		Message:      msg,
+		OK:           ok,
+	})
+}
+
 // emitConnectError 推送连接失败事件; 主机密钥问题附加指纹, 供前端弹窗确认。
 // 与 emitStatus 的区别: 失败事件必须携带 host key 元信息, 否则前端无法区分普通网络错误。
 func (m *ConnManager) emitConnectError(h *ConnHandle, err error) {
@@ -825,6 +899,9 @@ func (m *ConnManager) emitConnectError(h *ConnHandle, err error) {
 		payload.HostKeyFingerprint = hke.Fingerprint
 		payload.HostKeyType = hke.KeyType
 		payload.HostKeyChanged = hke.Changed
+	} else if authFailureReason(err) != "" {
+		// 认证阶段失败: 前端弹出密码输入框, 允许重新输入或切换账号。
+		payload.AuthFailed = true
 	}
 	m.emitter.Emit(events.SshStatus, payload)
 	slog.Warn("sshx", "conn", h.id, "status", model.StatusError, "msg", err.Error())

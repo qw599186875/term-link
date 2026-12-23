@@ -5731,6 +5731,38 @@ export class ServiceInfo {
 }
 
 /**
+ * SessionAccount SSH/SFTP 登录账号(支持多账号配置, 列表第一个为默认账号)。
+ * 密码与私钥分字段保存: 无论当前 AuthMethod 是密码还是公钥, 两套数据都保留, 认证方式来回切换不丢数据。
+ * 敏感字段(Password/PrivateKey/Passphrase)与 SessionConfig 顶层字段同样在开启主密码时加密存储。
+ */
+export class SessionAccount {
+    "username": string;
+    "authMethod"?: string;
+    "password"?: string;
+    "privateKey"?: string;
+    "passphrase"?: string;
+    "passwordCredentialId"?: string;
+    "privateKeyCredentialId"?: string;
+
+    /** Creates a new SessionAccount instance. */
+    constructor($$source: Partial<SessionAccount> = {}) {
+        if (!("username" in $$source)) {
+            this["username"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionAccount instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SessionAccount {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SessionAccount($$parsedSource as Partial<SessionAccount>);
+    }
+}
+
+/**
  * SessionConfig 会话配置(sessions.json)。password/privateKey/passphrase
  * 在未开启主密码时为明文；开启后为 base64(nonce||AES-GCM密文)。
  */
@@ -5852,6 +5884,12 @@ export class SessionConfig {
      */
     "sftpInitialDir"?: string;
 
+    /**
+     * Accounts SSH/SFTP 多账号列表: 第一个为默认账号; 顶层 username/password/privateKey 等字段
+     * 始终作为默认账号的镜像(兼容旧数据与后台连接链路), 旧 sessions.json 无该字段时回退顶层字段。
+     */
+    "accounts"?: SessionAccount[];
+
     /** Creates a new SessionConfig instance. */
     constructor($$source: Partial<SessionConfig> = {}) {
         if (!("id" in $$source)) {
@@ -5911,6 +5949,7 @@ export class SessionConfig {
         const $$createField38_0 = $$createType0;
         const $$createField39_0 = $$createType0;
         const $$createField40_0 = $$createType83;
+        const $$createField41_0 = $$createType121;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyChain" in $$parsedSource) {
             $$parsedSource["proxyChain"] = $$createField17_0($$parsedSource["proxyChain"]);
@@ -5941,6 +5980,9 @@ export class SessionConfig {
         }
         if ("monitorTablePins" in $$parsedSource) {
             $$parsedSource["monitorTablePins"] = $$createField40_0($$parsedSource["monitorTablePins"]);
+        }
+        if ("accounts" in $$parsedSource) {
+            $$parsedSource["accounts"] = $$createField41_0($$parsedSource["accounts"]);
         }
         return new SessionConfig($$parsedSource as Partial<SessionConfig>);
     }
@@ -7843,3 +7885,5 @@ const $$createType116 = $Create.Array($$createType108);
 const $$createType117 = $Create.Array($$createType110);
 const $$createType118 = ProxyRule.createFrom;
 const $$createType119 = $Create.Array($$createType118);
+const $$createType120 = SessionAccount.createFrom;
+const $$createType121 = $Create.Array($$createType120);

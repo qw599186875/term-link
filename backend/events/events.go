@@ -8,6 +8,8 @@ const (
 	SshData        = "ssh-data"
 	SshAuthRequest = "ssh-auth-info-request"
 	SshShellReady  = "ssh-shell-ready"
+	// SshProgress SSH 连接/提权阶段进度, 用于终端连接遮罩逐行展示过程日志。
+	SshProgress = "ssh-progress"
 
 	TransferProgress = "transfer-progress"
 
@@ -94,6 +96,19 @@ type SshStatusPayload struct {
 	HostKeyFingerprint string `json:"hostKeyFingerprint,omitempty"`
 	HostKeyType        string `json:"hostKeyType,omitempty"`
 	HostKeyChanged     bool   `json:"hostKeyChanged,omitempty"`
+	// AuthFailed 认证阶段失败(缺少凭据/私钥不可用/密码错误等), 供前端弹密码框引导重新输入。
+	AuthFailed bool `json:"authFailed,omitempty"`
+}
+
+// SshProgressPayload ssh-progress 负载: 连接/提权阶段进度消息。
+type SshProgressPayload struct {
+	ConnectionID string `json:"connectionId"`
+	SessionID    string `json:"sessionId"`
+	// Stage 阶段标识: prepare/auth/tcp/proxy/handshake/connected/ready/elevate。
+	Stage   string `json:"stage"`
+	Message string `json:"message"`
+	// OK false 表示该阶段失败/中止。
+	OK bool `json:"ok"`
 }
 
 // SshShellReadyPayload ssh-shell-ready 负载: shell 与 stdin 已就绪, 可安全执行登录脚本。

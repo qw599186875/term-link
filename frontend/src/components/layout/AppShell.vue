@@ -138,7 +138,8 @@ function onQuickConnect(s: Session) {
     privateKey: s.privateKey,
     passphrase: s.passphrase,
     passwordCredentialId: s.passwordCredentialId,
-    privateKeyCredentialId: s.privateKeyCredentialId
+    privateKeyCredentialId: s.privateKeyCredentialId,
+    accounts: s.accounts
   })
   tabStore.openTab({
     kind: 'session',
@@ -355,8 +356,8 @@ onBeforeUnmount(() => {
       <FavoriteToolbar @action="onMenuAction"/>
     </div>
 
-    <!-- 中部工作区 -->
-    <div class="absolute inset-x-0 bottom-[26px] top-[92px] flex min-h-0">
+    <!-- 中部工作区: z-0 + isolate 建立独立层叠上下文, 工作区内的断开遮罩(z-30)不会盖住顶栏菜单(z-10 内的 z-900) -->
+    <div class="absolute inset-x-0 bottom-[26px] top-[92px] z-0 isolate flex min-h-0">
       <SidePanel/>
       <main class="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div class="min-h-0 flex-1">

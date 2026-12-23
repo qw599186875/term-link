@@ -307,7 +307,22 @@ export function paletteToCssVars(p: SkinPalette): Record<string, string> {
   // 叠加/轨道底色
   vars['--tl-overlay'] = p.overlay
   vars['--tl-overlay-rgb'] = hexToTriplet(p.overlay)
+  // 输入控件统一边框(与 Naive Input 主题覆盖同源): 原生 input/select 用 .tl-input 读取,
+  // 常态/悬停/聚焦/光晕全部随当前皮肤调色板生成, 切皮肤不会失真。
+  const bgDark = isDarkColor(p.bg)
+  vars['--tl-input-border'] = withAlpha(p.textSub, 0.35)
+  vars['--tl-input-border-hover'] = withAlpha(p.textSub, 0.6)
+  vars['--tl-input-bg'] = bgDark ? p.panel : p.raised
+  vars['--tl-input-ring'] = withAlpha(p.primary, 0.18)
   return vars
+}
+
+/** 按 hex 颜色 perceived luminance 判断明暗(用于由调色板反推当前模式)。 */
+function isDarkColor(hex: string): boolean {
+  const m = hex.replace('#', '').match(/[0-9a-fA-F]{2}/g)
+  if (!m || m.length < 3) return true
+  const [r, g, b] = m.map((x) => parseInt(x, 16))
+  return (0.299 * r + 0.587 * g + 0.114 * b) < 140
 }
 
 /** 将皮肤应用到 document.documentElement(确保 Teleport 弹层同样继承)。 */
@@ -331,6 +346,10 @@ function withAlpha(hex: string, alpha: number): string {
 export function buildNaiveOverrides(mode: SkinMode, p: SkinPalette): GlobalThemeOverrides {
   const dark = mode === 'dark'
   const surface = dark ? p.raised : p.panel
+  // 输入类控件统一边框(输入框/数字框/下拉框/自动完成一致): 常态淡边框可见, hover/focus 逐级加深。
+  const fieldBorder = `1px solid ${withAlpha(p.textSub, 0.35)}`
+  const fieldBorderHover = `1px solid ${withAlpha(p.textSub, 0.6)}`
+  const fieldFocusRing = `0 0 0 2px ${withAlpha(p.primary, 0.18)}`
   return {
     common: {
       primaryColor: p.primary,
@@ -364,15 +383,27 @@ export function buildNaiveOverrides(mode: SkinMode, p: SkinPalette): GlobalTheme
     // 输入框默认加淡边框(2026-12-19 需求): 比悬停态更淡, 一眼能看出是可输入区域;
     // hover/focus 逐级加深, 颜色全部来自当前皮肤调色板, 切皮肤不会失真。
     Input: {
-      border: `1px solid ${withAlpha(p.textSub, 0.35)}`,
-      borderHover: `1px solid ${withAlpha(p.textSub, 0.6)}`,
+      border: fieldBorder,
+      borderHover: fieldBorderHover,
       borderFocus: `1px solid ${p.primary}`,
-      boxShadowFocus: `0 0 0 2px ${withAlpha(p.primary, 0.18)}`
+      boxShadowFocus: fieldFocusRing
     },
     InputNumber: {
-      border: `1px solid ${withAlpha(p.textSub, 0.35)}`,
-      borderHover: `1px solid ${withAlpha(p.textSub, 0.6)}`,
-      borderFocus: `1px solid ${p.primary}`
+      border: fieldBorder,
+      borderHover: fieldBorderHover,
+      borderFocus: `1px solid ${p.primary}`,
+      boxShadowFocus: fieldFocusRing
+    },
+    // 下拉/自动完成/级联选择的边框由 InternalSelection 主题决定:
+    // Naive 暗色默认 border 为透明(#0000), 导致所有 n-select 无边框; 这里与 Input 统一。
+    InternalSelection: {
+      border: fieldBorder,
+      borderHover: fieldBorderHover,
+      borderActive: fieldBorderHover,
+      borderFocus: `1px solid ${p.primary}`,
+      boxShadowHover: 'none',
+      boxShadowActive: fieldFocusRing,
+      boxShadowFocus: fieldFocusRing
     },
     Tree: {
       nodeTextColor: p.text,

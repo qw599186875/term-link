@@ -1,26 +1,32 @@
 <script lang="ts" setup>
-import {computed, nextTick, ref} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {
-  ArrowLeftToLine, ArrowRightToLine, Columns2, Copy, Layers, Palette, Pencil, PlugZap,
-  Rows2, X
+  ArrowLeftToLine, ArrowRightToLine, ChevronDown, Columns2, Copy, Layers, List, Palette, Pencil, PlugZap,
+  Rows2, Search, X
 } from 'lucide-vue-next'
-import {NModal, NButton, useMessage} from 'naive-ui'
+import {NModal, NButton, NInput, useMessage} from 'naive-ui'
 import {useTabStore} from '@/stores/tab'
+import {useSessionStore} from '@/stores/session'
 import type {TabItem, TabPane} from '@/stores/tab'
 import {useMultiExecStore} from '@/stores/multiExec'
 import ContextMenu from '@/components/common/ContextMenu.vue'
 import type {MenuItem} from '@/components/common/ContextMenu.vue'
+import HoverInfoCard from '@/components/common/HoverInfoCard.vue'
 import PaneView from '@/components/tab/PaneView.vue'
 import MultiExecToolbar from '@/components/multi/MultiExecToolbar.vue'
 import MultiPaneFooter from '@/components/multi/MultiPaneFooter.vue'
 import {cellStyle} from '@/utils/multiLayout'
 import {promptForInput} from '@/utils/prompt'
 import {useTabClose} from '@/composables/useTabClose'
+import {accountsOf} from '@/utils/sessionAccounts'
+import {resolveTabInfo, tabHoverData, tabSearchText} from '@/utils/tabInfo'
 
 const tabStore = useTabStore()
+const sessionStore = useSessionStore()
 const multi = useMultiExecStore()
 const {closeTab: closeTabWithConfirm, closeTabs} = useTabClose()
 const menuRef = ref<InstanceType<typeof ContextMenu>>()
+const hoverRef = ref<InstanceType<typeof HoverInfoCard> | null>(null)
 const message = useMessage()
 
 interface PaneRenderItem {
@@ -121,6 +127,197 @@ function cloneCurrent(t: TabItem) {
   }
 }
 
+/* ---- 标签悬停信息卡 ---- */
+function onTabHover(ev: MouseEvent, t: TabItem) {
+  const data = tabHoverData(t)
+  if (data) hoverRef.value?.open(ev, data)
+  else hoverRef.value?.closeNow()
+}
+
+function onTabLeave() {
+  hoverRef.value?.close()
+}
+
+/* ---- 全部标签下拉: 支持搜索, 点击/回车跳转 ---- */
+const allTabsOpen = ref(false)
+const allTabsQuery = ref('')
+const allTabsRef = ref<HTMLElement | null>(null)
+const allTabsFiltered = computed(() => {
+  const q = allTabsQuery.value.trim().toLowerCase()
+  if (!q) return tabStore.tabs
+  return tabStore.tabs.filter((t) => tabSearchText(t).includes(q))
+})
+
+function toggleAllTabs() {
+  allTabsOpen.value = !allTabsOpen.value
+  if (!allTabsOpen.value) return
+  allTabsQuery.value = ''
+  void nextTick(() => {
+    allTabsRef.value?.querySelector('input')?.focus()
+  })
+}
+
+function closeAllTabsMenu() {
+  allTabsOpen.value = false
+}
+
+function jumpTab(key: string) {
+  tabStore.activate(key)
+  allTabsOpen.value = false
+  hoverRef.value?.closeNow()
+  void nextTick(() => {
+    const el = tabBarScrollRef.value?.querySelector(`[data-tab-key="${key}"]`) as HTMLElement | null
+    el?.scrollIntoView({block: 'nearest', inline: 'center'})
+  })
+}
+
+function onAllTabsKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape') {
+    ev.preventDefault()
+    allTabsOpen.value = false
+  } else if (ev.key === 'Enter') {
+    const first = allTabsFiltered.value[0]
+    if (first) {
+      ev.preventDefault()
+      jumpTab(first.key)
+    }
+  }
+}
+
+/** 全部标签下拉副标题: 协议 · 地址 · 用户名(或非会话面板类型)。 */
+function tabSubtitle(t: TabItem): string {
+  const p = t.panes[0]
+  const info = resolveTabInfo(t)
+  if (!p || p.kind !== 'session') {
+    const kindLabels: Record<string, string> = {
+      local: '本地终端', sftp: 'SFTP', note: '便签', monitor: '监控',
+      'net-tools': '网络工具', editor: '编辑器', plugin: '插件面板'
+    }
+    return kindLabels[p?.kind || ''] || '面板'
+  }
+  return [
+    info.protocolLabel,
+    info.host ? info.addr : '',
+    info.username ? `用户 ${info.username}` : ''
+  ].filter(Boolean).join(' · ') || info.path
+}
+
+function onDocMouseDown(ev: MouseEvent) {
+  if (!allTabsOpen.value) return
+  const el = allTabsRef.value
+  const target = ev.target as Node | null
+  if (el && target && !el.contains(target)) allTabsOpen.value = false
+}
+
+/* ---- 标签栏横向滚动: 鼠标滚轮滚动标签 + 底部进度条/滑块拖动 ---- */
+const tabBarScrollRef = ref<HTMLElement | null>(null)
+const scrollMetrics = ref({left: 0, width: 0, client: 0})
+const scrollOverflow = computed(() => scrollMetrics.value.width - scrollMetrics.value.client > 1)
+/** 进度条滑块位置/宽度百分比(按可见宽度/总宽度与滚动比例计算)。 */
+const scrollThumb = computed(() => {
+  const {left, width, client} = scrollMetrics.value
+  if (width <= 0 || client <= 0) return {widthPct: 100, leftPct: 0}
+  const w = Math.max(8, Math.min(100, (client / width) * 100))
+  const max = width - client
+  const l = max > 0 ? Math.min(100 - w, Math.max(0, (left / max) * (100 - w))) : 0
+  return {widthPct: w, leftPct: l}
+})
+
+function syncScrollMetrics() {
+  const el = tabBarScrollRef.value
+  if (!el) return
+  scrollMetrics.value = {left: el.scrollLeft, width: el.scrollWidth, client: el.clientWidth}
+}
+
+function onTabWheel(ev: WheelEvent) {
+  const el = tabBarScrollRef.value
+  if (!el || el.scrollWidth <= el.clientWidth) return
+  const raw = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY
+  if (!raw) return
+  const step = ev.deltaMode === 1 ? raw * 16 : (ev.deltaMode === 2 ? raw * el.clientWidth : raw)
+  const before = el.scrollLeft
+  el.scrollLeft = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, before + step))
+  if (el.scrollLeft !== before) {
+    ev.preventDefault()
+    syncScrollMetrics()
+  }
+}
+
+let thumbDrag: {startX: number; startLeft: number; maxScroll: number; trackW: number} | null = null
+
+function startThumbDrag(ev: PointerEvent) {
+  const el = tabBarScrollRef.value
+  const track = ev.currentTarget as HTMLElement | null
+  if (!el || !track) return
+  ev.preventDefault()
+  thumbDrag = {
+    startX: ev.clientX,
+    startLeft: el.scrollLeft,
+    maxScroll: Math.max(0, el.scrollWidth - el.clientWidth),
+    trackW: Math.max(1, track.clientWidth)
+  }
+  window.addEventListener('pointermove', onThumbMove)
+  window.addEventListener('pointerup', onThumbUp, {once: true})
+}
+
+function onThumbMove(ev: PointerEvent) {
+  if (!thumbDrag) return
+  const el = tabBarScrollRef.value
+  if (!el) return
+  const {startX, startLeft, maxScroll, trackW} = thumbDrag
+  const travel = Math.max(1, trackW * (1 - scrollThumb.value.widthPct / 100))
+  const dx = ev.clientX - startX
+  el.scrollLeft = Math.max(0, Math.min(maxScroll, startLeft + (dx / travel) * maxScroll))
+  syncScrollMetrics()
+}
+
+function onThumbUp() {
+  thumbDrag = null
+  window.removeEventListener('pointermove', onThumbMove)
+}
+
+let tabBarRO: ResizeObserver | null = null
+
+onMounted(() => {
+  document.addEventListener('mousedown', onDocMouseDown)
+  if (typeof ResizeObserver !== 'undefined' && tabBarScrollRef.value) {
+    tabBarRO = new ResizeObserver(syncScrollMetrics)
+    tabBarRO.observe(tabBarScrollRef.value)
+  }
+  void nextTick(syncScrollMetrics)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocMouseDown)
+  window.removeEventListener('pointermove', onThumbMove)
+  tabBarRO?.disconnect()
+  tabBarRO = null
+  hoverRef.value?.closeNow()
+})
+
+watch(() => tabStore.tabs.length, () => {
+  void nextTick(syncScrollMetrics)
+})
+watch(() => tabStore.tabs.map((t) => t.title).join('|'), () => {
+  void nextTick(syncScrollMetrics)
+})
+
+/** 停止态多账号 SSH/SFTP 窗格的按账号重连菜单项。 */
+function paneAccountSwitchItems(p: TabPane): MenuItem[] {
+  const s = p.sessionId ? sessionStore.sessionById(p.sessionId) : undefined
+  if (!s) return []
+  const accs = accountsOf(s as never)
+  if (accs.length <= 1) return []
+  return accs.map((acc, i) => ({
+    label: `以账号 ${acc.username || `#${i + 1}`} 重连${i === 0 ? '（默认）' : ''}`,
+    icon: PlugZap,
+    onClick: () => {
+      tabStore.patchPane(p.id, {accountIndex: i})
+      tabStore.requestReconnect(p.id)
+    }
+  }))
+}
+
 /** 批量关闭公共包装: 统一走二次确认(含活动连接时), 失败给出提示。 */
 function doBatch(action: 'left' | 'right' | 'other' | 'all', key: string) {
   try {
@@ -187,13 +384,19 @@ function tabContext(e: MouseEvent, t: TabItem) {
     p.kind === 'session' && (p.status === 'disconnected' || p.status === 'error')
   )
   if (stoppedSshPanes.length) {
-    items.push({divider: true}, {
-      label: '重新连接',
-      icon: PlugZap,
-      onClick: () => {
-        for (const p of stoppedSshPanes) tabStore.requestReconnect(p.id)
+    items.push({divider: true})
+    for (const p of stoppedSshPanes) {
+      const accItems = paneAccountSwitchItems(p)
+      if (accItems.length) {
+        items.push(...accItems)
+      } else {
+        items.push({
+          label: '重新连接',
+          icon: PlugZap,
+          onClick: () => tabStore.requestReconnect(p.id)
+        })
       }
-    })
+    }
   }
   // 复制(必备) / 重命名 / 颜色
   items.push(
@@ -223,35 +426,114 @@ function tabContext(e: MouseEvent, t: TabItem) {
   <div class="flex h-full w-full flex-col">
     <!-- 顶部栏: 多窗口模式显示批量执行工具栏, 普通模式显示标签栏 -->
     <MultiExecToolbar v-if="multi.active"/>
-    <div v-else class="flex h-[32px] shrink-0 items-center border-b border-line bg-panel pl-1">
-      <div class="flex h-full min-w-0 flex-1 items-end overflow-x-auto">
-        <button
-          v-for="t in tabStore.tabs"
-          :key="t.key"
-          :data-tab-key="t.key"
-          class="group relative flex h-[31px] max-w-[180px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-line px-3 text-xs transition-colors"
-          :class="t.key === tabStore.activeKey
-            ? 'bg-canvas text-text-main'
-            : 'text-text-sub hover:bg-white/5 hover:text-text-main'"
-          @click="tabStore.activate(t.key)"
-          @contextmenu.prevent="tabContext($event, t)"
+    <div v-else class="flex h-[32px] shrink-0 items-center gap-1 border-b border-line bg-panel pl-1">
+      <div class="relative h-full min-w-0 flex-1">
+        <div
+          ref="tabBarScrollRef"
+          class="tl-tab-scroll flex h-full items-end overflow-x-auto"
+          @scroll="syncScrollMetrics"
+          @wheel="onTabWheel"
         >
-          <span
-            v-if="t.panes[0]?.color"
-            class="h-2.5 w-1 shrink-0 rounded-sm"
-            :style="{background: t.panes[0].color}"
-            :title="'标签颜色: ' + t.panes[0].color"
-          />
-          <span class="h-2 w-2 shrink-0 rounded-full" :class="dotColor(t)"/>
-          <span class="tl-ellipsis">{{ t.title }}</span>
-          <span
-            class="ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim opacity-0 transition group-hover:opacity-100 hover:bg-danger/20 hover:text-danger"
-            title="关闭"
-            @click.stop="closeTabWithConfirm(t.key)"
+          <button
+            v-for="t in tabStore.tabs"
+            :key="t.key"
+            :data-tab-key="t.key"
+            class="group relative flex h-[31px] max-w-[180px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-line px-3 text-xs transition-colors"
+            :class="t.key === tabStore.activeKey
+              ? 'bg-canvas text-text-main'
+              : 'text-text-sub hover:bg-white/5 hover:text-text-main'"
+            @click="tabStore.activate(t.key)"
+            @contextmenu.prevent="tabContext($event, t)"
+            @mouseenter="onTabHover($event, t)"
+            @mouseleave="onTabLeave"
           >
-            <X :size="12"/>
-          </span>
+            <span
+              v-if="t.panes[0]?.color"
+              class="h-2.5 w-1 shrink-0 rounded-sm"
+              :style="{background: t.panes[0].color}"
+              :title="'标签颜色: ' + t.panes[0].color"
+            />
+            <span class="h-2 w-2 shrink-0 rounded-full" :class="dotColor(t)"/>
+            <span class="tl-ellipsis">{{ t.title }}</span>
+            <span
+              class="ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim opacity-0 transition group-hover:opacity-100 hover:bg-danger/20 hover:text-danger"
+              title="关闭"
+              @click.stop="closeTabWithConfirm(t.key)"
+            >
+              <X :size="12"/>
+            </span>
+          </button>
+        </div>
+        <!-- 标签溢出时的滚动进度条/滑块: 滚轮横向滚动标签或拖动滑块 -->
+        <div
+          v-if="scrollOverflow"
+          class="absolute inset-x-1 bottom-0 z-10 h-[3px] cursor-pointer rounded-full bg-line/40"
+          title="滚动或拖动移动标签条"
+          @pointerdown="startThumbDrag"
+        >
+          <div
+            class="absolute inset-y-0 rounded-full bg-primary/80 hover:bg-primary"
+            :style="{left: scrollThumb.leftPct + '%', width: scrollThumb.widthPct + '%'}"
+          />
+        </div>
+      </div>
+      <!-- 全部标签: 支持搜索的下拉列表, 点击/回车跳转到对应标签 -->
+      <div ref="allTabsRef" class="relative flex h-full shrink-0 items-center pr-1">
+        <button
+          type="button"
+          class="flex h-6 items-center gap-1 rounded border px-1.5 text-[11px] transition"
+          :class="allTabsOpen
+            ? 'border-primary/60 bg-primary/15 text-primary'
+            : 'border-line bg-canvas text-text-sub hover:border-primary/40 hover:text-text-main'"
+          title="查看全部标签并搜索跳转"
+          @click="toggleAllTabs"
+        >
+          <List :size="13"/>
+          <span class="hidden sm:inline">全部标签</span>
+          <span class="rounded bg-panel px-1 text-[10px] text-text-dim">{{ tabStore.tabs.length }}</span>
+          <ChevronDown :size="12" class="transition" :class="allTabsOpen ? 'rotate-180' : ''"/>
         </button>
+        <div
+          v-if="allTabsOpen"
+          class="absolute right-0 top-[31px] z-[960] w-[360px] overflow-hidden rounded-md border border-line bg-panel shadow-2xl shadow-black/50"
+        >
+          <div class="border-b border-line p-2">
+            <n-input
+              v-model:value="allTabsQuery"
+              size="small"
+              clearable
+              placeholder="搜索标签: 名称 / IP:端口 / 用户名 / 所属层级"
+              @keydown="onAllTabsKeydown"
+            >
+              <template #prefix><Search :size="12" class="text-text-dim"/></template>
+            </n-input>
+          </div>
+          <div class="max-h-[320px] overflow-y-auto p-1">
+            <div v-if="!allTabsFiltered.length" class="px-2 py-4 text-center text-[11px] text-text-dim">
+              没有匹配的标签
+            </div>
+            <button
+              v-for="t in allTabsFiltered"
+              :key="t.key"
+              type="button"
+              class="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left transition"
+              :class="t.key === tabStore.activeKey
+                ? 'bg-primary/15 text-text-main'
+                : 'text-text-sub hover:bg-white/5 hover:text-text-main'"
+              @click="jumpTab(t.key)"
+            >
+              <span class="h-2 w-2 shrink-0 rounded-full" :class="dotColor(t)"/>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-xs">{{ t.title }}</span>
+                <span class="block truncate text-[10px] text-text-dim">{{ tabSubtitle(t) }}</span>
+              </span>
+              <span v-if="t.key === tabStore.activeKey" class="shrink-0 text-[10px] text-primary">当前</span>
+            </button>
+          </div>
+          <div class="border-t border-line px-2 py-1 text-[10px] text-text-dim">
+            Enter 打开首个匹配 · Esc 关闭 · 点击跳转并滚动到可见
+          </div>
+        </div>
       </div>
     </div>
 
@@ -274,6 +556,7 @@ function tabContext(e: MouseEvent, t: TabItem) {
       </div>
     </div>
     <ContextMenu ref="menuRef"/>
+    <HoverInfoCard ref="hoverRef"/>
 
     <!-- 标签颜色选择(预设 + 自定义) -->
     <NModal

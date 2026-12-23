@@ -62,7 +62,7 @@ function onPick(e: Event) {
       <span v-if="presets?.length" class="flex shrink-0 items-center gap-1">
         <span class="text-[10px] text-text-dim">预置</span>
         <select
-          class="h-5 rounded border border-line bg-canvas px-1 text-[10px] text-text-sub outline-none disabled:opacity-40"
+          class="tl-input h-5 rounded px-1 text-[10px] text-text-sub outline-none disabled:opacity-40"
           :disabled="!enabled"
           title="选择常用值"
           @change="onPick"

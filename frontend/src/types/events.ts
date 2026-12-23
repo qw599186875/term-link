@@ -4,6 +4,7 @@ export const EVT = {
   sshData: 'ssh-data',
   sshAuthRequest: 'ssh-auth-info-request',
   sshShellReady: 'ssh-shell-ready',
+  sshProgress: 'ssh-progress',
   transferProgress: 'transfer-progress',
   localTermData: 'local-term-data',
   localTermStatus: 'local-term-status',
@@ -48,6 +49,18 @@ export interface SshStatusPayload {
   hostKeyType?: string
   /** true 表示该主机已在 known_hosts 中但密钥不同(高风险, 不提供一键信任)。 */
   hostKeyChanged?: boolean
+  /** 认证阶段失败(缺少凭据/私钥不可用/密码错误等), 前端弹密码框引导重新输入或切换账号。 */
+  authFailed?: boolean
+}
+
+export interface SshProgressPayload {
+  connectionId: string
+  sessionId: string
+  /** 阶段: prepare/auth/tcp/proxy/handshake/connected/ready/elevate */
+  stage: string
+  message: string
+  /** false 表示该阶段失败/中止 */
+  ok: boolean
 }
 
 export interface SshShellReadyPayload {

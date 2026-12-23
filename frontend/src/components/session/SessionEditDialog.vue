@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import {computed, nextTick, reactive, ref, watch} from 'vue'
 import {NButton, NInput, NRadioButton, NRadioGroup, NSelect, NSwitch, useDialog} from 'naive-ui'
-import {ArrowDown, ArrowUp, CircleCheck, CircleX, Copy, GripVertical, PlugZap, ShieldCheck, X} from 'lucide-vue-next'
+import {ArrowDown, ArrowUp, CircleCheck, CircleX, Copy, GripVertical, PlugZap, Plus, ShieldCheck, X} from 'lucide-vue-next'
 import {categoryKeyOf, PROTOCOL_CATEGORIES, protocolMeta, protocolsOfCategory} from '@/utils/protocol'
 import {useMessage} from 'naive-ui'
 import {useSessionStore} from '@/stores/session'
@@ -20,6 +20,7 @@ import {startPointerDrag, type DropDetail} from '@/utils/pointerDrag'
 import {effectiveProxyChain, validateProxyChain} from '@/utils/proxyChain'
 import {AddSession, ClipboardSetText, MqTestConnection, NosqlTestConnection, SaveFolders, SaveSessions, SqlTestConnection, SshTestConnection, UpdateSession} from '@/bridge'
 import {buildSSHRequest} from '@/utils/sshreq'
+import {accountsOf, type SessionAccountLike} from '@/utils/sessionAccounts'
 import {buildMqConnectDraft, buildNosqlConnectDraft, buildSqlConnectDraft} from '@/utils/datareq'
 import {
   buildMqManagedExtra, buildNosqlManagedExtra, buildPropPayload, buildSqlManagedExtra, compactStringMap, dataFamilyOf,
@@ -103,21 +104,18 @@ const authOptions = [
 ]
 const passwordOptions = computed(() => credentialStore.options('password'))
 const privateKeyOptions = computed(() => credentialStore.options('privateKey'))
-/** 当前认证方式下全局默认凭据是否已配置(用于提示与校验)。 */
-const hasGlobalDefault = computed(() => {
-  if (form.authMethod === 'password') return Boolean(ui.settings?.sshPasswordCredentialId)
-  if (form.authMethod === 'publickey') return Boolean(ui.settings?.sshPrivateKeyCredentialId)
-  return false
-})
+/** 全局默认密码/私钥凭据是否已配置(账号表单提示与校验用)。 */
+const hasPwdGlobalDefault = computed(() => Boolean(ui.settings?.sshPasswordCredentialId))
+const hasKeyGlobalDefault = computed(() => Boolean(ui.settings?.sshPrivateKeyCredentialId))
 
 const serialBaud = [110, 300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400]
 const serialParity = ['none', 'odd', 'even'].map((v) => ({label: v, value: v}))
 const serialStop = [1, 2].map((v) => ({label: String(v), value: String(v)}))
 const serialFlow = ['none', 'hardware', 'software'].map((v) => ({label: v, value: v}))
-/** 提权方式: sudo 覆盖终端/监控/SFTP, su 仅终端(无 tty 无法校验结果)。 */
+/** 提权方式: 推荐 su(普通用户通常不在 sudoers 中, 直接切换目标用户); sudo 覆盖终端/监控/SFTP 但需 sudoers 授权。 */
 const elevateModes = [
-  {label: 'sudo (推荐)', value: 'sudo'},
-  {label: 'su (仅终端)', value: 'su'}
+  {label: 'su (推荐 · 仅终端)', value: 'su'},
+  {label: 'sudo (需 sudoers 授权)', value: 'sudo'}
 ]
 
 /** 代理/跳板: 树形选择 SSH 会话(排除当前会话自身)。 */
@@ -208,11 +206,125 @@ function onProxyChainDrop(targetId: string, ev: Event) {
   setProxyChain(next)
 }
 
+/** 添加登录账号(默认密码认证; 密码与私钥两套数据独立保存, 切换认证方式不丢)。 */
+function addAccount() {
+  form.accounts.push(newAccountForm())
+}
+
+/** 账号是否已填写过数据(删除前二次确认用)。 */
+function accountHasData(a: AccountForm): boolean {
+  return Boolean(a.username || a.password || a.privateKey || a.passphrase
+    || a.passwordCredentialId || a.privateKeyCredentialId)
+}
+
+/** 删除账号: 至少保留一个; 已有数据时二次确认防误删。 */
+function removeAccount(index: number) {
+  if (form.accounts.length <= 1) {
+    message.warning('至少保留一个登录账号')
+    return
+  }
+  const acc = form.accounts[index]
+  if (!acc) return
+  if (!accountHasData(acc)) {
+    form.accounts.splice(index, 1)
+    return
+  }
+  const label = acc.username || `第 ${index + 1} 个账号`
+  dialog.warning({
+    title: '删除登录账号',
+    content: `确认删除账号「${label}」及其保存的密码/私钥配置?`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      const i = form.accounts.indexOf(acc)
+      if (i >= 0) form.accounts.splice(i, 1)
+    }
+  })
+}
+
+/** 上移/下移账号(delta=-1 上移, +1 下移); 第一个账号始终为默认账号。 */
+function moveAccount(index: number, delta: number) {
+  const target = index + delta
+  if (index < 0 || index >= form.accounts.length || target < 0 || target >= form.accounts.length) return
+  const [item] = form.accounts.splice(index, 1)
+  form.accounts.splice(target, 0, item)
+}
+
+/** 开始拖动账号排序(复用通用指针拖拽)。 */
+function startAccountDrag(index: number, ev: PointerEvent) {
+  const acc = form.accounts[index]
+  startPointerDrag(ev, {
+    type: 'session-account',
+    id: String(index),
+    label: `账号: ${acc?.username || `第 ${index + 1} 个`}`
+  })
+}
+
+/** 账号拖拽落点: 按松手位置插入目标条目前/后。 */
+function onAccountDrop(targetIndex: number, ev: Event) {
+  const detail = (ev as CustomEvent<DropDetail>).detail
+  const payload = detail?.payload
+  if (!payload || payload.type !== 'session-account') return
+  const from = Number(payload.id)
+  if (!Number.isInteger(from) || from < 0 || from >= form.accounts.length || from === targetIndex) return
+  let insert = targetIndex + (detail.position === 'after' ? 1 : 0)
+  const [item] = form.accounts.splice(from, 1)
+  if (from < insert) insert -= 1
+  insert = Math.max(0, Math.min(insert, form.accounts.length))
+  form.accounts.splice(insert, 0, item)
+}
+
+/** SSH/SFTP 登录账号表单: 密码与私钥各自独立来源, 切换认证方式只切换显示块, 不清空任何一边的数据。 */
+interface AccountForm {
+  username: string
+  authMethod: string
+  password: string
+  privateKey: string
+  passphrase: string
+  passwordSource: 'manual' | 'global'
+  passwordCredentialId: string
+  keySource: 'manual' | 'global'
+  privateKeyCredentialId: string
+}
+
+/** 新账号默认值: 手动密码认证, 两套来源均手动, 用户可切换认证方式(数据互不影响)。 */
+function newAccountForm(over?: Partial<AccountForm>): AccountForm {
+  return {
+    username: '',
+    authMethod: ui.settings?.sshDefaultAuthMethod || 'password',
+    password: '',
+    privateKey: '',
+    passphrase: '',
+    passwordSource: 'manual',
+    passwordCredentialId: '',
+    keySource: 'manual',
+    privateKeyCredentialId: '',
+    ...over
+  }
+}
+
+/** 会话账号 → 账号表单(密码与私钥分别按各自凭据引用决定来源, 切换认证方式不丢数据)。 */
+function toAccountForm(a?: SessionAccountLike | null): AccountForm {
+  return {
+    username: a?.username || '',
+    authMethod: a?.authMethod || 'password',
+    password: a?.password || '',
+    privateKey: a?.privateKey || '',
+    passphrase: a?.passphrase || '',
+    passwordSource: a?.passwordCredentialId ? 'global' : 'manual',
+    passwordCredentialId: a?.passwordCredentialId || '',
+    keySource: a?.privateKeyCredentialId ? 'global' : 'manual',
+    privateKeyCredentialId: a?.privateKeyCredentialId || ''
+  }
+}
+
 interface FormState {
   protocol: string
   name: string
   host: string
   port: number
+  /** SSH/SFTP 登录账号列表(第一个为默认账号); 其他协议沿用下方单账号字段。 */
+  accounts: AccountForm[]
   username: string
   authMethod: string
   password: string
@@ -225,7 +337,7 @@ interface FormState {
   keepAliveMethod: string
   passwordCredentialId: string
   privateKeyCredentialId: string
-  /** 凭据来源: manual=会话内手动填写, global=选择全局凭据库条目。 */
+  /** 凭据来源(仅数据库/RDP/VNC 单账号表单使用): manual=手填, global=选择全局凭据库条目。 */
   credentialSource: 'manual' | 'global'
   loginScripts: model.LoginScriptRef[]
   proxySessionId: string
@@ -314,6 +426,7 @@ const form = reactive<FormState>({
   name: '',
   host: '',
   port: 22,
+  accounts: [],
   username: 'root',
   authMethod: 'password',
   password: '',
@@ -332,7 +445,8 @@ const form = reactive<FormState>({
   proxyChain: [],
   sftpInitialDir: '',
   elevateEnabled: false,
-  elevateMode: 'sudo',
+  // 推荐默认 su: 普通用户通常不在 sudoers 中, su 可直接自动切换目标用户
+  elevateMode: 'su',
   elevateUser: 'root',
   elevatePassword: '',
   elevatePasswordCredentialId: '',
@@ -464,19 +578,43 @@ watch(
       form.keepAliveMethod = s.keepAliveMethod || ''
       form.passwordCredentialId = s.passwordCredentialId || ''
       form.privateKeyCredentialId = s.privateKeyCredentialId || ''
-      // 已有全局凭据引用时默认进入「全局凭据」, 否则手动填写。
+      // 已有全局凭据引用时默认进入「全局凭据」, 否则手动填写(仅非 SSH 单账号表单使用)。
       form.credentialSource = (form.authMethod === 'password'
         ? form.passwordCredentialId
         : form.privateKeyCredentialId) ? 'global' : 'manual'
+      // SSH/SFTP 多账号: 旧会话无 accounts 时由顶层字段合成默认账号; 两套凭据数据分别回填不丢失。
+      if (defProto === 'ssh' || defProto === 'sftp') {
+        const list = accountsOf(s)
+        form.accounts = (list.length ? list : [{
+          username: s.username || 'root',
+          authMethod: s.authMethod || ui.settings?.sshDefaultAuthMethod || 'password',
+          password: s.password || '',
+          privateKey: s.privateKey || '',
+          passphrase: s.passphrase || '',
+          passwordCredentialId: s.passwordCredentialId || '',
+          privateKeyCredentialId: s.privateKeyCredentialId || ''
+        }]).map(toAccountForm)
+        // 同步旧单账号字段, 兼容模板提示与快捷连接名称等零散读取
+        const def = form.accounts[0]
+        form.username = def?.username || ''
+        form.authMethod = def?.authMethod || 'password'
+        form.password = def?.password || ''
+        form.privateKey = def?.privateKey || ''
+        form.passphrase = def?.passphrase || ''
+        form.passwordCredentialId = def?.passwordCredentialId || ''
+        form.privateKeyCredentialId = def?.privateKeyCredentialId || ''
+      } else {
+        form.accounts = []
+      }
       form.loginScripts = (s.loginScripts || []).map(
         (x) => new model.LoginScriptRef({id: x.id, type: x.type, refId: x.refId, content: x.content || ''})
       )
       form.proxySessionId = s.proxySessionId || ''
       form.proxyChain = [...(s.proxyChain || [])]
       form.sftpInitialDir = s.sftpInitialDir || ''
-      // 提权配置: 旧会话无这些字段时按「未启用」处理, 作用范围默认全部勾选。
+      // 提权配置: 旧会话无这些字段时按「未启用」处理, 作用范围默认全部勾选; 提权方式缺省推荐 su。
       form.elevateEnabled = !!s.elevateEnabled
-      form.elevateMode = s.elevateMode === 'su' ? 'su' : 'sudo'
+      form.elevateMode = s.elevateMode === 'sudo' ? 'sudo' : 'su'
       form.elevateUser = s.elevateUser || 'root'
       form.elevatePassword = s.elevatePassword || ''
       form.elevatePasswordCredentialId = s.elevatePasswordCredentialId || ''
@@ -520,12 +658,24 @@ watch(
       form.passwordCredentialId = ''
       form.privateKeyCredentialId = ''
       form.credentialSource = 'manual'
+      // SSH/SFTP 新建时默认带一个默认账号(第一个账号), 认证方式跟随全局默认; 其他协议不启用多账号。
+      if (proto.key === 'ssh' || proto.key === 'sftp') {
+        form.accounts = [newAccountForm({username: 'root'})]
+        const def = form.accounts[0]
+        form.username = def.username
+        form.authMethod = def.authMethod
+        form.password = ''
+        form.privateKey = ''
+        form.passphrase = ''
+      } else {
+        form.accounts = []
+      }
       form.loginScripts = []
       form.proxySessionId = ''
       form.proxyChain = []
       form.sftpInitialDir = ''
       form.elevateEnabled = false
-      form.elevateMode = 'sudo'
+      form.elevateMode = 'su'
       form.elevateUser = 'root'
       form.elevatePassword = ''
       form.elevatePasswordCredentialId = ''
@@ -551,16 +701,7 @@ watch(
   {immediate: true}
 )
 
-/** 切换认证方式时重置凭据来源与另一类凭据 ID, 避免串用密码/私钥。 */
-watch(
-  () => form.authMethod,
-  () => {
-    form.credentialSource = 'manual'
-    form.passwordCredentialId = ''
-    form.privateKeyCredentialId = ''
-  },
-  {flush: 'sync'}
-)
+// 说明: 切换认证方式时不再重置凭据来源与凭据引用(密码与私钥分字段保存, 来回切换数据不丢失)。
 
 /** su 无 tty 无法校验, 只能作用于交互终端: 切换到 su 时强制关闭监控/SFTP 提权。 */
 watch(
@@ -578,6 +719,17 @@ function onProtocolChange(key: string) {
   form.protocol = key
   form.port = protocolMeta(key).defaultPort
   activeCategory.value = categoryKeyOf(key)
+  // 切换到 SSH/SFTP 时确保至少有一个默认账号; 切到其他协议时清空多账号列表(避免残留数据误保存)
+  if (key === 'ssh' || key === 'sftp') {
+    if (!form.accounts.length) {
+      form.accounts = [newAccountForm({username: form.username || 'root'})]
+      const def = form.accounts[0]
+      form.username = def.username
+      form.authMethod = def.authMethod
+    }
+  } else {
+    form.accounts = []
+  }
 }
 
 /** 选择 RDP 分辨率预置: 解析 "1280×800" 写入宽高。 */
@@ -637,10 +789,23 @@ function buildSession(): Session {
   const data = sql || nosql || mq
   const rdp = isRdp.value
   const vnc = isVnc.value
-  const auth = sshLike ? form.authMethod : ((data || rdp || vnc) ? 'password' : '')
   const useGlobal = form.credentialSource === 'global'
-  // 数据库/NoSQL/MQ/RDP/VNC 会话沿用密码/全局凭据逻辑; 其他非 SSH 协议保持原有行为(不保存密码)。
-  const passwordEnabled = sshLike ? auth === 'password' : (data || rdp || vnc)
+  // 仅数据库/NoSQL/MQ/RDP/VNC 沿用顶层单账号凭据逻辑; SSH/SFTP 顶层字段由 accounts[0] 镜像。
+  const passwordEnabled = data || rdp || vnc
+  // SSH/SFTP 多账号: 账号同时保存密码与私钥/口令(与当前认证方式无关), 切换认证方式不丢数据;
+  // 每个账号也可引用全局密码/私钥凭据, 引用时不写对应明文。第一个账号镜像到顶层旧字段。
+  const accounts: model.SessionAccount[] | undefined = sshLike
+    ? form.accounts.map((a) => new model.SessionAccount({
+        username: a.username || '',
+        authMethod: a.authMethod || 'password',
+        password: a.passwordSource === 'manual' ? a.password : '',
+        privateKey: a.keySource === 'manual' ? a.privateKey : '',
+        passphrase: a.keySource === 'manual' ? a.passphrase : '',
+        passwordCredentialId: a.passwordSource === 'global' ? (a.passwordCredentialId || undefined) : undefined,
+        privateKeyCredentialId: a.keySource === 'global' ? (a.privateKeyCredentialId || undefined) : undefined
+      }))
+    : undefined
+  const defaultAcc = accounts?.[0]
   // 属性启用开关(未启用=按默认处理, 保存时不写入对应字段)
   const aliveOn = enabled('keepAlive')
   const scriptsOn = enabled('loginScripts')
@@ -710,12 +875,19 @@ function buildSession(): Session {
     protocol: form.protocol,
     host: isSerial.value ? '' : form.host,
     port: isSerial.value ? 0 : form.port,
-    username: form.username,
-    authMethod: data || rdp || vnc ? 'password' : form.authMethod,
-    // 凭据按认证方式写入: 密码认证只留密码, 公钥认证只留私钥/口令; 全局凭据时不写明文。
-    password: passwordEnabled && !useGlobal ? form.password : '',
-    privateKey: sshLike && auth === 'publickey' && !useGlobal ? form.privateKey : '',
-    passphrase: sshLike && auth === 'publickey' && !useGlobal ? form.passphrase : '',
+    username: sshLike ? (defaultAcc?.username || '') : form.username,
+    // SSH/SFTP 认证方式取默认账号; 数据库/RDP/VNC 固定密码认证; 其他协议保持原行为。
+    authMethod: sshLike
+      ? (defaultAcc?.authMethod || 'password')
+      : (data || rdp || vnc ? 'password' : form.authMethod),
+    // SSH/SFTP 顶层字段镜像默认账号(密码与私钥各取所属来源, 不因当前认证方式清空);
+    // 数据库/RDP/VNC 仍按原规则写入(全局凭据时不写明文)。
+    password: sshLike
+      ? (defaultAcc?.password || '')
+      : (passwordEnabled && !useGlobal ? form.password : ''),
+    privateKey: sshLike ? (defaultAcc?.privateKey || '') : '',
+    passphrase: sshLike ? (defaultAcc?.passphrase || '') : '',
+    accounts,
     parentFolderId: props.session?.parentFolderId ?? props.parentFolderId ?? '',
     folderPath: props.session?.folderPath ?? '',
     sortOrder: props.session?.sortOrder ?? 0,
@@ -724,8 +896,10 @@ function buildSession(): Session {
     keepAliveInterval: sshLike && aliveOn ? form.keepAliveInterval : 0,
     keepAliveMode: sshLike && aliveOn ? (form.keepAliveMode || undefined) : undefined,
     keepAliveMethod: sshLike && aliveOn ? (form.keepAliveMethod || undefined) : undefined,
-    passwordCredentialId: passwordEnabled && useGlobal ? (form.passwordCredentialId || undefined) : undefined,
-    privateKeyCredentialId: sshLike && auth === 'publickey' && useGlobal ? (form.privateKeyCredentialId || undefined) : undefined,
+    passwordCredentialId: sshLike
+      ? (defaultAcc?.passwordCredentialId || undefined)
+      : (passwordEnabled && useGlobal ? (form.passwordCredentialId || undefined) : undefined),
+    privateKeyCredentialId: sshLike ? (defaultAcc?.privateKeyCredentialId || undefined) : undefined,
     loginScripts: ssh && scriptsOn
       ? form.loginScripts
           .filter((x) => x.type === 'inline' ? Boolean((x.content || '').trim()) : Boolean(x.refId))
@@ -835,22 +1009,33 @@ function validate(): string {
       }
     }
   }
-  if (needProxy.value && form.authMethod === 'publickey' && form.credentialSource === 'manual') {
-    if (!form.privateKey.trim()) return '请填写私钥(PEM 文本或路径), 或改用全局私钥'
-  }
-  if (needProxy.value && form.credentialSource === 'global') {
-    const picked = form.authMethod === 'password' ? form.passwordCredentialId : form.privateKeyCredentialId
-    // 凭据可能在选择后被删除: 已选但不在列表中时明确提示, 避免保存出无效引用
-    if (picked) {
-      const opts = form.authMethod === 'password' ? passwordOptions.value : privateKeyOptions.value
-      if (!opts.some((o) => o.value === picked)) {
-        return '所选的全局凭据已不存在, 请重新选择或删除该引用'
+  // SSH/SFTP 逐账号校验: 密码与私钥分字段保存, 只要求当前认证方式所需数据完整;
+  // 已引用的全局凭据必须仍然存在(未选时回退全局默认凭据)。
+  if (needProxy.value) {
+    if (!form.accounts.length) return '请至少配置一个登录账号'
+    for (let i = 0; i < form.accounts.length; i++) {
+      const a = form.accounts[i]
+      const label = form.accounts.length > 1 ? `第 ${i + 1} 个账号` : '账号'
+      if (a.passwordSource === 'global' && a.passwordCredentialId
+        && !passwordOptions.value.some((o) => o.value === a.passwordCredentialId)) {
+        return `${label}所选的全局密码凭据已不存在, 请重新选择或删除该引用`
       }
-    }
-    if (!picked && !hasGlobalDefault.value) {
-      return form.authMethod === 'password'
-        ? '请选择全局密码凭据(或在全局设置中配置默认密码凭据)'
-        : '请选择全局私钥凭据(或在全局设置中配置默认私钥凭据)'
+      if (a.keySource === 'global' && a.privateKeyCredentialId
+        && !privateKeyOptions.value.some((o) => o.value === a.privateKeyCredentialId)) {
+        return `${label}所选的全局私钥凭据已不存在, 请重新选择或删除该引用`
+      }
+      const method = a.authMethod || 'password'
+      if (method === 'publickey') {
+        if (a.keySource === 'manual') {
+          if (!a.privateKey.trim()) return `${label}请填写私钥(PEM 文本或路径), 或改用全局私钥`
+        } else if (!a.privateKeyCredentialId && !hasKeyGlobalDefault.value) {
+          return `${label}请选择全局私钥凭据(或在全局设置中配置默认私钥凭据)`
+        }
+      } else if (method === 'password') {
+        if (a.passwordSource === 'global' && !a.passwordCredentialId && !hasPwdGlobalDefault.value) {
+          return `${label}请选择全局密码凭据(或在全局设置中配置默认密码凭据)`
+        }
+      }
     }
   }
   // 提权校验: 目标用户必须有值; su 的密码可手填/引用凭据/全局默认密码; 引用凭据需仍存在。
@@ -931,7 +1116,8 @@ function requestClose() {
 
 /** 快速连接: 不保存会话, 直接回传配置由外层注册临时目标并打开标签。 */
 function onQuickConnect() {
-  if (!form.name.trim()) form.name = `${form.username || 'user'}@${form.host || ''}`
+  const defaultUser = form.accounts[0]?.username || form.username || 'user'
+  if (!form.name.trim()) form.name = `${defaultUser}@${form.host || ''}`
   const err = validate()
   if (err) {
     message.warning(err)
@@ -1145,20 +1331,142 @@ async function copyTestReport() {
                 max="65535"
                 step="1"
                 placeholder="端口"
-                class="h-7 w-[92px] rounded border border-line bg-canvas px-2 text-[12px] text-text-main outline-none placeholder:text-text-dim focus:border-primary/50"
+                class="tl-input h-7 w-[92px] px-2 text-[12px] text-text-main placeholder:text-text-dim"
               />
             </label>
           </div>
-          <div class="flex gap-2.5">
+          <!-- SSH/SFTP 多账号(第一个为默认账号): 支持拖拽/按钮排序; 切换认证方式时密码与私钥各自独立保存不丢失 -->
+          <div v-if="form.protocol === 'ssh' || form.protocol === 'sftp'" class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-medium text-text-main">登录账号</span>
+              <span class="text-[10px] text-text-dim">共 {{ form.accounts.length }} 个 · 第一个为默认账号 · 拖动或上移/下移调整顺序</span>
+            </div>
+            <div
+              v-for="(acc, i) in form.accounts"
+              :key="i"
+              class="space-y-1.5 rounded border border-line bg-canvas/40 p-1.5"
+              data-tl-drop="session-account"
+              data-tl-drop-accept="session-account"
+              data-tl-drop-sort="y"
+              @tl-drop="onAccountDrop(i, $event)"
+            >
+              <div class="flex items-center gap-1">
+                <span
+                  class="shrink-0 cursor-grab touch-none text-text-dim"
+                  title="按住拖动调整账号顺序"
+                  @pointerdown="startAccountDrag(i, $event)"
+                ><GripVertical :size="12"/></span>
+                <span class="w-4 shrink-0 text-center text-[10px] text-text-dim">{{ i + 1 }}</span>
+                <span v-if="i === 0" class="shrink-0 rounded bg-primary/15 px-1 text-[10px] text-primary">默认账号</span>
+                <label class="min-w-0 flex-1">
+                  <n-input v-model:value="acc.username" size="small" :placeholder="i === 0 ? '默认账号用户名(如 root)' : '用户名'"/>
+                </label>
+                <label class="w-[116px] shrink-0">
+                  <n-select v-model:value="acc.authMethod" :options="authOptions" size="small"/>
+                </label>
+                <button
+                  type="button"
+                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-line text-text-dim hover:text-text-main disabled:cursor-not-allowed disabled:opacity-30"
+                  title="上移账号"
+                  :disabled="i === 0"
+                  @click="moveAccount(i, -1)"
+                ><ArrowUp :size="10"/></button>
+                <button
+                  type="button"
+                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-line text-text-dim hover:text-text-main disabled:cursor-not-allowed disabled:opacity-30"
+                  title="下移账号"
+                  :disabled="i === form.accounts.length - 1"
+                  @click="moveAccount(i, 1)"
+                ><ArrowDown :size="10"/></button>
+                <button
+                  type="button"
+                  class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-line text-text-dim hover:text-danger"
+                  title="移除该账号"
+                  @click="removeAccount(i)"
+                ><X :size="10"/></button>
+              </div>
+
+              <!-- 密码认证: 手动填写或选择全局密码凭据 -->
+              <div v-if="acc.authMethod === 'password'" class="space-y-1.5">
+                <div class="flex items-center gap-2">
+                  <n-radio-group v-model:value="acc.passwordSource" size="small">
+                    <n-radio-button value="manual">手动输入</n-radio-button>
+                    <n-radio-button value="global">全局密码</n-radio-button>
+                  </n-radio-group>
+                  <n-select
+                    v-if="acc.passwordSource === 'global'"
+                    v-model:value="acc.passwordCredentialId"
+                    :options="passwordOptions"
+                    size="small"
+                    clearable
+                    placeholder="选择密码凭据"
+                    class="min-w-0 flex-1"
+                  />
+                </div>
+                <n-input
+                  v-if="acc.passwordSource === 'manual'"
+                  v-model:value="acc.password"
+                  type="password"
+                  show-password-on="click"
+                  size="small"
+                  placeholder="可留空, 连接时输入"
+                />
+                <div v-else class="text-[10px] text-text-dim">
+                  {{ passwordOptions.length ? '密码取自全局凭据库, 不再保存到会话中。' : '凭据库暂无密码凭据, 可在 工具 → 凭据管理 中新增。' }}
+                  <span v-if="hasPwdGlobalDefault"> 未选择时使用全局设置中的默认密码凭据。</span>
+                </div>
+              </div>
+
+              <!-- 公钥认证: 手动填写或选择全局私钥凭据 -->
+              <div v-else-if="acc.authMethod === 'publickey'" class="space-y-1.5">
+                <div class="flex items-center gap-2">
+                  <n-radio-group v-model:value="acc.keySource" size="small">
+                    <n-radio-button value="manual">手动填写</n-radio-button>
+                    <n-radio-button value="global">全局私钥</n-radio-button>
+                  </n-radio-group>
+                  <n-select
+                    v-if="acc.keySource === 'global'"
+                    v-model:value="acc.privateKeyCredentialId"
+                    :options="privateKeyOptions"
+                    size="small"
+                    clearable
+                    placeholder="选择私钥凭据"
+                    class="min-w-0 flex-1"
+                  />
+                </div>
+                <div v-if="acc.keySource === 'manual'" class="flex gap-2.5">
+                  <label class="flex-[2]">
+                    <span class="text-text-dim">私钥</span>
+                    <n-input v-model:value="acc.privateKey" size="small" placeholder="PEM 内容或文件路径"/>
+                  </label>
+                  <label class="flex-1">
+                    <span class="text-text-dim">口令</span>
+                    <n-input v-model:value="acc.passphrase" type="password" size="small" placeholder="可选"/>
+                  </label>
+                </div>
+                <div v-else class="text-[10px] text-text-dim">
+                  {{ privateKeyOptions.length ? '私钥与口令取自全局凭据库, 不再保存到会话中。' : '凭据库暂无私钥凭据, 可在 工具 → 凭据管理 中新增。' }}
+                  <span v-if="hasKeyGlobalDefault"> 未选择时使用全局设置中的默认私钥凭据。</span>
+                </div>
+              </div>
+
+              <!-- 键盘交互: 连接时逐项应答, 不保存密码 -->
+              <div v-else class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] text-text-dim">
+                键盘交互认证: 连接时由服务器逐项提问, 在终端弹出的认证框中输入答复, 密码不会保存。
+              </div>
+            </div>
+            <button
+              type="button"
+              class="flex h-7 w-full items-center justify-center gap-1 rounded border border-dashed border-line text-[11px] text-text-sub hover:border-primary/50 hover:text-primary"
+              @click="addAccount()"
+            ><Plus :size="11"/> 添加账号</button>
+          </div>
+          <div v-else class="flex gap-2.5">
             <label class="flex-1">
               <span class="text-text-dim">用户名</span>
               <n-input v-model:value="form.username" size="small" :placeholder="isSQL ? '数据库用户名' : (isNosql ? '数据库/NoSQL 用户名(可留空)' : (isMq ? 'MQ 用户名/访问密钥(可留空)' : (isVnc ? '用户名(可选, 部分认证使用)' : 'root')))"/>
             </label>
-            <label v-if="form.protocol === 'ssh' || form.protocol === 'sftp'" class="w-[150px]">
-              <span class="text-text-dim">认证方式(SSH)</span>
-              <n-select v-model:value="form.authMethod" :options="authOptions" size="small"/>
-            </label>
-            <span v-else-if="!isData" class="w-[150px] self-end pb-1.5 text-xs text-text-dim">连接参数</span>
+            <span v-if="!isData" class="w-[150px] self-end pb-1.5 text-xs text-text-dim">连接参数</span>
           </div>
           <!-- 数据库(SQL/NoSQL)/消息队列(MQ): 协议专属字段 + 密码/全局凭据 + 高级属性 -->
           <template v-if="isData">
@@ -1205,75 +1513,6 @@ async function copyTestReport() {
             </div>
           </template>
           <template v-else-if="form.protocol === 'ssh' || form.protocol === 'sftp'">
-            <!-- 密码认证: 手动填写或选择全局密码凭据 -->
-            <div v-if="form.authMethod === 'password'" class="space-y-1.5">
-              <div class="flex items-center gap-2">
-                <n-radio-group v-model:value="form.credentialSource" size="small">
-                  <n-radio-button value="manual">手动输入</n-radio-button>
-                  <n-radio-button value="global">全局密码</n-radio-button>
-                </n-radio-group>
-                <n-select
-                  v-if="form.credentialSource === 'global'"
-                  v-model:value="form.passwordCredentialId"
-                  :options="passwordOptions"
-                  size="small"
-                  clearable
-                  placeholder="选择密码凭据"
-                  class="min-w-0 flex-1"
-                />
-              </div>
-              <n-input
-                v-if="form.credentialSource === 'manual'"
-                v-model:value="form.password"
-                type="password"
-                show-password-on="click"
-                size="small"
-                placeholder="可留空, 连接时输入"
-              />
-              <div v-else class="text-[10px] text-text-dim">
-                {{ passwordOptions.length ? '密码取自全局凭据库, 不再保存到会话中。' : '凭据库暂无密码凭据, 可在 工具 → 凭据管理 中新增。' }}
-                <span v-if="hasGlobalDefault"> 未选择时使用全局设置中的默认密码凭据。</span>
-              </div>
-            </div>
-
-            <!-- 公钥认证: 手动填写或选择全局私钥凭据 -->
-            <div v-else-if="form.authMethod === 'publickey'" class="space-y-1.5">
-              <div class="flex items-center gap-2">
-                <n-radio-group v-model:value="form.credentialSource" size="small">
-                  <n-radio-button value="manual">手动填写</n-radio-button>
-                  <n-radio-button value="global">全局私钥</n-radio-button>
-                </n-radio-group>
-                <n-select
-                  v-if="form.credentialSource === 'global'"
-                  v-model:value="form.privateKeyCredentialId"
-                  :options="privateKeyOptions"
-                  size="small"
-                  clearable
-                  placeholder="选择私钥凭据"
-                  class="min-w-0 flex-1"
-                />
-              </div>
-              <div v-if="form.credentialSource === 'manual'" class="flex gap-2.5">
-                <label class="flex-[2]">
-                  <span class="text-text-dim">私钥</span>
-                  <n-input v-model:value="form.privateKey" size="small" placeholder="PEM 内容或文件路径"/>
-                </label>
-                <label class="flex-1">
-                  <span class="text-text-dim">口令</span>
-                  <n-input v-model:value="form.passphrase" type="password" size="small" placeholder="可选"/>
-                </label>
-              </div>
-              <div v-else class="text-[10px] text-text-dim">
-                {{ privateKeyOptions.length ? '私钥与口令取自全局凭据库, 不再保存到会话中。' : '凭据库暂无私钥凭据, 可在 工具 → 凭据管理 中新增。' }}
-                <span v-if="hasGlobalDefault"> 未选择时使用全局设置中的默认私钥凭据。</span>
-              </div>
-            </div>
-
-            <!-- 键盘交互: 连接时逐项应答, 不保存密码 -->
-            <div v-else class="rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] text-text-dim">
-              键盘交互认证: 连接时由服务器逐项提问, 在终端弹出的认证框中输入答复, 密码不会保存。
-            </div>
-
             <PropSwitchRow
               :enabled="enabled('proxy')"
               label="代理/跳板(SSH 会话)"
@@ -1506,7 +1745,7 @@ async function copyTestReport() {
             </div>
             <div class="text-[10px] text-text-dim">
               密码仅经系统 cmdkey 保存, 不写入 .rdp 临时文件; 全局凭据不保存明文到会话。
-              <span v-if="hasGlobalDefault"> 未选择时使用全局设置中的默认密码凭据。</span>
+              <span v-if="hasPwdGlobalDefault"> 未选择时使用全局设置中的默认密码凭据。</span>
             </div>
 
             <div class="max-h-[330px] space-y-1 overflow-y-auto pr-1">
@@ -1521,7 +1760,7 @@ async function copyTestReport() {
                   <n-select v-model:value="form.rdp.screenMode" :options="RDP_SCREEN_MODES" size="small" style="width: 88px"/>
                   <template v-if="form.rdp.screenMode === 1">
                     <select
-                      class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub"
+                      class="tl-input h-6 rounded px-1 text-[11px] text-text-sub"
                       title="选择常用分辨率"
                       @change="onRdpResolutionPick"
                     >
@@ -1533,7 +1772,7 @@ async function copyTestReport() {
                       type="number"
                       min="200"
                       max="8192"
-                      class="h-6 w-[64px] rounded border border-line bg-canvas px-1 text-[11px] text-text-main outline-none"
+                      class="tl-input h-6 w-[64px] px-1 text-[11px] text-text-main"
                       title="宽度 200–8192"
                     />
                     <span class="text-[10px] text-text-dim">×</span>
@@ -1542,7 +1781,7 @@ async function copyTestReport() {
                       type="number"
                       min="200"
                       max="8192"
-                      class="h-6 w-[64px] rounded border border-line bg-canvas px-1 text-[11px] text-text-main outline-none"
+                      class="tl-input h-6 w-[64px] px-1 text-[11px] text-text-main"
                       title="高度 200–8192"
                     />
                     <span class="text-[10px] text-text-dim">(200–8192)</span>
@@ -1553,7 +1792,7 @@ async function copyTestReport() {
                     <input v-model="form.rdp.useMultimon" type="checkbox" class="accent-primary"/>多显示器
                   </label>
                   <label class="flex items-center gap-1">色深
-                    <select v-model.number="form.rdp.sessionBpp" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                    <select v-model.number="form.rdp.sessionBpp" class="tl-input h-6 rounded px-1 text-[11px] text-text-sub">
                       <option v-for="b in RDP_BPP_OPTIONS" :key="b.value" :value="b.value">{{ b.label }}</option>
                     </select>
                   </label>
@@ -1581,7 +1820,7 @@ async function copyTestReport() {
                     <input v-model="form.rdp.redirectPrinters" type="checkbox" class="accent-primary"/>打印机重定向
                   </label>
                   <label class="flex items-center gap-1">音频
-                    <select v-model.number="form.rdp.audioMode" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                    <select v-model.number="form.rdp.audioMode" class="tl-input h-6 rounded px-1 text-[11px] text-text-sub">
                       <option v-for="a in RDP_AUDIO_MODES" :key="a.value" :value="a.value">{{ a.label }}</option>
                     </select>
                   </label>
@@ -1597,7 +1836,7 @@ async function copyTestReport() {
                   <label class="flex items-center gap-1">驱动器映射
                     <input
                       v-model.trim="form.rdp.driveStoreDirect"
-                      class="h-6 w-[110px] rounded border border-line bg-canvas px-1 text-[11px] text-text-main outline-none"
+                      class="tl-input h-6 w-[110px] px-1 text-[11px] text-text-main"
                       placeholder="* 或 C:;D:"
                       title="留空不映射; * 映射全部; 多个盘符用分号分隔, 如 C:;D:"
                     />
@@ -1654,12 +1893,12 @@ async function copyTestReport() {
                     placeholder="网关主机(选择非直连时必填)"
                     class="min-w-0 flex-1"
                   />
-                  <select v-model.number="form.rdp.gatewayUsage" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                  <select v-model.number="form.rdp.gatewayUsage" class="tl-input h-6 rounded px-1 text-[11px] text-text-sub">
                     <option v-for="g in RDP_GATEWAY_USAGES" :key="g.value" :value="g.value">{{ g.label }}</option>
                   </select>
                 </div>
                 <div v-if="form.rdp.gatewayUsage !== 0" class="mt-1 flex flex-wrap items-center gap-2">
-                  <select v-model.number="form.rdp.gatewayCredSource" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                  <select v-model.number="form.rdp.gatewayCredSource" class="tl-input h-6 rounded px-1 text-[11px] text-text-sub">
                     <option v-for="g in RDP_GATEWAY_CREDS" :key="g.value" :value="g.value">{{ g.label }}</option>
                   </select>
                   <template v-if="form.rdp.gatewayCredSource === 1">
@@ -1691,7 +1930,7 @@ async function copyTestReport() {
                     <input v-model="form.rdp.enableCredssp" type="checkbox" class="accent-primary"/>NLA / CredSSP
                   </label>
                   <label class="flex items-center gap-1">身份验证级别
-                    <select v-model.number="form.rdp.authLevel" class="h-6 rounded border border-line bg-canvas px-1 text-[11px] text-text-sub">
+                    <select v-model.number="form.rdp.authLevel" class="tl-input h-6 rounded px-1 text-[11px] text-text-sub">
                       <option v-for="a in RDP_AUTH_LEVELS" :key="a.value" :value="a.value">{{ a.label }}</option>
                     </select>
                   </label>
@@ -1757,7 +1996,7 @@ async function copyTestReport() {
                   min="25"
                   max="400"
                   step="5"
-                  class="h-7 w-full rounded border border-line bg-canvas px-2 text-[12px] text-text-main outline-none placeholder:text-text-dim focus:border-primary/50"
+                  class="tl-input h-7 w-full px-2 text-[12px] text-text-main placeholder:text-text-dim"
                   placeholder="25-400"
                 />
               </label>
