@@ -121,7 +121,7 @@ func encodeData(data []byte, format string) (string, error) {
 		return base64.URLEncoding.EncodeToString(data), nil
 	default:
 		if !utf8.Valid(data) {
-			return "", errors.New("结果是二进制数据，不是合法 UTF-8 文本，请选择 Hex 或 Base64 输出")
+			return "", errors.New("结果是二进制数据，不是合法 UTF-8 文本，请选择 Hex、Base64 或 Base64 URL-safe 输出")
 		}
 		return string(data), nil
 	}
