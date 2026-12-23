@@ -117,7 +117,12 @@ func (h *Handler) cryptoRun(params map[string]any) (map[string]any, error) {
 			inputFormat = "utf8"
 		}
 	}
-	outputFormat := normalizeFormat(getString(params, "outputFormat"), "hex")
+	// 未指定输出格式时按动作取默认: 解密/解码默认输出 UTF-8 文本, 其余(加密/摘要/签名等)默认输出 Hex。
+	defaultOutputFormat := "hex"
+	if action == "decrypt" || action == "decode" {
+		defaultOutputFormat = "utf8"
+	}
+	outputFormat := normalizeFormat(getString(params, "outputFormat"), defaultOutputFormat)
 	inputText := getRawString(params, "input")
 	resolvedInputFormat := inputFormat
 	if inputFormat == "auto" {
@@ -156,6 +161,7 @@ func (h *Handler) cryptoRun(params map[string]any) (map[string]any, error) {
 	}
 	state["action"] = action
 	state["algorithm"] = algorithm
+	state["outputFormat"] = outputFormat
 	message := runMessage(action, alg.Name, data)
 	if inputFormat == "auto" && action != "generateKey" {
 		// 自动识别时回显实际采用的输入格式, 便于用户确认密文/编码是否解析正确。

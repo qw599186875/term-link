@@ -20,7 +20,16 @@
     showSecrets: false, // 是否显示敏感参数明文
     formFields: {},     // 字段 key -> {def, wrap, control}
     busy: false,        // 运算中标记
-    dirty: false        // 编辑区是否有未保存修改
+    dirty: false,       // 编辑区是否有未保存修改
+    resultFormat: ''    // 当前结果区内容的格式(hex/base64/base64url/utf8)
+  };
+
+  // 结果格式显示名: 用于结果区格式标签与状态提示。
+  var FORMAT_LABEL = {
+    hex: 'Hex',
+    base64: 'Base64',
+    base64url: 'Base64 URL-safe',
+    utf8: 'UTF-8 文本'
   };
 
   var FAMILY_LABEL = {
@@ -49,6 +58,20 @@
     if (!el) return;
     el.textContent = text;
     el.className = kind || '';
+  }
+
+  /** 记录当前结果区内容的格式, 并更新结果区格式标签; 空值表示清空/未知。 */
+  function setResultFormat(fmt) {
+    S.resultFormat = fmt && FORMAT_LABEL[fmt] ? fmt : '';
+    var tag = $('output-format-tag');
+    if (!tag) return;
+    if (S.resultFormat) {
+      tag.textContent = FORMAT_LABEL[S.resultFormat];
+      tag.className = 'tag';
+    } else {
+      tag.textContent = '';
+      tag.className = 'tag hidden';
+    }
   }
 
   /** 调用插件后端方法; 业务失败(ok=false)转成异常抛出。 */
@@ -126,15 +149,15 @@
 
   function actionTitle(action) {
     switch (action) {
-      case 'encrypt': return '使用当前配置参数加密输入内容';
-      case 'decrypt': return '使用当前配置参数解密输入内容';
-      case 'hash': return '计算输入内容的摘要/认证码';
-      case 'sign': return '使用私钥对输入内容签名，结果输出到输出区';
-      case 'verify': return '使用公钥校验输入内容与签名是否匹配';
+      case 'encrypt': return '使用当前配置参数加密输入文本，结果默认输出 Hex';
+      case 'decrypt': return '自动识别输入密文格式（Hex / Base64 / Base64 URL-safe）并解密为文本';
+      case 'hash': return '计算输入文本的摘要/认证码，结果默认输出 Hex';
+      case 'sign': return '使用私钥对输入文本签名，结果默认输出 Hex';
+      case 'verify': return '使用公钥校验输入文本与签名是否匹配';
       case 'generateKey': return '生成新的密钥或密钥对并回填到参数';
-      case 'deriveKey': return '根据当前参数派生密钥';
-      case 'encode': return '按输出格式把输入内容编码';
-      case 'decode': return '按输入格式把输入内容解码';
+      case 'deriveKey': return '根据当前参数派生密钥，结果默认输出 Hex';
+      case 'encode': return '把输入文本编码为 Hex（结果区可再转换为 Base64 等）';
+      case 'decode': return '自动识别输入编码格式（Hex / Base64 / Base64 URL-safe）并解码为文本';
     }
     return action;
   }
@@ -866,6 +889,7 @@
     renderTree();
     hideVerify();
     $('output-text').value = '';
+    setResultFormat('');
   }
 
   function newConfig(folderId, silent) {
@@ -880,10 +904,10 @@
     };
     ensureAlgorithmParams();
     S.dirty = false;
-    // 新建配置默认输入格式为 UTF-8 文本(多数输入是文本), 输出格式为 Hex
-    $('input-format').value = 'utf8';
-    $('output-format').value = 'hex';
+    // 签名格式默认 Hex; 输入固定按文本处理, 结果默认格式由动作决定
     $('sig-format').value = 'hex';
+    $('output-text').value = '';
+    setResultFormat('');
     hideVerify();
     renderEditor();
     renderTree();
@@ -1194,26 +1218,13 @@
     var params = collectParams();
     S.draft.params = params;
     var isGen = action === 'generateKey';
-    var inputFmt = $('input-format').value || 'utf8';
-    var outputFmt = $('output-format').value || 'hex';
+    var isDecryptLike = action === 'decrypt' || action === 'decode';
     var inputText = $('input-text').value || '';
-
-    // 解密/解码: 输入多为密文/编码串。保持默认文本或选择自动识别时交由后端探测
-    // Hex / Base64 / Base64 URL-safe / 文本; 手动选择具体格式时严格按所选格式解析。
-    if ((action === 'decrypt' || action === 'decode') && inputFmt === 'utf8') {
-      inputFmt = 'auto';
-    }
-
-    // 密钥生成: 密钥参数格式仅支持 hex/base64, 输出格式为 Base64 URL-safe 时按标准 Base64 处理
-    if (isGen && outputFmt === 'base64url') {
-      outputFmt = 'base64';
-      $('output-format').value = 'base64';
-    }
-    // SM2 生成密钥: 输出格式(Hex/Base64)同步为密钥格式
-    if (isGen && alg.id === 'sm2' && (outputFmt === 'hex' || outputFmt === 'base64')) {
-      params.keyFormat = outputFmt;
-      setParam('keyFormat', outputFmt);
-    }
+    // 输入始终按文本处理; 解密/解码时由后端自动识别输入是 Hex / Base64 / Base64 URL-safe / 文本。
+    var inputFmt = isDecryptLike ? 'auto' : 'utf8';
+    // 输出默认格式: 解密/解码输出 UTF-8 文本, 加密/摘要/签名/编码等输出 Hex。
+    // 需要其他格式时, 运算完成后用结果区下方的「结果转换」即可。
+    var outputFmt = isDecryptLike ? 'utf8' : 'hex';
 
     var req = {
       action: action,
@@ -1230,9 +1241,7 @@
     hideVerify();
     setStatus('处理中…', '');
 
-    callPlugin('crypto.run', req).then(function (res) {
-      handleRunResult(res, action, alg);
-    }).catch(function (e) {
+    requestRun(req, action, alg).catch(function (e) {
       hideVerify();
       setStatus(errText(e), 'err');
     }).then(function () {
@@ -1240,13 +1249,30 @@
     });
   }
 
+  /** 提交运算请求; 解密/解码默认输出文本失败(二进制结果非合法 UTF-8)时自动回退 Hex 输出。 */
+  function requestRun(req, action, alg) {
+    return callPlugin('crypto.run', req).then(function (res) {
+      handleRunResult(res, action, alg, false);
+    }).catch(function (e) {
+      var msg = errText(e);
+      if (req.outputFormat === 'utf8' && msg.indexOf('不是合法 UTF-8 文本') >= 0) {
+        var retryReq = cloneParams(req);
+        retryReq.outputFormat = 'hex';
+        return callPlugin('crypto.run', retryReq).then(function (res) {
+          handleRunResult(res, action, alg, true);
+        });
+      }
+      throw e;
+    });
+  }
+
   function setBusy(busy) {
     S.busy = busy;
-    var btns = $('run-actions').querySelectorAll('button');
+    var btns = document.querySelectorAll('#run-actions button, #convert-row button');
     for (var i = 0; i < btns.length; i++) btns[i].disabled = busy;
   }
 
-  function handleRunResult(res, action, alg) {
+  function handleRunResult(res, action, alg, binaryFallback) {
     var st = res.state || {};
     if (action === 'verify') {
       var valid = st.valid === true;
@@ -1256,6 +1282,7 @@
         ? '✔ 验签通过'
         : '✘ 验签失败：签名与数据或公钥不匹配';
       $('output-text').value = '';
+      setResultFormat('');
       setStatus(res.message || (valid ? '验签通过' : '验签失败'), valid ? 'ok' : 'err');
       return;
     }
@@ -1279,18 +1306,56 @@
         if (!outText) outText = st.privateKey;
         filled = true;
       }
-      if (st.keyFormat === 'hex' || st.keyFormat === 'base64') {
-        $('output-format').value = st.keyFormat;
-      }
+      // SM2/对称密钥按 keyFormat(hex/base64)输出; RSA/EC 生成 PEM 文本, 标记为 UTF-8 文本。
+      var keyFmt = (st.keyFormat && FORMAT_LABEL[st.keyFormat]) ? st.keyFormat : 'utf8';
       $('output-text').value = outText;
+      setResultFormat(keyFmt);
       updateVisibility();
       S.dirty = true;
       setStatus((res.message || '密钥生成完成') + (filled ? '，已回填到配置参数' : ''), 'ok');
       return;
     }
     var out = typeof st.output === 'string' ? st.output : '';
+    var outFmt = st.outputFormat || (action === 'decrypt' || action === 'decode' ? 'utf8' : 'hex');
     $('output-text').value = out;
-    setStatus(res.message || '运算完成', 'ok');
+    setResultFormat(outFmt);
+    var msg = res.message || '运算完成';
+    if (binaryFallback) {
+      msg += '（结果不是合法 UTF-8 文本，已按 Hex 显示，可在下方转换为 Base64 等格式）';
+    }
+    setStatus(msg, 'ok');
+  }
+
+  /** 把结果区当前内容从当前格式转换为目标格式(复用后端 codec 编码能力)。 */
+  function convertOutput(targetFmt) {
+    if (S.busy) return;
+    var text = $('output-text').value || '';
+    if (!text) { setStatus('输出区为空', 'warn'); return; }
+    var curFmt = S.resultFormat || 'hex';
+    if (!FORMAT_LABEL[targetFmt]) return;
+    if (curFmt === targetFmt) {
+      setStatus('结果已经是 ' + FORMAT_LABEL[targetFmt] + ' 格式', 'warn');
+      return;
+    }
+    setBusy(true);
+    callPlugin('crypto.run', {
+      action: 'encode',
+      algorithm: 'codec',
+      params: {},
+      input: text,
+      inputFormat: curFmt,
+      outputFormat: targetFmt
+    }).then(function (res) {
+      var st = res.state || {};
+      var out = typeof st.output === 'string' ? st.output : '';
+      $('output-text').value = out;
+      setResultFormat(st.outputFormat || targetFmt);
+      setStatus('结果已由 ' + FORMAT_LABEL[curFmt] + ' 转换为 ' + FORMAT_LABEL[targetFmt], 'ok');
+    }).catch(function (e) {
+      setStatus('转换失败: ' + errText(e), 'err');
+    }).then(function () {
+      setBusy(false);
+    });
   }
 
   /* ---------------- 输入输出区操作 ---------------- */
@@ -1395,24 +1460,31 @@
     });
     $('btn-clear-output').addEventListener('click', function () {
       $('output-text').value = '';
+      setResultFormat('');
       hideVerify();
     });
     $('btn-use-output').addEventListener('click', function () {
       var out = $('output-text').value || '';
       if (!out) { setStatus('输出区为空', 'warn'); return; }
       $('input-text').value = out;
-      var fmt = $('output-format').value;
-      if (fmt === 'utf8' || fmt === 'hex' || fmt === 'base64' || fmt === 'base64url') $('input-format').value = fmt;
-      setStatus('已把输出作为下一次输入', 'ok');
+      setStatus('已把结果作为下一次输入（加密等按文本处理，解密/解码会自动识别 Hex / Base64）', 'ok');
     });
     $('btn-use-output-sig').addEventListener('click', function () {
       var out = $('output-text').value || '';
       if (!out) { setStatus('输出区为空', 'warn'); return; }
       $('sig-text').value = out;
-      var fmt = $('output-format').value;
-      $('sig-format').value = fmt === 'base64' ? 'base64' : 'hex';
-      setStatus('已把输出作为待验证签名', 'ok');
+      var fmt = S.resultFormat || 'hex';
+      $('sig-format').value = (fmt === 'base64' || fmt === 'base64url') ? fmt : 'hex';
+      setStatus('已把输出作为待验证签名，并同步签名格式为 ' + FORMAT_LABEL[$('sig-format').value], 'ok');
     });
+    var convertBtns = document.querySelectorAll('#convert-row [data-convert]');
+    for (var ci = 0; ci < convertBtns.length; ci++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          convertOutput(btn.getAttribute('data-convert'));
+        });
+      })(convertBtns[ci]);
+    }
 
     // 左侧配置树: 支持拖入 .json 文件或内部拖拽到根目录
     var tree = $('tree');

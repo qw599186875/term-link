@@ -77,19 +77,12 @@
             <div class="io-head">
               <span class="io-title">输入</span>
               <div class="fmt-group">
-                <label>格式</label>
-                <select id="input-format" title="加密/摘要等输入默认按 UTF-8 文本处理；解密/解码时保持默认或选「自动识别」，会自动探测 Hex / Base64 / Base64 URL-safe / 文本">
-                  <option value="utf8" selected>UTF-8 文本</option>
-                  <option value="auto">自动识别（Hex / Base64 / 文本）</option>
-                  <option value="hex">Hex</option>
-                  <option value="base64">Base64</option>
-                  <option value="base64url">Base64 URL-safe</option>
-                </select>
+                <span class="input-hint" title="输入统一按文本处理；解密/解码时会自动识别粘贴的是 Hex / Base64 / Base64 URL-safe / 文本">输入按文本处理</span>
                 <button class="btn tiny" id="btn-paste" title="粘贴剪贴板文本到输入">粘贴</button>
                 <button class="btn tiny" id="btn-clear-input" title="清空输入">清空</button>
               </div>
             </div>
-            <textarea id="input-text" class="io-text" spellcheck="false" placeholder="输入要处理的文本（解密/解码时直接粘贴密文或编码串，输入格式保持默认即可自动识别）"></textarea>
+            <textarea id="input-text" class="io-text" spellcheck="false" placeholder="输入要处理的文本（解密/解码时直接粘贴 Hex 或 Base64 密文即可自动识别）"></textarea>
           </div>
 
           <div class="io-block" id="sig-block" style="display:none">
@@ -101,6 +94,7 @@
                 <select id="sig-format">
                   <option value="hex">Hex</option>
                   <option value="base64">Base64</option>
+                  <option value="base64url">Base64 URL-safe</option>
                 </select>
               </div>
             </div>
@@ -109,22 +103,25 @@
 
           <div class="io-block">
             <div class="io-head">
-              <span class="io-title">输出</span>
+              <span class="io-left">
+                <span class="io-title">输出</span>
+                <span class="tag hidden" id="output-format-tag" title="当前结果的格式"></span>
+              </span>
               <div class="fmt-group">
-                <label>格式</label>
-                <select id="output-format">
-                  <option value="hex">Hex</option>
-                  <option value="base64">Base64</option>
-                  <option value="base64url">Base64 URL-safe</option>
-                  <option value="utf8">UTF-8 文本</option>
-                </select>
-                <button class="btn tiny" id="btn-use-output" title="把输出区内容作为下一次输入，并切换输入格式为当前输出格式">结果→输入</button>
+                <button class="btn tiny" id="btn-use-output" title="把输出区内容作为下一次输入">结果→输入</button>
                 <button class="btn tiny" id="btn-copy-output" title="复制结果">复制</button>
                 <button class="btn tiny" id="btn-upper" title="转为大写">大写</button>
                 <button class="btn tiny" id="btn-clear-output" title="清空输出">清空</button>
               </div>
             </div>
-            <textarea id="output-text" class="io-text" readonly spellcheck="false" placeholder="处理结果"></textarea>
+            <textarea id="output-text" class="io-text" readonly spellcheck="false" placeholder="处理结果（加密默认 Hex，解密默认文本）"></textarea>
+            <div class="convert-row" id="convert-row">
+              <span class="convert-label" title="把当前结果转换成其他格式，仅转换结果区内容">结果转换</span>
+              <button class="btn tiny" data-convert="hex" title="把当前结果转为 Hex">Hex</button>
+              <button class="btn tiny" data-convert="base64" title="把当前结果转为 Base64">Base64</button>
+              <button class="btn tiny" data-convert="base64url" title="把当前结果转为 Base64 URL-safe">Base64 URL-safe</button>
+              <button class="btn tiny" data-convert="utf8" title="把当前结果转为 UTF-8 文本">UTF-8 文本</button>
+            </div>
           </div>
 
           <div class="verify-banner hidden" id="verify-banner"></div>

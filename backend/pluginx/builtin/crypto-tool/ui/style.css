@@ -476,6 +476,13 @@ select {
   color: var(--tl-text-sub, #8b95a7);
 }
 
+.io-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .fmt-group {
   display: flex;
   align-items: center;
@@ -489,6 +496,25 @@ select {
   height: 22px;
   padding: 0 4px;
   font-size: 11px;
+}
+
+.input-hint {
+  font-size: 10px;
+  color: var(--tl-text-dim, #5b6472);
+  white-space: nowrap;
+}
+
+.convert-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.convert-label {
+  font-size: 11px;
+  color: var(--tl-text-dim, #5b6472);
+  margin-right: 1px;
 }
 
 .io-text {

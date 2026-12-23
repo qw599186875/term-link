@@ -380,6 +380,60 @@ func TestAutoDetectDecryptInput(t *testing.T) {
 	}
 }
 
+// TestOutputDefaultsByAction 验证未指定输入/输出格式时的默认行为:
+// 加密默认输出 Hex, 解密/解码自动识别输入并默认输出 UTF-8 文本, 并返回实际采用的输出格式。
+func TestOutputDefaultsByAction(t *testing.T) {
+	h := NewHandler()
+	host := newFakeHost()
+	params := map[string]any{
+		"key":       "4A65463855397748464F4D6673303033",
+		"keyFormat": "hex",
+		"iv":        "2092603DC7C046DCA20B61E086161C68",
+		"ivFormat":  "hex",
+		"mode":      "CBC",
+		"padding":   "ZeroPadding",
+	}
+	const (
+		plainText = "1864b7c93fb74ebf714831e1b86491df"
+		cipherHex = "bd00b72c87fd1c02a391706d27e741e1b150f0e5986f96cf36b6275d8bb0eb5e"
+	)
+	// 加密: 输入按 UTF-8 文本, 未指定 outputFormat 默认输出 Hex。
+	enc := mustState(t, callRaw(t, h, host, "crypto.run", map[string]any{
+		"action": "encrypt", "algorithm": "sm4", "params": params, "input": plainText,
+	}), "crypto.run/encrypt")
+	if enc["output"] != cipherHex || enc["outputFormat"] != "hex" {
+		t.Fatalf("默认加密输出异常: output=%v fmt=%v", enc["output"], enc["outputFormat"])
+	}
+	// 解密: 未指定 inputFormat/outputFormat, 自动识别 Hex 输入并输出 UTF-8 文本。
+	dec := mustState(t, callRaw(t, h, host, "crypto.run", map[string]any{
+		"action": "decrypt", "algorithm": "sm4", "params": params, "input": cipherHex,
+	}), "crypto.run/decrypt")
+	if dec["output"] != plainText || dec["inputFormatUsed"] != "hex" || dec["outputFormat"] != "utf8" {
+		t.Fatalf("默认解密输出异常: output=%v used=%v fmt=%v", dec["output"], dec["inputFormatUsed"], dec["outputFormat"])
+	}
+	// 解码: 未指定格式时自动识别 Hex 输入并输出文本。
+	decCodec := mustState(t, callRaw(t, h, host, "crypto.run", map[string]any{
+		"action": "decode", "algorithm": "codec", "input": hex.EncodeToString([]byte("hello")),
+	}), "crypto.run/decode")
+	if decCodec["output"] != "hello" || decCodec["inputFormatUsed"] != "hex" || decCodec["outputFormat"] != "utf8" {
+		t.Fatalf("默认解码输出异常: output=%v used=%v fmt=%v", decCodec["output"], decCodec["inputFormatUsed"], decCodec["outputFormat"])
+	}
+	// 结果转换: 把文本结果按目标格式重新编码(模拟面板结果区的格式转换)。
+	conv := mustState(t, callRaw(t, h, host, "crypto.run", map[string]any{
+		"action": "encode", "algorithm": "codec", "input": "hello", "inputFormat": "utf8", "outputFormat": "base64",
+	}), "crypto.run/encode")
+	if conv["output"] != base64.StdEncoding.EncodeToString([]byte("hello")) || conv["outputFormat"] != "base64" {
+		t.Fatalf("文本转 Base64 异常: output=%v fmt=%v", conv["output"], conv["outputFormat"])
+	}
+	// 二进制结果转 UTF-8 文本应报错, 便于调用方改用 Hex/Base64。
+	res := callRaw(t, h, host, "crypto.run", map[string]any{
+		"action": "encode", "algorithm": "codec", "input": "14fbfffe", "inputFormat": "hex", "outputFormat": "utf8",
+	})
+	if msg := mustFail(t, res, "crypto.run/encode"); !strings.Contains(msg, "不是合法 UTF-8 文本") {
+		t.Fatalf("二进制转文本的错误提示不符合预期: %s", msg)
+	}
+}
+
 func TestSymmetricRoundTrips(t *testing.T) {
 	h := NewHandler()
 	host := newFakeHost()
