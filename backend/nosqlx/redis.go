@@ -2,6 +2,7 @@ package nosqlx
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"sort"
@@ -101,30 +102,7 @@ func redisTTL(ctx context.Context, client *redis.Client, key string) int64 {
 	return v
 }
 
-func redisKeySize(ctx context.Context, client *redis.Client, key, typ string) int64 {
-	var cmd string
-	switch typ {
-	case "string":
-		cmd = "STRLEN"
-	case "hash":
-		cmd = "HLEN"
-	case "list":
-		cmd = "LLEN"
-	case "set":
-		cmd = "SCARD"
-	case "zset":
-		cmd = "ZCARD"
-	case "stream":
-		cmd = "XLEN"
-	default:
-		return 0
-	}
-	n, err := client.Do(ctx, cmd, key).Int64()
-	if err != nil {
-		return 0
-	}
-	return n
-}
+// 键大小/详情在点击键后由 RedisGetKey 按需读取, 列表扫描不再逐键查询大小与 TTL。
 
 func redisValueString(v any) string {
 	switch x := v.(type) {
@@ -240,7 +218,9 @@ func (c *Conn) RedisInfo() (*model.RedisInfoResult, error) {
 	return out, nil
 }
 
-// RedisScan 使用 SCAN 游标迭代键并返回类型/TTL/大小摘要。
+// RedisScan 使用 SCAN 游标迭代键并返回键名与类型摘要。
+// 性能优化: 仅用一次 pipeline 批量查询 TYPE, 不再逐键查询大小与 TTL(这些在点击键时由 RedisGetKey 按需读取),
+// 避免大库加载键列表时产生 3 次/键 的往返请求。
 func (c *Conn) RedisScan(req model.RedisScanRequest) (*model.RedisScanResult, error) {
 	client, err := c.redis()
 	if err != nil {
@@ -269,20 +249,28 @@ func (c *Conn) RedisScan(req model.RedisScanRequest) (*model.RedisScanResult, er
 	c.mu.RLock()
 	out.DB = c.redisDB
 	c.mu.RUnlock()
-	for _, key := range keys {
-		typ, terr := client.Type(ctx, key).Result()
-		if terr != nil || typ == "none" {
-			continue
+	if len(keys) > 0 {
+		// 单次 pipeline 批量获取键类型, 个别键错误不影响其他键。
+		pipe := client.Pipeline()
+		typeCmds := make([]*redis.StatusCmd, len(keys))
+		for i, key := range keys {
+			typeCmds[i] = pipe.Type(ctx, key)
 		}
-		if filterType != "" && filterType != "all" && typ != filterType {
-			continue
+		_, _ = pipe.Exec(ctx)
+		for i, key := range keys {
+			typ, terr := typeCmds[i].Result()
+			if terr != nil || typ == "none" {
+				continue
+			}
+			if filterType != "" && filterType != "all" && typ != filterType {
+				continue
+			}
+			out.Keys = append(out.Keys, model.RedisKeyInfo{
+				Key:  key,
+				Type: typ,
+				TTL:  -1,
+			})
 		}
-		out.Keys = append(out.Keys, model.RedisKeyInfo{
-			Key:  key,
-			Type: typ,
-			Size: redisKeySize(ctx, client, key, typ),
-			TTL:  redisTTL(ctx, client, key),
-		})
 	}
 	sort.Slice(out.Keys, func(i, j int) bool { return out.Keys[i].Key < out.Keys[j].Key })
 	return out, nil
@@ -318,11 +306,13 @@ func (c *Conn) RedisGetKey(key string) (*model.RedisKeyValue, error) {
 	out := &model.RedisKeyValue{Key: k, Type: typ, TTL: redisTTL(ctx, client, k)}
 	switch typ {
 	case "string":
-		v, err := client.Get(ctx, k).Result()
+		// 读取原始字节并额外返回 Base64, 保证二进制内容(Hex/Base64 视图)无损传输。
+		data, err := client.Get(ctx, k).Bytes()
 		if err != nil {
 			return nil, err
 		}
-		out.StringValue = v
+		out.StringValue = string(data)
+		out.StringBase64 = base64.StdEncoding.EncodeToString(data)
 	case "hash":
 		m, err := client.HGetAll(ctx, k).Result()
 		if err != nil {
@@ -400,6 +390,134 @@ func (c *Conn) RedisSetString(key, value string, ttl int64) error {
 		exp = time.Duration(ttl) * time.Second
 	}
 	return client.Set(ctx, k, value, exp).Err()
+}
+
+// RedisSetStringRaw 以 Base64 编码的原始字节写入字符串键(用于 Hex/Base64 等二进制值写入, 避免 JSON 传输损坏)。
+func (c *Conn) RedisSetStringRaw(key, valueBase64 string, ttl int64) error {
+	k, err := requireKey(key)
+	if err != nil {
+		return err
+	}
+	if ttl < 0 {
+		return errors.New("TTL 不能为负数")
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(valueBase64))
+	if err != nil {
+		return fmt.Errorf("值不是合法的 Base64 编码: %w", err)
+	}
+	client, err := c.redis()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := c.ctxDefault()
+	defer cancel()
+	exp := time.Duration(0)
+	if ttl > 0 {
+		exp = time.Duration(ttl) * time.Second
+	}
+	return client.Set(ctx, k, raw, exp).Err()
+}
+
+// RedisFlushDB 清空当前逻辑库的全部键(FLUSHDB), 操作不可恢复。
+func (c *Conn) RedisFlushDB() error {
+	client, err := c.redis()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := c.contextWithTimeout(60)
+	defer cancel()
+	return client.FlushDB(ctx).Err()
+}
+
+// normalizeRedisPattern 规范化 SCAN 匹配模式, 空模式按 * 处理。
+func normalizeRedisPattern(pattern string) string {
+	p := strings.TrimSpace(pattern)
+	if p == "" {
+		return "*"
+	}
+	return p
+}
+
+// RedisDeleteByPattern 按过滤模式循环 SCAN 并分批删除匹配键, 返回匹配数量与实际删除数量。
+func (c *Conn) RedisDeleteByPattern(pattern string) (*model.RedisBatchResult, error) {
+	pat := normalizeRedisPattern(pattern)
+	client, err := c.redis()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := c.contextWithTimeout(120)
+	defer cancel()
+	out := &model.RedisBatchResult{Pattern: pat}
+	var cursor uint64
+	const batch = 500
+	for {
+		keys, next, serr := client.Scan(ctx, cursor, pat, batch).Result()
+		if serr != nil {
+			if out.Affected > 0 {
+				return out, fmt.Errorf("扫描匹配键中断(已删除 %d 个): %w", out.Affected, serr)
+			}
+			return nil, fmt.Errorf("扫描匹配键失败: %w", serr)
+		}
+		cursor = next
+		if len(keys) > 0 {
+			out.Matched += int64(len(keys))
+			n, derr := client.Del(ctx, keys...).Result()
+			if derr != nil {
+				return out, fmt.Errorf("删除匹配键中断(已删除 %d 个): %w", out.Affected, derr)
+			}
+			out.Affected += n
+		}
+		if cursor == 0 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// RedisExpireByPattern 按过滤模式循环 SCAN 并为匹配键批量设置过期时间(秒), 返回匹配数量与实际设置数量。
+func (c *Conn) RedisExpireByPattern(pattern string, ttl int64) (*model.RedisBatchResult, error) {
+	if ttl <= 0 {
+		return nil, errors.New("过期时间必须大于 0 秒")
+	}
+	pat := normalizeRedisPattern(pattern)
+	client, err := c.redis()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := c.contextWithTimeout(120)
+	defer cancel()
+	out := &model.RedisBatchResult{Pattern: pat}
+	dur := time.Duration(ttl) * time.Second
+	var cursor uint64
+	const batch = 500
+	for {
+		keys, next, serr := client.Scan(ctx, cursor, pat, batch).Result()
+		if serr != nil {
+			if out.Affected > 0 {
+				return out, fmt.Errorf("扫描匹配键中断(已设置 %d 个): %w", out.Affected, serr)
+			}
+			return nil, fmt.Errorf("扫描匹配键失败: %w", serr)
+		}
+		cursor = next
+		if len(keys) > 0 {
+			out.Matched += int64(len(keys))
+			pipe := client.Pipeline()
+			cmds := make([]*redis.BoolCmd, len(keys))
+			for i, key := range keys {
+				cmds[i] = pipe.Expire(ctx, key, dur)
+			}
+			_, _ = pipe.Exec(ctx)
+			for _, cmd := range cmds {
+				if ok, cerr := cmd.Result(); cerr == nil && ok {
+					out.Affected++
+				}
+			}
+		}
+		if cursor == 0 {
+			break
+		}
+	}
+	return out, nil
 }
 
 // RedisDelKey 删除单个键。

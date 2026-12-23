@@ -158,6 +158,18 @@ func TestRedisArgValidationWithoutClient(t *testing.T) {
 	if err := c.RedisSetString("k", "v", -1); err == nil || !strings.Contains(err.Error(), "TTL") {
 		t.Fatalf("negative ttl should fail: %v", err)
 	}
+	if err := c.RedisSetStringRaw("k", "!!!", 0); err == nil || !strings.Contains(err.Error(), "Base64") {
+		t.Fatalf("invalid base64 should fail: %v", err)
+	}
+	if _, err := c.RedisExpireByPattern("k:*", 0); err == nil || !strings.Contains(err.Error(), "过期时间") {
+		t.Fatalf("zero pattern ttl should fail: %v", err)
+	}
+	if err := c.RedisFlushDB(); err == nil || !strings.Contains(err.Error(), "已关闭") {
+		t.Fatalf("flush without client should fail: %v", err)
+	}
+	if got := normalizeRedisPattern("  "); got != "*" {
+		t.Fatalf("empty pattern should normalize to *, got %q", got)
+	}
 	if err := c.RedisExpireKey("k", 0); err == nil || !strings.Contains(err.Error(), "过期时间") {
 		t.Fatalf("zero ttl should fail: %v", err)
 	}

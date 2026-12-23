@@ -83,15 +83,24 @@ type RedisStreamEntry struct {
 
 // RedisKeyValue Redis 键详情(按类型填充对应字段)。
 type RedisKeyValue struct {
-	Key         string             `json:"key"`
-	Type        string             `json:"type"`
-	TTL         int64              `json:"ttl"`
-	StringValue string             `json:"stringValue,omitempty"`
-	Hash        []RedisFieldValue  `json:"hash,omitempty"`
-	List        []string           `json:"list,omitempty"`
-	Set         []string           `json:"set,omitempty"`
-	ZSet        []RedisZItem       `json:"zset,omitempty"`
-	Stream      []RedisStreamEntry `json:"stream,omitempty"`
+	Key         string `json:"key"`
+	Type        string `json:"type"`
+	TTL         int64  `json:"ttl"`
+	StringValue string `json:"stringValue,omitempty"`
+	// StringBase64 字符串值的原始字节 Base64 编码, 用于无损展示/写入二进制内容(Hex/Base64)。
+	StringBase64 string             `json:"stringBase64,omitempty"`
+	Hash         []RedisFieldValue  `json:"hash,omitempty"`
+	List         []string           `json:"list,omitempty"`
+	Set          []string           `json:"set,omitempty"`
+	ZSet         []RedisZItem       `json:"zset,omitempty"`
+	Stream       []RedisStreamEntry `json:"stream,omitempty"`
+}
+
+// RedisBatchResult 按过滤模式批量操作的结果。
+type RedisBatchResult struct {
+	Pattern  string `json:"pattern"`
+	Matched  int64  `json:"matched"`
+	Affected int64  `json:"affected"`
 }
 
 // RedisRawResult 原始命令执行结果。

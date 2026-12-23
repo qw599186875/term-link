@@ -5383,6 +5383,38 @@ export class QuickItem {
 }
 
 /**
+ * RedisBatchResult 按过滤模式批量操作的结果。
+ */
+export class RedisBatchResult {
+    "pattern": string;
+    "matched": number;
+    "affected": number;
+
+    /** Creates a new RedisBatchResult instance. */
+    constructor($$source: Partial<RedisBatchResult> = {}) {
+        if (!("pattern" in $$source)) {
+            this["pattern"] = "";
+        }
+        if (!("matched" in $$source)) {
+            this["matched"] = 0;
+        }
+        if (!("affected" in $$source)) {
+            this["affected"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RedisBatchResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RedisBatchResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RedisBatchResult($$parsedSource as Partial<RedisBatchResult>);
+    }
+}
+
+/**
  * RedisDBStat 单个逻辑库统计(来自 INFO keyspace)。
  */
 export class RedisDBStat {
@@ -5518,6 +5550,11 @@ export class RedisKeyValue {
     "type": string;
     "ttl": number;
     "stringValue"?: string;
+
+    /**
+     * StringBase64 字符串值的原始字节 Base64 编码, 用于无损展示/写入二进制内容(Hex/Base64)。
+     */
+    "stringBase64"?: string;
     "hash"?: RedisFieldValue[];
     "list"?: string[];
     "set"?: string[];
@@ -5543,26 +5580,26 @@ export class RedisKeyValue {
      * Creates a new RedisKeyValue instance from a string or object.
      */
     static createFrom($$source: any = {}): RedisKeyValue {
-        const $$createField4_0 = $$createType74;
-        const $$createField5_0 = $$createType0;
+        const $$createField5_0 = $$createType74;
         const $$createField6_0 = $$createType0;
-        const $$createField7_0 = $$createType76;
-        const $$createField8_0 = $$createType78;
+        const $$createField7_0 = $$createType0;
+        const $$createField8_0 = $$createType76;
+        const $$createField9_0 = $$createType78;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("hash" in $$parsedSource) {
-            $$parsedSource["hash"] = $$createField4_0($$parsedSource["hash"]);
+            $$parsedSource["hash"] = $$createField5_0($$parsedSource["hash"]);
         }
         if ("list" in $$parsedSource) {
-            $$parsedSource["list"] = $$createField5_0($$parsedSource["list"]);
+            $$parsedSource["list"] = $$createField6_0($$parsedSource["list"]);
         }
         if ("set" in $$parsedSource) {
-            $$parsedSource["set"] = $$createField6_0($$parsedSource["set"]);
+            $$parsedSource["set"] = $$createField7_0($$parsedSource["set"]);
         }
         if ("zset" in $$parsedSource) {
-            $$parsedSource["zset"] = $$createField7_0($$parsedSource["zset"]);
+            $$parsedSource["zset"] = $$createField8_0($$parsedSource["zset"]);
         }
         if ("stream" in $$parsedSource) {
-            $$parsedSource["stream"] = $$createField8_0($$parsedSource["stream"]);
+            $$parsedSource["stream"] = $$createField9_0($$parsedSource["stream"]);
         }
         return new RedisKeyValue($$parsedSource as Partial<RedisKeyValue>);
     }

@@ -108,6 +108,7 @@ export {
     ProcessInfo,
     ProxyRule,
     QuickItem,
+    RedisBatchResult,
     RedisDBStat,
     RedisFieldValue,
     RedisInfoResult,

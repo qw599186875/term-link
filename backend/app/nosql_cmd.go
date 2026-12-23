@@ -119,6 +119,42 @@ func (a *App) RedisSetString(connectionID string, key string, value string, ttl 
 	return c.RedisSetString(key, value, ttl)
 }
 
+// RedisSetStringRaw 以 Base64 编码的原始字节写入字符串键(Hex/Base64 值写入)。
+func (a *App) RedisSetStringRaw(connectionID string, key string, valueBase64 string, ttl int64) error {
+	c, err := a.nosqlConn(connectionID)
+	if err != nil {
+		return err
+	}
+	return c.RedisSetStringRaw(key, valueBase64, ttl)
+}
+
+// RedisFlushDB 清空当前逻辑库全部键(FLUSHDB)。
+func (a *App) RedisFlushDB(connectionID string) error {
+	c, err := a.nosqlConn(connectionID)
+	if err != nil {
+		return err
+	}
+	return c.RedisFlushDB()
+}
+
+// RedisDeleteByPattern 按过滤模式删除匹配键。
+func (a *App) RedisDeleteByPattern(connectionID string, pattern string) (*model.RedisBatchResult, error) {
+	c, err := a.nosqlConn(connectionID)
+	if err != nil {
+		return nil, err
+	}
+	return c.RedisDeleteByPattern(pattern)
+}
+
+// RedisExpireByPattern 按过滤模式为匹配键设置过期时间(秒)。
+func (a *App) RedisExpireByPattern(connectionID string, pattern string, ttl int64) (*model.RedisBatchResult, error) {
+	c, err := a.nosqlConn(connectionID)
+	if err != nil {
+		return nil, err
+	}
+	return c.RedisExpireByPattern(pattern, ttl)
+}
+
 // RedisDelKey 删除单个键。
 func (a *App) RedisDelKey(connectionID string, key string) error {
 	c, err := a.nosqlConn(connectionID)

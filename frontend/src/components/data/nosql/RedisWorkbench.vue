@@ -1,16 +1,21 @@
 <script lang="ts" setup>
-// Redis 工作台: 左侧逻辑库/SCAN 键列表, 右侧键详情(按类型编辑)+ 原始命令控制台。
-// 删除/重命名/TTL 变更/非只读命令均需二次确认; 所有写操作使用当前后端连接。
-import {computed, nextTick, onMounted, reactive, ref} from 'vue'
+// Redis 工作台(参照 RedisDesktopManager): 左侧逻辑库树 + 键前缀目录树(分隔符可配置),
+// 右侧键详情(按类型编辑, String 支持字符串/Hex/Base64) + 原始命令控制台。
+// 键列表只加载键名与类型, 点击键后才读取值; 删除/清空/按模式批量操作/TTL 变更/非只读命令均需二次确认。
+import {computed, nextTick, onMounted, reactive, ref, watch} from 'vue'
 import {NButton, useMessage} from 'naive-ui'
-import {Database, KeyRound, Plus, RefreshCw, Save, Search, Terminal, Trash2} from 'lucide-vue-next'
+import {
+  Braces, ChevronRight, Clock, Database, Eraser, Folder, FolderOpen, Hash, KeyRound, Layers, List, Network, Plus,
+  RefreshCw, Save, Search, Terminal, Trash2, Type, X, Zap
+} from 'lucide-vue-next'
 import ResizableSplit from '@/components/common/ResizableSplit.vue'
 import ModalFrame from '@/components/common/ModalFrame.vue'
 import ConfirmDialog from '@/components/data/common/ConfirmDialog.vue'
 import {
-  RedisDelKey, RedisDeleteKeys, RedisExpireKey, RedisGetKey, RedisHashDelete, RedisHashSet, RedisInfo,
-  RedisListInsert, RedisListPush, RedisListRemove, RedisListSet, RedisPersistKey, RedisRawCommand, RedisRenameKey,
-  RedisScan, RedisSelectDB, RedisSetAdd, RedisSetRemove, RedisSetString, RedisStreamAdd, RedisZSetRemove, RedisZSetSet
+  RedisDelKey, RedisDeleteByPattern, RedisExpireByPattern, RedisExpireKey, RedisFlushDB, RedisGetKey,
+  RedisHashDelete, RedisHashSet, RedisInfo, RedisListInsert, RedisListPush, RedisListRemove, RedisListSet,
+  RedisPersistKey, RedisRawCommand, RedisRenameKey, RedisScan, RedisSelectDB, RedisSetAdd, RedisSetRemove,
+  RedisSetStringRaw, RedisStreamAdd, RedisZSetRemove, RedisZSetSet
 } from '@/bridge'
 import {model} from '@/bridge/models'
 
@@ -18,12 +23,85 @@ const props = defineProps<{
   connectionId: string
   connected: boolean
   active?: boolean
+  /** 连接主机名(仅用于左侧树根节点展示)。 */
+  host?: string
 }>()
 
 const message = useMessage()
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
+}
+
+/* ---------------- 值编码(字符串 / Hex / Base64) ---------------- */
+
+type StringFormat = 'string' | 'hex' | 'base64'
+
+const stringFormatOptions: {label: string; value: StringFormat}[] = [
+  {label: '字符串', value: 'string'},
+  {label: 'Hex', value: 'hex'},
+  {label: 'Base64', value: 'base64'}
+]
+
+const utf8Decoder = new TextDecoder('utf-8')
+const utf8Encoder = new TextEncoder()
+
+/** Base64 文本解码为原始字节。 */
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64.replace(/\s+/g, ''))
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+/** 原始字节编码为 Base64 文本(分块避免参数栈溢出)。 */
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(bin)
+}
+
+/** 原始字节编码为小写十六进制文本。 */
+function bytesToHex(bytes: Uint8Array): string {
+  let out = ''
+  for (const b of bytes) out += b.toString(16).padStart(2, '0')
+  return out
+}
+
+/** 十六进制文本解析为原始字节(忽略空白, 校验字符与偶数长度)。 */
+function hexToBytes(text: string): Uint8Array {
+  const clean = text.replace(/\s+/g, '')
+  if (!/^[0-9a-fA-F]*$/.test(clean)) throw new Error('Hex 只能包含 0-9 a-f 字符')
+  if (clean.length % 2 !== 0) throw new Error('Hex 字符长度必须为偶数')
+  const out = new Uint8Array(clean.length / 2)
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16)
+  return out
+}
+
+/** 原始字节按指定格式输出文本。 */
+function bytesToFormatText(bytes: Uint8Array, fmt: StringFormat): string {
+  if (fmt === 'hex') return bytesToHex(bytes)
+  if (fmt === 'base64') return bytesToBase64(bytes)
+  return utf8Decoder.decode(bytes)
+}
+
+/** 指定格式文本解析为原始字节; 格式不合法时抛出错误。 */
+function textToBytes(text: string, fmt: StringFormat): Uint8Array {
+  if (fmt === 'hex') return hexToBytes(text)
+  if (fmt === 'base64') {
+    let clean = text.replace(/\s+/g, '')
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) throw new Error('Base64 格式不合法')
+    while (clean.length % 4 !== 0) clean += '='
+    return base64ToBytes(clean)
+  }
+  return utf8Encoder.encode(text)
+}
+
+function formatLabel(fmt: StringFormat): string {
+  return stringFormatOptions.find((x) => x.value === fmt)?.label || fmt
 }
 
 /* ---------------- 二次确认通用 ---------------- */
@@ -101,40 +179,266 @@ const typeFilter = ref('')
 const keys = ref<model.RedisKeyInfo[]>([])
 const cursor = ref(0)
 const scanning = ref(false)
-const selectedKeys = ref<string[]>([])
+const expandedDB = ref(-1)
 
 const typeOptions = ['string', 'hash', 'list', 'set', 'zset', 'stream']
 
+/* ---------------- 键分层配置 ---------------- */
+
+// 键前缀分层分隔符, 默认按 ":" 分层; 留空表示不分组平铺展示; 记忆到 localStorage。
+const keySep = ref(localStorage.getItem('tl.redis.keySep') ?? ':')
+watch(keySep, (v) => {
+  try {
+    localStorage.setItem('tl.redis.keySep', v)
+  } catch { /* 本地存储不可用时忽略 */ }
+})
+
+interface KeyTreeNode {
+  /** 节点路径(由分隔符拼接的完整前缀), 用于展开状态定位。 */
+  path: string
+  /** 节点展示名称(最后一段)。 */
+  label: string
+  /** 子节点(子前缀或更深层键)。 */
+  children: KeyTreeNode[]
+  /** 当前节点本身对应的 Redis 键(允许某前缀本身也是键)。 */
+  keyInfo?: model.RedisKeyInfo
+  /** 节点下包含的键总数(含自身)。 */
+  count: number
+}
+
+const sortedKeyTree = computed<KeyTreeNode[]>(() => {
+  const sep = keySep.value
+  const root: KeyTreeNode = {path: '', label: '', children: [], count: 0}
+  const nodeByPath = new Map<string, KeyTreeNode>([['', root]])
+  for (const k of keys.value) {
+    if (!sep) {
+      // 不分组: 全部作为根级叶子键。
+      root.children.push({path: k.key, label: k.key, children: [], keyInfo: k, count: 1})
+      continue
+    }
+    const parts = k.key.split(sep)
+    if (parts.length <= 1) {
+      root.children.push({path: k.key, label: k.key, children: [], keyInfo: k, count: 1})
+      continue
+    }
+    let cur = root
+    const prefixParts: string[] = []
+    for (let i = 0; i < parts.length; i++) {
+      prefixParts.push(parts[i])
+      // 保留空段(如 a::b 或 :lead), 保证不同键的前缀路径唯一且与真实键结构一致。
+      const path = prefixParts.join(sep)
+      let node = nodeByPath.get(path)
+      if (!node) {
+        node = {path, label: parts[i] === '' ? '(空)' : parts[i], children: [], count: 0}
+        nodeByPath.set(path, node)
+        cur.children.push(node)
+      }
+      if (i === parts.length - 1) node.keyInfo = k
+      cur = node
+    }
+  }
+  const finalize = (node: KeyTreeNode): number => {
+    let n = node.keyInfo ? 1 : 0
+    for (const child of node.children) n += finalize(child)
+    node.count = n
+    return n
+  }
+  for (const child of root.children) finalize(child)
+  const sortNodes = (nodes: KeyTreeNode[]) => {
+    nodes.sort((a, b) => {
+      const af = a.children.length > 0 ? 0 : 1
+      const bf = b.children.length > 0 ? 0 : 1
+      if (af !== bf) return af - bf
+      return a.label.localeCompare(b.label)
+    })
+    for (const n of nodes) if (n.children.length) sortNodes(n.children)
+  }
+  sortNodes(root.children)
+  return root.children
+})
+
+const expandedFolders = reactive(new Set<string>())
+
+interface VisibleKeyRow {
+  type: 'folder' | 'key'
+  path: string
+  label: string
+  depth: number
+  count: number
+  hasChildren: boolean
+  keyInfo?: model.RedisKeyInfo
+}
+
+const visibleKeyRows = computed<VisibleKeyRow[]>(() => {
+  const rows: VisibleKeyRow[] = []
+  const walk = (nodes: KeyTreeNode[], depth: number) => {
+    for (const n of nodes) {
+      const hasChildren = n.children.length > 0
+      rows.push({
+        type: n.keyInfo ? 'key' : 'folder',
+        path: n.path,
+        label: n.label,
+        depth,
+        count: n.count,
+        hasChildren,
+        keyInfo: n.keyInfo
+      })
+      if (hasChildren && expandedFolders.has(n.path)) walk(n.children, depth + 1)
+    }
+  }
+  walk(sortedKeyTree.value, 0)
+  return rows
+})
+
+function toggleFolder(path: string) {
+  if (expandedFolders.has(path)) expandedFolders.delete(path)
+  else expandedFolders.add(path)
+}
+
+function onKeyRowClick(row: VisibleKeyRow) {
+  if (row.keyInfo) void selectKey(row.keyInfo.key)
+  else if (row.hasChildren) toggleFolder(row.path)
+}
+
+function isDbExpanded(db: number): boolean {
+  return curDB.value === db && expandedDB.value === db
+}
+
+function toggleDbExpand(db: number) {
+  if (switchingDB.value) return
+  if (curDB.value !== db) {
+    void selectDB(db)
+    return
+  }
+  expandedDB.value = expandedDB.value === db ? -1 : db
+}
+
+function onDbClick(db: number) {
+  if (switchingDB.value) return
+  if (curDB.value !== db) {
+    void selectDB(db)
+    return
+  }
+  expandedDB.value = db
+}
+
+function keyTypeIcon(type?: string) {
+  switch (type) {
+    case 'string':
+      return Type
+    case 'hash':
+      return Hash
+    case 'list':
+      return List
+    case 'set':
+      return Layers
+    case 'zset':
+      return Braces
+    case 'stream':
+      return Zap
+    default:
+      return KeyRound
+  }
+}
+
+function keyTypeColor(type?: string): string {
+  switch (type) {
+    case 'string':
+      return 'text-success'
+    case 'hash':
+      return 'text-primary'
+    case 'list':
+      return 'text-warn'
+    case 'set':
+      return 'text-danger'
+    case 'zset':
+      return 'text-violet'
+    case 'stream':
+      return 'text-info'
+    default:
+      return 'text-text-dim'
+  }
+}
+
+const SCAN_AUTO_LIMIT = 2000
+// 当前扫描序号: 切换库/重新扫描时递增, 旧请求返回后发现序号不一致则丢弃结果, 避免串库。
+let scanSeq = 0
+
 async function scanFirst() {
   if (scanning.value) return
+  const seq = ++scanSeq
   scanning.value = true
+  const reqPattern = pattern.value.trim() || '*'
+  const reqType = typeFilter.value || ''
   try {
     const res = await RedisScan(props.connectionId, new model.RedisScanRequest({
-      pattern: pattern.value.trim() || '*',
+      pattern: reqPattern,
       cursor: 0,
-      type: typeFilter.value || ''
+      count: 1000,
+      type: reqType
     }))
-    keys.value = res?.keys || []
-    cursor.value = res?.cursor || 0
+    if (seq !== scanSeq) return
+    const merged: model.RedisKeyInfo[] = []
+    const seen = new Set<string>()
+    const append = (list?: model.RedisKeyInfo[]) => {
+      for (const k of list || []) {
+        if (!seen.has(k.key)) {
+          seen.add(k.key)
+          merged.push(k)
+        }
+      }
+    }
+    append(res?.keys)
+    let next = res?.cursor || 0
+    // 小/中库自动续扫, 避免一次只加载默认 page 导致树不完整; 超过上限后由「加载更多」按钮手动继续。
+    let pages = 0
+    while (next !== 0 && merged.length < SCAN_AUTO_LIMIT && pages < 20) {
+      const more = await RedisScan(props.connectionId, new model.RedisScanRequest({
+        pattern: reqPattern,
+        cursor: next,
+        count: 1000,
+        type: reqType
+      }))
+      if (seq !== scanSeq) return
+      append(more?.keys)
+      next = more?.cursor || 0
+      pages++
+    }
+    keys.value = merged
+    cursor.value = next
     dbLoaded.value = true
-    const keySet = new Set(keys.value.map((k) => k.key))
-    selectedKeys.value = selectedKeys.value.filter((k) => keySet.has(k))
   } catch (e) {
-    message.error('扫描键失败: ' + errText(e))
+    if (seq === scanSeq) message.error('扫描键失败: ' + errText(e))
   } finally {
-    scanning.value = false
+    if (seq === scanSeq) scanning.value = false
   }
+}
+
+/** 终止可能仍在进行的旧扫描并重新开始(过滤条件变更/手动刷新场景)。 */
+function restartScan() {
+  scanSeq++
+  scanning.value = false
+  return scanFirst()
+}
+
+/** 修改过滤条件后重新扫描, 并重置目录展开状态。 */
+function applyFilter() {
+  expandedFolders.clear()
+  void restartScan()
 }
 
 async function scanMore() {
   if (scanning.value || cursor.value === 0) return
+  const seq = scanSeq
   scanning.value = true
   try {
     const res = await RedisScan(props.connectionId, new model.RedisScanRequest({
       pattern: pattern.value.trim() || '*',
       cursor: cursor.value,
+      count: 1000,
       type: typeFilter.value || ''
     }))
+    if (seq !== scanSeq) return
     const merged = keys.value.slice()
     const seen = new Set(merged.map((k) => k.key))
     for (const k of res?.keys || []) {
@@ -146,25 +450,32 @@ async function scanMore() {
     keys.value = merged
     cursor.value = res?.cursor || 0
   } catch (e) {
-    message.error('加载更多键失败: ' + errText(e))
+    if (seq === scanSeq) message.error('加载更多键失败: ' + errText(e))
   } finally {
-    scanning.value = false
+    if (seq === scanSeq) scanning.value = false
   }
 }
 
 async function selectDB(db: number) {
-  if (db === curDB.value && dbLoaded.value) return
+  if (db === curDB.value && dbLoaded.value) {
+    expandedDB.value = db
+    return
+  }
   if (switchingDB.value) return
   switchingDB.value = true
   try {
     await RedisSelectDB(props.connectionId, db)
+    // 取消可能仍在进行的旧库扫描, 防止旧结果回写到新库。
+    scanSeq++
+    scanning.value = false
     curDB.value = db
+    expandedDB.value = db
     selectedKey.value = ''
     detail.value = null
-    selectedKeys.value = []
     keys.value = []
     cursor.value = 0
     dbLoaded.value = false
+    expandedFolders.clear()
     await loadInfo()
     await scanFirst()
   } catch (e) {
@@ -174,10 +485,91 @@ async function selectDB(db: number) {
   }
 }
 
-function toggleSelect(key: string) {
-  const idx = selectedKeys.value.indexOf(key)
-  if (idx >= 0) selectedKeys.value.splice(idx, 1)
-  else selectedKeys.value.push(key)
+/* ---------------- 数据库批量操作(清空/按模式删除/TTL) ---------------- */
+
+function askFlushDB() {
+  if (switchingDB.value) return
+  const db = curDB.value
+  askConfirm({
+    title: '清空逻辑库',
+    message: `确认清空当前逻辑库 db${db} 的全部键(FLUSHDB)？该操作不可恢复。`,
+    confirmText: '清空当前库',
+    danger: true
+  }, async () => {
+    try {
+      await RedisFlushDB(props.connectionId)
+      selectedKey.value = ''
+      detail.value = null
+      detailError.value = ''
+      expandedFolders.clear()
+      message.success(`已清空逻辑库 db${db}`)
+      await refreshAll()
+    } catch (e) {
+      message.error(errText(e))
+    }
+  })
+}
+
+const bulkOpen = ref(false)
+const bulkBusy = ref(false)
+const bulkMode = ref<'delete' | 'expire'>('delete')
+const bulkForm = reactive({pattern: '*', ttl: 0})
+
+function openBulk(mode: 'delete' | 'expire') {
+  bulkMode.value = mode
+  bulkForm.pattern = pattern.value.trim() || '*'
+  bulkForm.ttl = ttlInput.value > 0 ? ttlInput.value : 0
+  bulkOpen.value = true
+}
+
+async function runBulk(mode: 'delete' | 'expire', pat: string, ttl: number) {
+  bulkBusy.value = true
+  try {
+    const res = mode === 'delete'
+      ? await RedisDeleteByPattern(props.connectionId, pat)
+      : await RedisExpireByPattern(props.connectionId, pat, ttl)
+    const matched = res?.matched ?? 0
+    const affected = res?.affected ?? 0
+    message.success(mode === 'delete'
+      ? `模式「${res?.pattern || pat}」匹配 ${matched} 个键, 实际删除 ${affected} 个`
+      : `模式「${res?.pattern || pat}」匹配 ${matched} 个键, 实际设置 TTL ${affected} 个`)
+    if (mode === 'delete') {
+      selectedKey.value = ''
+      detail.value = null
+      detailError.value = ''
+    }
+    await refreshAll()
+  } catch (e) {
+    message.error(errText(e))
+  } finally {
+    bulkBusy.value = false
+  }
+}
+
+function submitBulk() {
+  const pat = bulkForm.pattern.trim() || '*'
+  if (bulkMode.value === 'expire') {
+    const ttl = Math.trunc(Number(bulkForm.ttl))
+    if (!Number.isFinite(ttl) || ttl <= 0) return message.warning('过期时间必须为大于 0 的整数秒')
+    askConfirm({
+      title: '按过滤模式设置 TTL',
+      message: `确认对当前库 db${curDB.value} 中匹配「${pat}」的键设置 TTL = ${ttl} 秒？已存在过期时间的键会被覆盖。`,
+      confirmText: '设置 TTL'
+    }, async () => {
+      bulkOpen.value = false
+      await runBulk('expire', pat, ttl)
+    })
+  } else {
+    askConfirm({
+      title: '按过滤模式删除键',
+      message: `确认删除当前库 db${curDB.value} 中匹配「${pat}」的全部键？该操作不可恢复。`,
+      confirmText: '删除匹配键',
+      danger: true
+    }, async () => {
+      bulkOpen.value = false
+      await runBulk('delete', pat, 0)
+    })
+  }
 }
 
 /* ---------------- 键详情 ---------------- */
@@ -189,8 +581,20 @@ const detailBusy = ref(false)
 const detailError = ref('')
 
 // 各类型编辑缓冲
-const stringValue = ref('')
 const stringTTL = ref(0)
+// 字符串值: 以原始字节为基准, 支持 字符串 / Hex / Base64 三种查看与写入格式。
+const persistedStringBytes = ref<Uint8Array | null>(null)
+const stringFormat = ref<StringFormat>('string')
+const stringInput = ref('')
+const stringDirty = ref(false)
+let lastStringKey = ''
+const stringByteSize = computed(() => {
+  try {
+    return textToBytes(stringInput.value, stringFormat.value).length
+  } catch {
+    return null
+  }
+})
 const hashRows = ref<{field: string; value: string}[]>([])
 const listRows = ref<string[]>([])
 const setItems = ref<string[]>([])
@@ -226,17 +630,33 @@ function typeClass(type?: string): string {
     case 'set':
       return 'bg-danger/10 text-danger'
     case 'zset':
-      return 'bg-primary/15 text-primary'
+      return 'bg-violet/15 text-violet'
     case 'stream':
-      return 'bg-warn/15 text-warn'
+      return 'bg-info/15 text-info'
     default:
       return 'bg-raised text-text-dim'
   }
 }
 
 function syncBuffers(v: model.RedisKeyValue) {
-  stringValue.value = v.stringValue || ''
   stringTTL.value = v.ttl > 0 ? v.ttl : 0
+  // 同一键刷新时保留当前查看格式, 切换键时回到默认字符串格式。
+  const fmt: StringFormat = v.key === lastStringKey ? stringFormat.value : 'string'
+  lastStringKey = v.key
+  let bytes: Uint8Array
+  if (v.stringBase64) {
+    try {
+      bytes = base64ToBytes(v.stringBase64)
+    } catch {
+      bytes = new Uint8Array(0)
+    }
+  } else {
+    bytes = utf8Encoder.encode(v.stringValue || '')
+  }
+  persistedStringBytes.value = bytes
+  stringFormat.value = fmt
+  stringInput.value = bytesToFormatText(bytes, fmt)
+  stringDirty.value = false
   hashRows.value = (v.hash || []).map((x) => ({field: x.field, value: x.value}))
   listRows.value = (v.list || []).slice()
   setItems.value = (v.set || []).slice()
@@ -270,7 +690,7 @@ async function selectKey(key: string) {
 
 async function refreshAll() {
   await loadInfo()
-  await scanFirst()
+  await restartScan()
 }
 
 async function refreshAfterWrite(reloadDetail = true) {
@@ -290,37 +710,11 @@ function askDeleteKey(key: string) {
     try {
       await RedisDelKey(props.connectionId, key)
       message.success('已删除键: ' + key)
-      selectedKeys.value = selectedKeys.value.filter((k) => k !== key)
       if (selectedKey.value === key) {
         selectedKey.value = ''
         detail.value = null
         detailError.value = ''
       }
-      await refreshAll()
-    } catch (e) {
-      message.error(errText(e))
-    }
-  })
-}
-
-function askBatchDelete() {
-  const list = selectedKeys.value.slice()
-  if (!list.length) return
-  const preview = list.slice(0, 5).join(', ') + (list.length > 5 ? ' …' : '')
-  askConfirm({
-    title: '批量删除键',
-    message: `确认删除选中的 ${list.length} 个键？该操作不可恢复。(${preview})`,
-    confirmText: '删除选中',
-    danger: true
-  }, async () => {
-    try {
-      await RedisDeleteKeys(props.connectionId, list)
-      message.success(`已删除 ${list.length} 个键`)
-      if (list.includes(selectedKey.value)) {
-        selectedKey.value = ''
-        detail.value = null
-      }
-      selectedKeys.value = []
       await refreshAll()
     } catch (e) {
       message.error(errText(e))
@@ -350,7 +744,6 @@ async function doRename() {
     renameOpen.value = false
     message.success('键已重命名')
     if (selectedKey.value === old) selectedKey.value = target
-    selectedKeys.value = selectedKeys.value.map((k) => (k === old ? target : k))
     await loadDetail(target)
     await refreshAll()
   } catch (e) {
@@ -401,12 +794,32 @@ function askPersistTTL() {
 /* ---------------- String ---------------- */
 
 function formatStringJSON() {
+  if (stringFormat.value !== 'string') return
   try {
-    const parsed = JSON.parse(stringValue.value)
-    stringValue.value = JSON.stringify(parsed, null, 2)
+    const parsed = JSON.parse(stringInput.value)
+    stringInput.value = JSON.stringify(parsed, null, 2)
+    stringDirty.value = true
   } catch (e) {
     message.warning('不是合法 JSON: ' + errText(e))
   }
+}
+
+/** 切换字符串值的查看/编辑格式; 未保存编辑会按当前格式转码后继续编辑, 格式不合法则拒绝切换。 */
+function switchStringFormat(fmt: StringFormat) {
+  if (fmt === stringFormat.value) return
+  let bytes: Uint8Array
+  if (!stringDirty.value && persistedStringBytes.value) {
+    bytes = persistedStringBytes.value
+  } else {
+    try {
+      bytes = textToBytes(stringInput.value, stringFormat.value)
+    } catch (e) {
+      message.warning('当前内容无法转换为其他格式: ' + errText(e))
+      return
+    }
+  }
+  stringFormat.value = fmt
+  stringInput.value = bytesToFormatText(bytes, fmt)
 }
 
 async function saveString() {
@@ -414,10 +827,18 @@ async function saveString() {
   if (!key) return
   const ttl = Math.trunc(Number(stringTTL.value) || 0)
   if (ttl < 0) return message.warning('TTL 不能为负数')
+  let bytes: Uint8Array
+  try {
+    bytes = textToBytes(stringInput.value, stringFormat.value)
+  } catch (e) {
+    return message.warning(`${formatLabel(stringFormat.value)} 值不合法: ` + errText(e))
+  }
   detailBusy.value = true
   try {
-    await RedisSetString(props.connectionId, key, stringValue.value, ttl)
-    message.success('字符串值已保存')
+    await RedisSetStringRaw(props.connectionId, key, bytesToBase64(bytes), ttl)
+    persistedStringBytes.value = bytes
+    stringDirty.value = false
+    message.success(`字符串值已按${formatLabel(stringFormat.value)}格式保存`)
     await refreshAfterWrite()
   } catch (e) {
     message.error(errText(e))
@@ -690,6 +1111,7 @@ const createForm = reactive({
   key: '',
   type: 'string',
   value: '',
+  format: 'string' as StringFormat,
   ttl: 0,
   field: '',
   member: '',
@@ -701,6 +1123,7 @@ function openCreate() {
   createForm.key = ''
   createForm.type = 'string'
   createForm.value = ''
+  createForm.format = 'string'
   createForm.ttl = 0
   createForm.field = ''
   createForm.member = ''
@@ -714,12 +1137,22 @@ async function doCreate() {
   if (!key) return message.warning('请输入键名')
   const ttl = Math.trunc(Number(createForm.ttl) || 0)
   if (ttl < 0) return message.warning('TTL 不能为负数')
+  if (createForm.type === 'string') {
+    // 仅按所选格式解析校验, 避免写入后才发现格式错误。
+    try {
+      textToBytes(createForm.value, createForm.format)
+    } catch (e) {
+      return message.warning(`${formatLabel(createForm.format)} 值不合法: ` + errText(e))
+    }
+  }
   createBusy.value = true
   try {
     switch (createForm.type) {
-      case 'string':
-        await RedisSetString(props.connectionId, key, createForm.value, ttl)
+      case 'string': {
+        const bytes = textToBytes(createForm.value, createForm.format)
+        await RedisSetStringRaw(props.connectionId, key, bytesToBase64(bytes), ttl)
         break
+      }
       case 'hash':
         if (!createForm.field.trim()) return message.warning('请输入 Hash 字段名')
         await RedisHashSet(props.connectionId, key, createForm.field.trim(), createForm.value)
@@ -877,13 +1310,14 @@ const leftWidth = ref(290)
 onMounted(() => {
   void (async () => {
     await loadInfo()
+    expandedDB.value = curDB.value
     await scanFirst()
   })()
 })
 
 function refresh() {
   void loadInfo()
-  void scanFirst()
+  void restartScan()
 }
 
 defineExpose({refresh})
@@ -892,123 +1326,201 @@ defineExpose({refresh})
 <template>
   <div class="flex h-full min-h-0 flex-col overflow-hidden">
     <div class="flex min-h-0 flex-1 overflow-hidden">
-      <!-- 左侧: 逻辑库 + SCAN 键列表 -->
+      <!-- 左侧: 逻辑库树 + 键前缀目录树 -->
       <div class="flex min-h-0 shrink-0 flex-col overflow-hidden border-r border-line bg-panel" :style="{width: leftWidth + 'px'}">
-        <!-- 逻辑库 -->
-        <div class="shrink-0 border-b border-line/60">
-          <div class="flex items-center justify-between px-2 py-1 text-[10px] text-text-dim">
-            <span class="flex min-w-0 items-center gap-1">
-              <Database :size="11" class="shrink-0"/>
-              <span class="shrink-0">逻辑库</span>
-              <span v-if="info?.version" class="truncate font-mono text-[10px] text-text-dim">v{{ info.version }}</span>
-            </span>
-            <button
-              type="button"
-              class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-dim hover:bg-white/10 hover:text-primary"
-              title="刷新服务信息与键数"
-              @click="refresh"
-            >
-              <RefreshCw :size="11" :class="infoLoading ? 'animate-spin' : ''"/>
-            </button>
-          </div>
-          <div class="flex max-h-[124px] flex-wrap gap-1 overflow-auto px-1.5 pb-1.5">
-            <button
-              v-for="d in dbList"
-              :key="d.db"
-              type="button"
-              class="flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-[10px] transition"
-              :class="curDB === d.db
-                ? 'border-primary/50 bg-primary/15 font-semibold text-primary'
-                : 'border-line/60 bg-raised/30 text-text-sub hover:border-primary/40 hover:text-text-main'"
-              :title="`DB ${d.db}: ${d.keys} 个键, ${d.expires} 个带过期`"
-              :disabled="switchingDB"
-              @click="selectDB(d.db)"
-            >
-              <span>db{{ d.db }}</span>
-              <span class="text-[9px] tabular-nums opacity-75">{{ d.keys }}</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- SCAN 工具条 -->
-        <div class="flex shrink-0 flex-col gap-1 border-b border-line/60 px-1.5 py-1">
-          <div class="flex h-6 items-center gap-1 rounded border border-line bg-canvas px-1.5 focus-within:border-primary/50">
-            <Search :size="11" class="shrink-0 text-text-dim"/>
+        <!-- 顶部: 标题 + 分层分隔符配置 + 刷新 -->
+        <div class="flex shrink-0 items-center gap-1 border-b border-line/60 px-2 py-1 text-[10px] text-text-dim">
+          <Database :size="11" class="shrink-0"/>
+          <span class="shrink-0 text-[11px] text-text-sub">逻辑库</span>
+          <span v-if="info?.version" class="truncate font-mono text-[10px]" :title="'Redis ' + info.version">v{{ info.version }}</span>
+          <label class="ml-auto flex shrink-0 items-center gap-1" title="键分层分隔符(默认 :)，留空则平铺展示">
+            <span>分层</span>
             <input
-              v-model="pattern"
-              class="h-full min-w-0 flex-1 bg-transparent font-mono text-[11px] text-text-main outline-none placeholder:text-text-dim"
-              placeholder="SCAN 模式, 如 user:*"
-              @keydown.enter="scanFirst"
+              v-model="keySep"
+              class="h-5 w-[26px] rounded border border-line bg-canvas text-center font-mono text-[10px] text-text-main outline-none focus:border-primary/50"
+              maxlength="4"
+              placeholder=":"
             />
-          </div>
-          <div class="flex items-center gap-1">
-            <select
-              v-model="typeFilter"
-              class="h-6 min-w-0 flex-1 rounded border border-line bg-canvas px-1 text-[11px] text-text-main outline-none"
-              title="按类型过滤"
-              @change="scanFirst"
-            >
-              <option value="">全部类型</option>
-              <option v-for="t in typeOptions" :key="t" :value="t">{{ t }}</option>
-            </select>
-            <button
-              type="button"
-              class="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-line text-text-dim transition hover:border-primary/50 hover:text-primary"
-              title="重新扫描"
-              @click="scanFirst"
-            >
-              <RefreshCw :size="11" :class="scanning ? 'animate-spin' : ''"/>
-            </button>
-            <button
-              type="button"
-              class="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-line text-text-dim transition hover:border-primary/50 hover:text-primary"
-              title="新建键"
-              @click="openCreate"
-            >
-              <Plus :size="12"/>
-            </button>
-            <button
-              v-if="selectedKeys.length"
-              type="button"
-              class="flex h-6 shrink-0 items-center gap-1 rounded border border-danger/50 bg-danger/10 px-1.5 text-[10px] text-danger transition hover:bg-danger/20"
-              title="批量删除选中的键"
-              @click="askBatchDelete"
-            >
-              <Trash2 :size="11"/>
-              {{ selectedKeys.length }}
-            </button>
-          </div>
-        </div>
-
-        <!-- 键列表 -->
-        <div class="min-h-0 flex-1 overflow-auto py-0.5">
-          <div v-if="scanning && !keys.length" class="p-3 text-center text-[11px] text-text-dim">扫描中…</div>
-          <div v-else-if="!keys.length" class="p-3 text-center text-[11px] text-text-dim">无匹配键</div>
-          <div
-            v-for="k in keys"
-            :key="k.key"
-            class="flex h-7 cursor-pointer items-center gap-1 px-1.5 text-[11px] transition-colors"
-            :class="selectedKey === k.key ? 'bg-primary/15 text-primary' : 'text-text-sub hover:bg-white/5'"
-            :title="`${k.key} (${k.type || '?'}, TTL ${ttlText(k.ttl)})`"
-            @click="selectKey(k.key)"
+          </label>
+          <button
+            type="button"
+            class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-dim hover:bg-white/10 hover:text-primary"
+            title="刷新服务信息与键数"
+            @click="refresh"
           >
-            <input
-              type="checkbox"
-              class="h-3 w-3 shrink-0 accent-primary"
-              :checked="selectedKeys.includes(k.key)"
-              @click.stop="toggleSelect(k.key)"
-            />
-            <span class="min-w-0 flex-1 truncate font-mono">{{ k.key }}</span>
-            <span class="shrink-0 rounded px-1 text-[9px]" :class="typeClass(k.type)">{{ k.type || '?' }}</span>
-            <span class="w-8 shrink-0 text-right text-[9px] text-text-dim tabular-nums">
-              {{ k.ttl > 0 ? k.ttl + 's' : (k.ttl < 0 && k.ttl !== -2 ? '∞' : '') }}
-            </span>
+            <RefreshCw :size="11" :class="infoLoading ? 'animate-spin' : ''"/>
+          </button>
+        </div>
+
+        <!-- 树主体: 连接根节点 → 逻辑库 → 键前缀目录/键 -->
+        <div class="min-h-0 flex-1 overflow-auto py-0.5 text-[11px]">
+          <!-- 连接根节点(参照 RedisDesktopManager 树形展示) -->
+          <div class="flex h-6 items-center gap-1 px-1.5 text-text-sub">
+            <ChevronRight :size="11" class="shrink-0 rotate-90 text-text-dim"/>
+            <Network :size="12" class="shrink-0 text-primary"/>
+            <span class="min-w-0 flex-1 truncate">{{ props.host || 'Redis 服务' }}</span>
+            <span v-if="info?.version" class="shrink-0 font-mono text-[10px] text-text-dim">v{{ info.version }}</span>
           </div>
-          <div v-if="cursor !== 0" class="p-1.5">
-            <NButton block size="tiny" :loading="scanning" @click="scanMore">
-              加载更多 (游标 {{ cursor }})
-            </NButton>
-          </div>
+
+          <template v-for="d in dbList" :key="d.db">
+            <!-- 逻辑库行: 选中库行内展示工具条 -->
+            <div
+              class="group flex h-6 cursor-pointer items-center gap-1 pl-3 pr-1 transition-colors"
+              :class="curDB === d.db ? 'bg-primary/15 text-primary' : 'text-text-sub hover:bg-white/5'"
+              :title="`DB ${d.db}: ${d.keys} 个键, ${d.expires} 个带过期`"
+              @click="onDbClick(d.db)"
+            >
+              <button
+                type="button"
+                class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim hover:bg-white/10 hover:text-text-main"
+                :title="isDbExpanded(d.db) ? '折叠数据库' : '展开并加载键'"
+                @click.stop="toggleDbExpand(d.db)"
+              >
+                <ChevronRight :size="11" class="transition-transform" :class="isDbExpanded(d.db) ? 'rotate-90' : ''"/>
+              </button>
+              <FolderOpen v-if="isDbExpanded(d.db)" :size="12" class="shrink-0 text-primary"/>
+              <Database v-else :size="12" class="shrink-0 text-text-dim"/>
+              <span class="min-w-0 shrink-0 font-mono text-[11px]" :class="curDB === d.db ? 'font-semibold' : ''">db{{ d.db }}</span>
+              <span class="shrink-0 text-[10px] text-text-dim">({{ d.keys }})</span>
+              <!-- 当前库行内工具条 -->
+              <div v-if="curDB === d.db" class="ml-auto flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-white/10 hover:text-primary"
+                  title="新建键"
+                  @click.stop="openCreate"
+                >
+                  <Plus :size="11"/>
+                </button>
+                <button
+                  type="button"
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-white/10 hover:text-primary"
+                  title="刷新键列表与库统计"
+                  @click.stop="refreshAll"
+                >
+                  <RefreshCw :size="11" :class="scanning || infoLoading ? 'animate-spin' : ''"/>
+                </button>
+                <button
+                  type="button"
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-white/10 hover:text-danger"
+                  title="按过滤模式删除键"
+                  @click.stop="openBulk('delete')"
+                >
+                  <Trash2 :size="11"/>
+                </button>
+                <button
+                  type="button"
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-white/10 hover:text-primary"
+                  title="按过滤模式设置 TTL"
+                  @click.stop="openBulk('expire')"
+                >
+                  <Clock :size="11"/>
+                </button>
+                <button
+                  type="button"
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-white/10 hover:text-danger"
+                  title="清空当前库(FLUSHDB)"
+                  @click.stop="askFlushDB"
+                >
+                  <Eraser :size="11"/>
+                </button>
+                <button
+                  type="button"
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim transition hover:bg-white/10 hover:text-primary"
+                  title="打开命令控制台"
+                  @click.stop="tab = 'console'"
+                >
+                  <Terminal :size="11"/>
+                </button>
+              </div>
+            </div>
+
+            <!-- 展开的库: 过滤条 + 键目录树 -->
+            <template v-if="isDbExpanded(d.db)">
+              <div class="mx-1 mb-1 ml-4 flex flex-col gap-1 rounded border border-line/60 bg-raised/20 p-1">
+                <div class="flex h-6 items-center gap-1 rounded border border-line bg-canvas px-1.5 focus-within:border-primary/50">
+                  <Search :size="11" class="shrink-0 text-text-dim"/>
+                  <input
+                    v-model="pattern"
+                    class="h-full min-w-0 flex-1 bg-transparent font-mono text-[11px] text-text-main outline-none placeholder:text-text-dim"
+                    placeholder="过滤键, 如 user:*"
+                    @keydown.enter="applyFilter"
+                  />
+                  <button
+                    v-if="pattern && pattern !== '*'"
+                    type="button"
+                    class="shrink-0 text-text-dim hover:text-text-main"
+                    title="重置过滤器为 *"
+                    @click="pattern = '*'; applyFilter()"
+                  >
+                    <X :size="11"/>
+                  </button>
+                </div>
+                <div class="flex items-center gap-1">
+                  <select
+                    v-model="typeFilter"
+                    class="h-6 min-w-0 flex-1 rounded border border-line bg-canvas px-1 text-[11px] text-text-main outline-none"
+                    title="按类型过滤"
+                    @change="applyFilter"
+                  >
+                    <option value="">全部类型</option>
+                    <option v-for="t in typeOptions" :key="t" :value="t">{{ t }}</option>
+                  </select>
+                  <button
+                    type="button"
+                    class="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-line text-text-dim transition hover:border-primary/50 hover:text-primary"
+                    title="按当前条件重新扫描"
+                    @click="applyFilter"
+                  >
+                    <RefreshCw :size="11" :class="scanning ? 'animate-spin' : ''"/>
+                  </button>
+                  <span class="shrink-0 px-1 text-[10px] text-text-dim tabular-nums" title="已加载键数量">已加载 {{ keys.length }}</span>
+                </div>
+              </div>
+
+              <div v-if="scanning && !keys.length" class="px-2 py-2 text-center text-[11px] text-text-dim">扫描中…</div>
+              <div v-else-if="!keys.length" class="px-2 py-2 text-center text-[11px] text-text-dim">无匹配键</div>
+
+              <!-- 键前缀目录树 -->
+              <div
+                v-for="row in visibleKeyRows"
+                :key="row.type + ':' + row.path"
+                class="flex h-6 cursor-pointer items-center gap-1 pr-1.5 text-[11px] transition-colors"
+                :class="row.type === 'key' && selectedKey === row.keyInfo?.key ? 'bg-primary/15 text-primary' : 'text-text-sub hover:bg-white/5'"
+                :style="{paddingLeft: 14 + (row.depth + 1) * 12 + 'px'}"
+                :title="row.type === 'key' ? `${row.keyInfo?.key} (${row.keyInfo?.type || '?'})` : `${row.path}${keySep} (${row.count} 个键)`"
+                @click="onKeyRowClick(row)"
+                @dblclick="row.type === 'folder' && toggleFolder(row.path)"
+              >
+                <button
+                  v-if="row.hasChildren"
+                  type="button"
+                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-dim hover:bg-white/10 hover:text-text-main"
+                  :title="expandedFolders.has(row.path) ? '折叠目录' : '展开目录'"
+                  @click.stop="toggleFolder(row.path)"
+                >
+                  <ChevronRight :size="11" class="transition-transform" :class="expandedFolders.has(row.path) ? 'rotate-90' : ''"/>
+                </button>
+                <span v-else class="w-4 shrink-0"/>
+                <template v-if="row.type === 'folder'">
+                  <component :is="expandedFolders.has(row.path) ? FolderOpen : Folder" :size="12" class="shrink-0 text-text-dim"/>
+                  <span class="min-w-0 truncate font-mono">{{ row.label }}</span>
+                  <span class="shrink-0 text-[10px] text-text-dim">({{ row.count }})</span>
+                </template>
+                <template v-else>
+                  <component :is="keyTypeIcon(row.keyInfo?.type)" :size="12" class="shrink-0" :class="keyTypeColor(row.keyInfo?.type)"/>
+                  <span class="min-w-0 flex-1 truncate font-mono">{{ row.label }}</span>
+                  <span v-if="row.hasChildren" class="shrink-0 text-[10px] text-text-dim">({{ row.count }})</span>
+                </template>
+              </div>
+
+              <div v-if="cursor !== 0" class="px-2 py-1.5">
+                <NButton block size="tiny" :loading="scanning" @click="scanMore">
+                  加载更多 (游标 {{ cursor }})
+                </NButton>
+              </div>
+            </template>
+          </template>
         </div>
       </div>
 
@@ -1125,21 +1637,39 @@ defineExpose({refresh})
 
             <!-- string -->
             <div v-else-if="detail && detail.type === 'string'" class="flex min-h-0 flex-1 flex-col gap-1.5 p-2">
-              <div class="flex shrink-0 items-center gap-1.5">
+              <div class="flex shrink-0 flex-wrap items-center gap-1.5">
                 <span class="text-[11px] text-text-dim">字符串值</span>
+                <!-- 查看/编辑格式切换: 默认字符串, 支持 Hex / Base64 -->
+                <div class="flex h-6 items-center overflow-hidden rounded border border-line">
+                  <button
+                    v-for="opt in stringFormatOptions"
+                    :key="opt.value"
+                    type="button"
+                    class="h-full px-2 text-[10px] transition"
+                    :class="stringFormat === opt.value ? 'bg-primary/15 font-semibold text-primary' : 'text-text-sub hover:bg-white/5 hover:text-text-main'"
+                    :title="`以${opt.label}格式查看与写入`"
+                    @click="switchStringFormat(opt.value)"
+                  >{{ opt.label }}</button>
+                </div>
+                <span class="text-[10px] text-text-dim" title="按当前格式解析后的字节数">
+                  {{ stringByteSize === null ? '格式待修正' : stringByteSize + ' 字节' }}
+                  <span v-if="stringDirty" class="ml-1 text-warn">未保存</span>
+                </span>
                 <button
+                  v-if="stringFormat === 'string'"
                   type="button"
-                  class="h-6 rounded border border-line px-2 text-[10px] text-text-sub hover:border-primary/50 hover:text-primary"
+                  class="ml-auto h-6 rounded border border-line px-2 text-[10px] text-text-sub hover:border-primary/50 hover:text-primary"
                   @click="formatStringJSON"
                 >格式化 JSON</button>
               </div>
               <textarea
-                v-model="stringValue"
+                v-model="stringInput"
                 spellcheck="false"
                 class="min-h-0 flex-1 resize-none rounded border border-line bg-canvas p-2 font-mono text-[12px] leading-4 text-text-main outline-none focus:border-primary/50"
-                placeholder="字符串内容"
+                :placeholder="stringFormat === 'hex' ? '十六进制内容, 如 68656c6c6f (忽略空白)' : stringFormat === 'base64' ? 'Base64 编码内容' : '字符串内容'"
+                @input="stringDirty = true"
               />
-              <div class="flex shrink-0 items-center gap-2">
+              <div class="flex shrink-0 flex-wrap items-center gap-2">
                 <span class="text-[11px] text-text-dim">写入后 TTL(秒, 0=不过期)</span>
                 <input
                   v-model.number="stringTTL"
@@ -1150,7 +1680,7 @@ defineExpose({refresh})
                 />
                 <NButton size="small" type="primary" :loading="detailBusy" @click="saveString">
                   <template #icon><Save :size="11"/></template>
-                  写入
+                  以{{ formatLabel(stringFormat) }}写入
                 </NButton>
               </div>
             </div>
@@ -1449,15 +1979,28 @@ defineExpose({refresh})
         </div>
 
         <template v-if="createForm.type === 'string'">
-          <label>
-            <span class="text-text-dim">字符串值</span>
+          <div>
+            <div class="mb-1 flex items-center gap-1.5">
+              <span class="text-text-dim">字符串值</span>
+              <div class="flex h-6 items-center overflow-hidden rounded border border-line">
+                <button
+                  v-for="opt in stringFormatOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="h-full px-2 text-[10px] transition"
+                  :class="createForm.format === opt.value ? 'bg-primary/15 font-semibold text-primary' : 'text-text-sub hover:bg-white/5 hover:text-text-main'"
+                  @click="createForm.format = opt.value"
+                >{{ opt.label }}</button>
+              </div>
+            </div>
             <textarea
               v-model="createForm.value"
               rows="6"
               spellcheck="false"
               class="w-full resize-y rounded border border-line bg-canvas p-2 font-mono text-[12px] leading-4 text-text-main outline-none focus:border-primary/50"
+              :placeholder="createForm.format === 'hex' ? '十六进制内容, 如 68656c6c6f (忽略空白)' : createForm.format === 'base64' ? 'Base64 编码内容' : '字符串内容'"
             ></textarea>
-          </label>
+          </div>
         </template>
         <template v-else-if="createForm.type === 'hash'">
           <div class="flex gap-2">
@@ -1542,6 +2085,66 @@ defineExpose({refresh})
       <template #footer>
         <NButton size="small" :disabled="detailBusy" @click="renameOpen = false">取消</NButton>
         <NButton size="small" type="primary" :loading="detailBusy" @click="doRename">确认重命名</NButton>
+      </template>
+    </ModalFrame>
+
+    <!-- 数据库批量操作: 按过滤模式删除键 / 设置 TTL -->
+    <ModalFrame v-model:show="bulkOpen" title="数据库批量操作" :width="540">
+      <div class="flex flex-col gap-2 text-[12px]">
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="flex h-7 items-center gap-1 rounded border px-2 text-[11px] transition"
+            :class="bulkMode === 'delete' ? 'border-danger/50 bg-danger/10 text-danger' : 'border-line text-text-sub hover:text-text-main'"
+            @click="bulkMode = 'delete'"
+          >
+            <Trash2 :size="11"/>
+            按模式删除键
+          </button>
+          <button
+            type="button"
+            class="flex h-7 items-center gap-1 rounded border px-2 text-[11px] transition"
+            :class="bulkMode === 'expire' ? 'border-primary/50 bg-primary/10 text-primary' : 'border-line text-text-sub hover:text-text-main'"
+            @click="bulkMode = 'expire'"
+          >
+            <Clock :size="11"/>
+            按模式设置 TTL
+          </button>
+          <span class="ml-auto font-mono text-[10px] text-text-dim">当前库 db{{ curDB }}</span>
+        </div>
+        <label>
+          <span class="text-text-dim">匹配模式 (Redis SCAN glob, 留空等同 *)</span>
+          <n-input v-model:value="bulkForm.pattern" size="small" placeholder="如 user:* / session:? / cache:[ab]*"/>
+        </label>
+        <label v-if="bulkMode === 'expire'" class="w-[200px]">
+          <span class="text-text-dim">过期时间 TTL(秒, 必须大于 0)</span>
+          <input
+            v-model.number="bulkForm.ttl"
+            type="number"
+            min="1"
+            step="1"
+            class="h-7 w-full rounded border border-line bg-canvas px-2 text-[12px] text-text-main outline-none focus:border-primary/50"
+          />
+        </label>
+        <div
+          class="rounded border px-2 py-1 text-[10px] leading-4"
+          :class="bulkMode === 'delete' ? 'border-danger/40 bg-danger/10 text-danger' : 'border-warn/40 bg-warn/10 text-warn'"
+        >
+          <template v-if="bulkMode === 'delete'">将对 db{{ curDB }} 中所有匹配该模式的键执行删除, 操作不可恢复, 执行前还需二次确认。</template>
+          <template v-else>将对 db{{ curDB }} 中所有匹配该模式的键设置过期时间(秒), 已有 TTL 的键会被覆盖, 执行前还需二次确认。</template>
+        </div>
+        <div class="text-[10px] leading-4 text-text-dim">
+          模式使用 Redis glob 通配: * 匹配任意字符, ? 匹配单个字符, [abc] 匹配集合; 如 session:* 匹配 session: 开头的键。
+        </div>
+      </div>
+      <template #footer>
+        <NButton size="small" :disabled="bulkBusy" @click="bulkOpen = false">取消</NButton>
+        <NButton
+          size="small"
+          :type="bulkMode === 'delete' ? 'error' : 'primary'"
+          :loading="bulkBusy"
+          @click="submitBulk"
+        >{{ bulkMode === 'delete' ? '删除匹配键' : '设置 TTL' }}</NButton>
       </template>
     </ModalFrame>
 

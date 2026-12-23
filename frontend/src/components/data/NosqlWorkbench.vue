@@ -197,6 +197,7 @@ const statusDotClass = computed(() => {
           :connection-id="connId"
           :connected="status === 'connected'"
           :active="props.active"
+          :host="host"
         />
         <MongoWorkbench
           v-else-if="protocol === 'mongodb'"
