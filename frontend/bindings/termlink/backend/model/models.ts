@@ -868,6 +868,21 @@ export class AppSettings {
      */
     "pluginPythonPath"?: string;
 
+    /**
+     * BrowserAgent 代理浏览器选择: edge | chrome | 360 | custom; 留空自动探测 Edge → Chrome。
+     */
+    "browserAgent"?: string;
+
+    /**
+     * BrowserCustomPath 自定义浏览器可执行文件路径(BrowserAgent=custom 时生效)。
+     */
+    "browserCustomPath"?: string;
+
+    /**
+     * BrowserProfileMode 浏览器 profile 默认模式: session(会话独立) | global(日常浏览器 profile)。
+     */
+    "browserProfileMode"?: string;
+
     /** Creates a new AppSettings instance. */
     constructor($$source: Partial<AppSettings> = {}) {
         if (!("theme" in $$source)) {
@@ -961,6 +976,45 @@ export class AppSettings {
 }
 
 /**
+ * BrowserDetectResult 浏览器探测结果(全局设置展示当前选择探测到的可执行文件路径)。
+ */
+export class BrowserDetectResult {
+    "found": boolean;
+
+    /**
+     * 实际命中的浏览器名称
+     */
+    "browser"?: string;
+
+    /**
+     * 可执行文件完整路径
+     */
+    "path"?: string;
+
+    /**
+     * 未找到/不支持的提示说明
+     */
+    "message"?: string;
+
+    /** Creates a new BrowserDetectResult instance. */
+    constructor($$source: Partial<BrowserDetectResult> = {}) {
+        if (!("found" in $$source)) {
+            this["found"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BrowserDetectResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): BrowserDetectResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BrowserDetectResult($$parsedSource as Partial<BrowserDetectResult>);
+    }
+}
+
+/**
  * BrowserOpenResult 打开会话浏览器的结果。
  */
 export class BrowserOpenResult {
@@ -1019,11 +1073,20 @@ export class BrowserStatus {
     "backend"?: string;
 
     /**
-     * 实际拉起的浏览器: Edge / Chrome
+     * 实际拉起的浏览器: Edge / Chrome / 360 / 自定义
      */
     "browser"?: string;
+
+    /**
+     * ProfileMode 浏览器 profile 模式: session(会话独立) | global(日常浏览器 profile)。
+     */
+    "profileMode"?: string;
     "pid"?: number;
     "port"?: number;
+
+    /**
+     * ProfileDir 会话独立 profile 目录; global 模式使用系统日常 profile, 此处为空。
+     */
     "profileDir"?: string;
     "startTime"?: string;
 
@@ -7371,6 +7434,11 @@ export class TunnelConfig {
     "active": boolean;
     "proxyRules": ProxyRule[];
     "proxyDefaultAction": string;
+
+    /**
+     * ForwardMode 动态隧道转发模式: direct | exec | auto; 空值按 direct 兼容旧配置。
+     */
+    "forwardMode"?: string;
     "sortOrder": number;
     "createdAt": string;
     "updatedAt": string;
@@ -7457,7 +7525,17 @@ export class TunnelRunState {
     "startTime"?: string;
 
     /**
-     * NeedsRestart 运行中但配置里的监听/会话/类型已改, 需重启才生效。
+     * ForwardMode 动态隧道当前实际承载模式: direct | exec(非动态隧道为空)。
+     */
+    "forwardMode"?: string;
+
+    /**
+     * ForwardBackend exec 模式下远端后端标识: python3 | python | helper。
+     */
+    "forwardBackend"?: string;
+
+    /**
+     * NeedsRestart 运行中但配置里的监听/会话/类型/转发模式已改, 需重启才生效。
      */
     "needsRestart"?: boolean;
 

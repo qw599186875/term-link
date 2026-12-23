@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"time"
 
-	"termlink/backend/browserx/mux"
+	"termlink/backend/execproxy/mux"
 )
 
 // dialTimeout 远端代连目标 TCP 的超时时间。

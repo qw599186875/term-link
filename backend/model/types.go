@@ -249,6 +249,13 @@ type AppSettings struct {
 
 	// PluginPythonPath 插件 Python 脚本运行时路径(留空自动在 PATH 中探测 python / python3)。
 	PluginPythonPath string `json:"pluginPythonPath,omitempty"`
+
+	// BrowserAgent 代理浏览器选择: edge | chrome | 360 | custom; 留空自动探测 Edge → Chrome。
+	BrowserAgent string `json:"browserAgent,omitempty"`
+	// BrowserCustomPath 自定义浏览器可执行文件路径(BrowserAgent=custom 时生效)。
+	BrowserCustomPath string `json:"browserCustomPath,omitempty"`
+	// BrowserProfileMode 浏览器 profile 默认模式: session(会话独立) | global(日常浏览器 profile)。
+	BrowserProfileMode string `json:"browserProfileMode,omitempty"`
 }
 
 // DefaultAppSettings 返回默认设置。
@@ -279,6 +286,8 @@ func DefaultAppSettings() AppSettings {
 		TerminalCompletionEnabled: true,
 		TerminalInlineSuggestion:  true,
 		AISshMaxSteps:             30,
+		BrowserAgent:              BrowserAgentEdge,
+		BrowserProfileMode:        BrowserProfileSession,
 	}
 }
 

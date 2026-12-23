@@ -125,6 +125,9 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 		GetClient: func(sessionID string) *ssh.Client {
 			return a.ssh.ClientBySession(sessionID)
 		},
+		GetSettings: func() model.AppSettings {
+			return a.store.Settings()
+		},
 	})
 	a.ftp = ftpx.NewManager()
 	a.servers = serversx.NewManager()

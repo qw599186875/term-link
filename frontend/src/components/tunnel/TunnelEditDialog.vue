@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import {computed, reactive, ref, watch} from 'vue'
-import {NButton, NForm, NFormItem, NInput, NInputNumber, NSelect, NSwitch, useMessage} from 'naive-ui'
+import {NButton, NForm, NFormItem, NInput, NInputNumber, NSelect, NSwitch, useDialog, useMessage} from 'naive-ui'
 import {ChevronDown, ChevronUp, Plus, Trash2} from 'lucide-vue-next'
 import {model} from '@/bridge/models'
 import ModalFrame from '@/components/common/ModalFrame.vue'
@@ -32,6 +32,7 @@ const emit = defineEmits<{
 const session = useSessionStore()
 const tunnel = useTunnelStore()
 const message = useMessage()
+const dialog = useDialog()
 
 const form = reactive({
   name: '',
@@ -45,17 +46,30 @@ const form = reactive({
   autoReconnect: true,
   reconnectInterval: 5 as number,
   proxyRules: [] as RuleDraft[],
-  proxyDefaultAction: 'proxy' as 'proxy' | 'direct'
+  proxyDefaultAction: 'proxy' as 'proxy' | 'direct',
+  // 动态隧道转发模式: auto(优先直连, 禁止时降级 exec) | direct | exec。
+  forwardMode: 'auto' as string
 })
 const saving = ref(false)
 
 const isNew = computed(() => !props.item)
 const isDynamic = computed(() => form.tunnelType === 'dynamic')
 const isRemote = computed(() => form.tunnelType === 'remote')
+/** 动态隧道监听 0.0.0.0 / :: 时提示无认证暴露风险并二次确认。 */
+const isWildcardListen = computed(() => {
+  if (!isDynamic.value) return false
+  const host = (form.localHost || '').trim().toLowerCase()
+  return host === '0.0.0.0' || host === '::' || host === '[::]'
+})
 
 const actionOptions = [
   {label: '经 SSH 代理', value: 'proxy'},
   {label: '本机直连', value: 'direct'}
+]
+const forwardModeOptions = [
+  {label: '自动（优先直连转发，被禁止时降级 exec）', value: 'auto'},
+  {label: '直连转发（direct-tcpip）', value: 'direct'},
+  {label: 'exec 兼容模式（单通道多路复用）', value: 'exec'}
 ]
 
 watch(
@@ -76,6 +90,8 @@ watch(
     // 深拷贝成编辑草稿, 避免直接改动 store 中的配置对象。
     form.proxyRules = toDrafts(it?.proxyRules)
     form.proxyDefaultAction = it?.proxyDefaultAction === 'direct' ? 'direct' : 'proxy'
+    // 新建动态隧道默认 auto; 旧配置缺失字段按 direct 兼容展示。
+    form.forwardMode = it ? it.forwardMode || 'direct' : 'auto'
   }
 )
 
@@ -130,12 +146,36 @@ function needRestart(it: TunnelConfig | null): boolean {
     form.sshSessionId !== it.sshSessionId ||
     form.tunnelType !== it.tunnelType ||
     form.autoReconnect !== Boolean(it.autoReconnect) ||
-    Number(form.reconnectInterval) !== Number(it.reconnectInterval)
+    Number(form.reconnectInterval) !== Number(it.reconnectInterval) ||
+    // 动态隧道转发模式变更需重启才切换到新的承载方式(空值与 direct 等价)。
+    (form.tunnelType === 'dynamic' && form.forwardMode !== (it.forwardMode || 'direct'))
   )
 }
 
 function validPort(n: number) {
   return Number.isInteger(n) && n >= 1 && n <= 65535
+}
+
+/** 监听 0.0.0.0/:: 的二次确认: SOCKS5 无认证暴露到局域网存在被滥用风险。 */
+function confirmWildcardListen(): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (v: boolean) => {
+      if (settled) return
+      settled = true
+      resolve(v)
+    }
+    dialog.warning({
+      title: 'SOCKS5 监听地址暴露风险',
+      content: `监听地址为 ${form.localHost.trim()}，所有可达此主机的设备都能连接该 SOCKS5 代理（无认证，仅支持 TCP CONNECT），存在被他人滥用来访问内网的风险。确定仍然保存吗？`,
+      positiveText: '仍要保存',
+      negativeText: '取消',
+      onPositiveClick: () => done(true),
+      onNegativeClick: () => done(false),
+      onClose: () => done(false),
+      onMaskClick: () => done(false)
+    })
+  })
 }
 
 async function submit() {
@@ -161,6 +201,10 @@ async function submit() {
     if (dup != null) {
       return message.warning(`第 ${dup + 1} 条规则的范围与前序规则重复, 按顺序命中后不会生效`)
     }
+    if (isWildcardListen.value) {
+      const ok = await confirmWildcardListen()
+      if (!ok) return
+    }
   }
   const it = props.item
   const payload = new model.TunnelConfig({
@@ -179,6 +223,8 @@ async function submit() {
     // 非 dynamic 也保留已配置规则, 避免切换类型时丢数据。
     proxyRules: normalizeRules(form.proxyRules),
     proxyDefaultAction: form.proxyDefaultAction,
+    // 仅动态隧道保存转发模式, 其它类型保持空串。
+    forwardMode: form.tunnelType === 'dynamic' ? form.forwardMode : '',
     sortOrder: it?.sortOrder || 0,
     createdAt: it?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString()
@@ -278,6 +324,17 @@ async function submit() {
             <NInputNumber v-model:value="form.localPort" :min="1" :max="65535" style="width: 110px"/>
           </div>
         </NFormItem>
+        <NFormItem label="转发模式">
+          <div class="flex w-full flex-col gap-1">
+            <NSelect v-model:value="form.forwardMode" :options="forwardModeOptions" size="small"/>
+            <div class="text-[11px] leading-4 text-text-dim">
+              direct 走 SSH direct-tcpip 转发；exec 在单条 SSH exec 通道上多路复用多条连接（服务端禁止 TCP 转发时可用，请确认已获服务器管理方授权）；auto 优先直连，探测或连接发现被禁止时自动降级为 exec 并在运行状态/日志中标注。
+            </div>
+          </div>
+        </NFormItem>
+        <div v-if="isWildcardListen" class="-mt-2 mb-2 rounded border border-warn/40 bg-warn/10 px-2 py-1.5 text-[11px] leading-4 text-warn">
+          警告：监听 {{ form.localHost.trim() }} 会暴露给所有可达此主机的设备；SOCKS5 无认证且仅支持 TCP CONNECT（不支持 UDP），保存前会再次确认。
+        </div>
       </template>
 
       <!-- 动态 SOCKS 专属: 分流规则 -->
@@ -331,7 +388,7 @@ async function submit() {
         <div class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-text-dim">
           <span>未命中时</span>
           <NSelect v-model:value="form.proxyDefaultAction" size="tiny" style="width: 118px" :options="actionOptions"/>
-          <span>不写端口=所有端口；端口可写 {1-56,18080}；CIDR 仅对 IP 请求生效</span>
+          <span>不写端口=所有端口；端口可写 {1-56,18080}；CIDR 仅对 IP 请求生效；SOCKS5 仅支持 TCP CONNECT（不支持 UDP）</span>
         </div>
       </div>
 

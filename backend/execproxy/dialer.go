@@ -1,7 +1,8 @@
-// exec 兼容模式: 当 sshd 拒绝 direct-tcpip 转发时, 在一条 SSH exec 通道上运行
-// 远端小代理(Python3 内联脚本优先, 缺失时上传内置 Go 静态小工具兜底), 通过标准
-// 输入输出承载 mux 协议, 在单通道内多路复用浏览器所需的多条 TCP 连接。
-package browserx
+// Package execproxy 提供 SSH exec 通道多路复用转发能力(兼容模式):
+// 当 sshd 拒绝 direct-tcpip 转发时, 在一条 SSH exec 通道上运行远端小代理
+// (Python3 内联脚本优先, 缺失时上传内置 Go 静态小工具兜底), 通过标准输入输出
+// 承载 mux 协议, 在单通道内多路复用多条 TCP 连接。会话浏览器与动态隧道共用。
+package execproxy
 
 import (
 	"bytes"
@@ -20,7 +21,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"termlink/backend/browserx/mux"
+	"termlink/backend/execproxy/mux"
 )
 
 const (
@@ -36,22 +37,22 @@ var pythonProxyScript string
 //go:embed helperbin/*.gz
 var helperFS embed.FS
 
-// execDialer 在单条 SSH exec 通道上复用多条 TCP 连接(兼容模式拨号器)。
-type execDialer struct {
+// Dialer 在单条 SSH exec 通道上复用多条 TCP 连接(兼容模式拨号器)。
+type Dialer struct {
 	mu        sync.Mutex
 	getClient func() *ssh.Client
 	cur       *execBackend
 }
 
-// newExecDialer 创建 exec 兼容模式拨号器; getClient 用于取当前会话的最新 SSH 客户端
+// NewDialer 创建 exec 兼容模式拨号器; getClient 用于取当前会话的最新 SSH 客户端
 // (会话断线重连后自动使用新连接重建通道)。
-func newExecDialer(getClient func() *ssh.Client) *execDialer {
-	return &execDialer{getClient: getClient}
+func NewDialer(getClient func() *ssh.Client) *Dialer {
+	return &Dialer{getClient: getClient}
 }
 
 // Prepare 预先建立远端代理通道并完成握手; 兼容模式不可用时在此返回明确错误。
 // 返回实际使用的后端标识: python3 / python / helper。
-func (d *execDialer) Prepare() (string, error) {
+func (d *Dialer) Prepare() (string, error) {
 	b, err := d.ensureBackend()
 	if err != nil {
 		return "", err
@@ -60,7 +61,7 @@ func (d *execDialer) Prepare() (string, error) {
 }
 
 // Dial 经远端代理建立到 host:port 的连接。通道断开后下次 Dial 会自动重建。
-func (d *execDialer) Dial(host string, port uint16) (net.Conn, error) {
+func (d *Dialer) Dial(host string, port uint16) (net.Conn, error) {
 	b, err := d.ensureBackend()
 	if err != nil {
 		return nil, err
@@ -69,7 +70,7 @@ func (d *execDialer) Dial(host string, port uint16) (net.Conn, error) {
 }
 
 // Close 关闭当前远端代理通道。
-func (d *execDialer) Close() {
+func (d *Dialer) Close() {
 	d.mu.Lock()
 	b := d.cur
 	d.cur = nil
@@ -80,7 +81,7 @@ func (d *execDialer) Close() {
 }
 
 // ensureBackend 返回存活的远端代理通道, 不存在/已断开时重新建立。
-func (d *execDialer) ensureBackend() (*execBackend, error) {
+func (d *Dialer) ensureBackend() (*execBackend, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.cur != nil && d.cur.alive() {
@@ -130,19 +131,19 @@ func startExecBackend(client *ssh.Client) (*execBackend, error) {
 	for _, py := range []string{"python3", "python"} {
 		b, err := startPythonBackend(client, py)
 		if err == nil {
-			slog.Info("browserx: 远端 exec 兼容代理已就绪", "backend", py)
+			slog.Info("execproxy: 远端 exec 兼容代理已就绪", "backend", py)
 			return b, nil
 		}
 		errs = append(errs, fmt.Sprintf("%s(%v)", py, err))
-		slog.Warn("browserx: 远端 Python 代理不可用", "python", py, "err", err)
+		slog.Warn("execproxy: 远端 Python 代理不可用", "python", py, "err", err)
 	}
 	b, err := startHelperBackend(client)
 	if err == nil {
-		slog.Info("browserx: 远端 exec 兼容代理已就绪", "backend", "go-helper")
+		slog.Info("execproxy: 远端 exec 兼容代理已就绪", "backend", "go-helper")
 		return b, nil
 	}
 	errs = append(errs, fmt.Sprintf("go-helper(%v)", err))
-	slog.Warn("browserx: 内置代理小工具不可用", "err", err)
+	slog.Warn("execproxy: 内置代理小工具不可用", "err", err)
 	return nil, fmt.Errorf("远端兼容代理启动失败: %s", strings.Join(errs, " ; "))
 }
 
@@ -288,7 +289,7 @@ func uploadHelper(client *ssh.Client, name string, data []byte) error {
 		}
 		return fmt.Errorf("上传内置小工具失败: %v%s", werr, stderrHint(errBuf.String()))
 	}
-	slog.Info("browserx: 已上传内置代理小工具", "file", name, "bytes", len(data))
+	slog.Info("execproxy: 已上传内置代理小工具", "file", name, "bytes", len(data))
 	return nil
 }
 

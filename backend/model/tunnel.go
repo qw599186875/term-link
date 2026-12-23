@@ -7,6 +7,16 @@ const (
 	TunnelDynamic = "dynamic"
 )
 
+// 动态隧道转发模式。
+const (
+	// ForwardModeDirect 经 SSH direct-tcpip 直接转发(旧配置缺失字段时的兼容默认值)。
+	ForwardModeDirect = "direct"
+	// ForwardModeExec 强制经 SSH exec 通道多路复用转发(服务器禁止 TCP 转发时可用)。
+	ForwardModeExec = "exec"
+	// ForwardModeAuto 优先 direct-tcpip, 探测/连接发现服务端禁止转发时自动降级为 exec。
+	ForwardModeAuto = "auto"
+)
+
 // ProxyRule 动态 SOCKS 隧道分流规则。
 type ProxyRule struct {
 	ID string `json:"id"`
@@ -40,9 +50,11 @@ type TunnelConfig struct {
 	Active             bool        `json:"active"`
 	ProxyRules         []ProxyRule `json:"proxyRules"`
 	ProxyDefaultAction string      `json:"proxyDefaultAction"`
-	SortOrder          uint32      `json:"sortOrder"`
-	CreatedAt          string      `json:"createdAt"`
-	UpdatedAt          string      `json:"updatedAt"`
+	// ForwardMode 动态隧道转发模式: direct | exec | auto; 空值按 direct 兼容旧配置。
+	ForwardMode string `json:"forwardMode,omitempty"`
+	SortOrder   uint32 `json:"sortOrder"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
 }
 
 // TunnelRunState 隧道运行状态(不持久化)。
@@ -53,6 +65,10 @@ type TunnelRunState struct {
 	LocalPort uint16 `json:"localPort,omitempty"`
 	Error     string `json:"error,omitempty"`
 	StartTime string `json:"startTime,omitempty"`
-	// NeedsRestart 运行中但配置里的监听/会话/类型已改, 需重启才生效。
+	// ForwardMode 动态隧道当前实际承载模式: direct | exec(非动态隧道为空)。
+	ForwardMode string `json:"forwardMode,omitempty"`
+	// ForwardBackend exec 模式下远端后端标识: python3 | python | helper。
+	ForwardBackend string `json:"forwardBackend,omitempty"`
+	// NeedsRestart 运行中但配置里的监听/会话/类型/转发模式已改, 需重启才生效。
 	NeedsRestart bool `json:"needsRestart,omitempty"`
 }

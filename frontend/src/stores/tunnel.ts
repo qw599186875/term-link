@@ -45,6 +45,8 @@ export const useTunnelStore = defineStore('tunnel', () => {
       active: item.active,
       proxyRules: item.proxyRules,
       proxyDefaultAction: item.proxyDefaultAction,
+      // 保留动态隧道转发模式, 避免快捷开关覆盖后丢失。
+      forwardMode: item.forwardMode,
       sortOrder: item.sortOrder,
       createdAt: item.createdAt,
       updatedAt: new Date().toISOString(),

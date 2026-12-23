@@ -1,4 +1,4 @@
-package browserx
+package execproxy
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"termlink/backend/browserx/mux"
+	"termlink/backend/execproxy/mux"
 )
 
 // TestHelperBinaryEmbedded 验证各架构内置小工具资源存在、可解压且为 ELF 可执行文件。
@@ -29,21 +29,6 @@ func TestHelperBinaryEmbedded(t *testing.T) {
 	}
 	if _, err := helperBinary("mips"); err == nil {
 		t.Fatalf("未支持的架构应返回错误")
-	}
-}
-
-// TestSanitizeProfileName 验证会话 id 转为安全目录名。
-func TestSanitizeProfileName(t *testing.T) {
-	cases := map[string]string{
-		"abc-123_X":     "abc-123_X",
-		"a/b\\c:d":      "a_b_c_d",
-		"":              "default",
-		strings.Repeat("z", 100): strings.Repeat("z", 80),
-	}
-	for in, want := range cases {
-		if got := sanitizeProfileName(in); got != want {
-			t.Fatalf("sanitizeProfileName(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 

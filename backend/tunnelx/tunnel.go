@@ -53,6 +53,12 @@ type runState struct {
 	// sshCli 本次运行选定的承载客户端(已连接会话或自动建立的专用连接)。
 	sshCli atomic.Pointer[ssh.Client]
 
+	// 动态隧道出站拨号器与当前实际承载模式(受 fwdMu 保护)。
+	fwdMu      sync.RWMutex
+	fwd        forwardDialer
+	fwdMode    string
+	fwdBackend string
+
 	cancel context.CancelFunc
 	done   chan struct{}
 	start  time.Time
@@ -102,6 +108,7 @@ func (m *Manager) Start(cfg model.TunnelConfig) error {
 		"listen", net.JoinHostPort(cfg.LocalHost, strconv.Itoa(int(cfg.LocalPort))),
 		"remote", net.JoinHostPort(cfg.RemoteHost, strconv.Itoa(int(cfg.RemotePort))),
 		"rules", len(st.rs.Load().rules), "default", st.rs.Load().def,
+		"forwardMode", NormalizeForwardMode(cfg.ForwardMode),
 		"autoReconnect", cfg.AutoReconnect)
 	go m.supervise(st, ctx)
 	return nil
@@ -193,6 +200,25 @@ func (m *Manager) runOnce(st *runState, ctx context.Context) error {
 		go keepAliveClient(ctx, client)
 	}
 
+	// 动态隧道: 按转发模式构建出站拨号器(direct / exec / auto 自动降级)。
+	var fwd forwardDialer
+	if st.cfg.TunnelType == model.TunnelDynamic {
+		fwd, err = buildForwardDialer(st.cfg.ForwardMode, client, m.forwardDeps(st), func(mode, backend string) {
+			st.updateForward(mode, backend)
+			slog.Warn("tunnel auto forward downgraded to exec", "id", st.id, "backend", backend)
+		})
+		if err != nil {
+			return err
+		}
+		st.setForward(fwd)
+		defer func() {
+			st.clearForward()
+			fwd.Close()
+		}()
+		slog.Info("tunnel forward ready", "id", st.id, "configured", NormalizeForwardMode(st.cfg.ForwardMode),
+			"mode", fwd.Mode(), "backend", fwd.Backend())
+	}
+
 	var ln net.Listener
 	switch st.cfg.TunnelType {
 	case model.TunnelLocal:
@@ -224,6 +250,14 @@ func (m *Manager) runOnce(st *runState, ctx context.Context) error {
 	m.clearFailed(st.id)
 	slog.Info("tunnel listening", "id", st.id, "type", st.cfg.TunnelType, "addr", ln.Addr().String(),
 		"owned", owned)
+	// SOCKS5 监听无认证, 通配地址暴露到局域网时记录风险告警。
+	if st.cfg.TunnelType == model.TunnelDynamic {
+		host := strings.TrimSpace(st.cfg.LocalHost)
+		if host == "0.0.0.0" || host == "::" {
+			slog.Warn("tunnel socks listening on wildcard address without authentication",
+				"id", st.id, "addr", ln.Addr().String())
+		}
+	}
 
 	// 监视承载连接断开: 本地/动态监听不会自动感知 SSH 断线, 主动关闭监听触发重连。
 	stopWatch := make(chan struct{})
@@ -455,7 +489,55 @@ func (m *Manager) dialByAction(st *runState, action, host string, port uint16) (
 	if client == nil {
 		return nil, errors.New("承载隧道的 SSH 会话未连接")
 	}
+	// 动态隧道优先使用按转发模式构建的拨号器(direct / exec / auto)。
+	if st.cfg.TunnelType == model.TunnelDynamic {
+		if d := st.getForward(); d != nil {
+			return d.Dial(host, port)
+		}
+	}
 	return client.Dial("tcp", target)
+}
+
+// setForward 登记本次运行的动态隧道拨号器与实际承载模式。
+func (st *runState) setForward(d forwardDialer) {
+	st.fwdMu.Lock()
+	st.fwd = d
+	if d != nil {
+		st.fwdMode = d.Mode()
+		st.fwdBackend = d.Backend()
+	}
+	st.fwdMu.Unlock()
+}
+
+// updateForward 更新实际承载模式(auto 运行中降级为 exec 时调用)。
+func (st *runState) updateForward(mode, backend string) {
+	st.fwdMu.Lock()
+	st.fwdMode = mode
+	st.fwdBackend = backend
+	st.fwdMu.Unlock()
+}
+
+// clearForward 清理本次运行的动态隧道拨号状态。
+func (st *runState) clearForward() {
+	st.fwdMu.Lock()
+	st.fwd = nil
+	st.fwdMode = ""
+	st.fwdBackend = ""
+	st.fwdMu.Unlock()
+}
+
+// getForward 取当前动态隧道拨号器(非动态或未就绪返回 nil)。
+func (st *runState) getForward() forwardDialer {
+	st.fwdMu.RLock()
+	defer st.fwdMu.RUnlock()
+	return st.fwd
+}
+
+// forwardState 返回当前实际承载模式与 exec 后端标识。
+func (st *runState) forwardState() (mode, backend string) {
+	st.fwdMu.RLock()
+	defer st.fwdMu.RUnlock()
+	return st.fwdMode, st.fwdBackend
 }
 
 // ---- 连接与状态维护 ----
@@ -525,6 +607,7 @@ func (m *Manager) UpdateConfig(cfg model.TunnelConfig) {
 	if cfg.LocalHost != st.cfg.LocalHost || cfg.LocalPort != st.cfg.LocalPort ||
 		cfg.RemoteHost != st.cfg.RemoteHost || cfg.RemotePort != st.cfg.RemotePort ||
 		cfg.SSHSessionID != st.cfg.SSHSessionID || cfg.TunnelType != st.cfg.TunnelType ||
+		NormalizeForwardMode(cfg.ForwardMode) != NormalizeForwardMode(st.cfg.ForwardMode) ||
 		cfg.AutoReconnect != st.cfg.AutoReconnect || cfg.ReconnectInterval != st.cfg.ReconnectInterval {
 		st.needsRestart.Store(true)
 		slog.Info("tunnel config changed, restart required", "id", cfg.ID)
@@ -581,13 +664,16 @@ func (m *Manager) States() []model.TunnelRunState {
 	m.mu.Lock()
 	out := make([]model.TunnelRunState, 0, len(m.runs)+len(m.failed))
 	for id, st := range m.runs {
+		fwdMode, fwdBackend := st.forwardState()
 		out = append(out, model.TunnelRunState{
-			ID:           id,
-			Running:      true,
-			LocalPort:    st.cfg.LocalPort,
-			Error:        st.errText(),
-			StartTime:    st.start.UTC().Format(time.RFC3339),
-			NeedsRestart: st.needsRestart.Load(),
+			ID:             id,
+			Running:        true,
+			LocalPort:      st.cfg.LocalPort,
+			Error:          st.errText(),
+			StartTime:      st.start.UTC().Format(time.RFC3339),
+			ForwardMode:    fwdMode,
+			ForwardBackend: fwdBackend,
+			NeedsRestart:   st.needsRestart.Load(),
 		})
 	}
 	for id, f := range m.failed {

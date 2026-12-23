@@ -1,12 +1,14 @@
 // Package browserx 实现「SSH 会话代理浏览器」:
-// 为指定已连接 SSH 会话启动一个仅监听 127.0.0.1 的临时 SOCKS5 代理, 并拉起系统
-// Edge/Chrome 独立配置窗口, 使浏览器全部流量经该 SSH 会话(最终落地服务器)出站。
+// 为指定已连接 SSH 会话启动一个仅监听 127.0.0.1 的临时 SOCKS5 代理, 并按全局设置
+// (Edge/Chrome/360/自定义)拉起浏览器窗口, 使浏览器全部流量经该 SSH 会话(最终落地服务器)出站。
+// 浏览器配置支持两种 profile 模式: 会话独立 profile(默认, 数据目录下自有目录)与
+// 全局日常 profile(不传 --user-data-dir, 启动前校验目标浏览器未运行)。
 //
 // 代理通道按服务器策略自动选择:
 //   - 服务器允许 TCP 转发: 直接复用已连接会话的 ssh.Client.Dial(direct-tcpip);
 //     复用已建立连接, 天然兼容经代理/跳板建立的 SSH 链路;
 //   - 服务器禁止 TCP 转发(AllowTcpForwarding no / PermitOpen 拒绝): 经前端二次确认后
-//     启用 exec 兼容模式, 在单条 exec 通道上多路复用多条 TCP 连接。
+//     启用 exec 兼容模式(backend/execproxy), 在单条 exec 通道上多路复用多条 TCP 连接。
 package browserx
 
 import (
@@ -24,13 +26,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"termlink/backend/execproxy"
 	"termlink/backend/model"
 	"termlink/backend/socksx"
 )
-
-// probeTarget 转发能力探测目标: 只用来区分「通道被策略拒绝」与「目标不可达」,
-// 127.0.0.1:9(discard) 通常无服务监听, 允许转发时服务端会返回 connect failed。
-const probeTarget = "127.0.0.1:9"
 
 // Options 浏览器管理器依赖。
 type Options struct {
@@ -38,6 +37,16 @@ type Options struct {
 	DataDir string
 	// GetClient 按会话记录 id 取当前已连接的 SSH 客户端; 未连接返回 nil。
 	GetClient func(sessionID string) *ssh.Client
+	// GetSettings 取当前全局设置(浏览器选择/自定义路径); 未提供时自动探测 Edge → Chrome。
+	GetSettings func() model.AppSettings
+}
+
+// Choice 浏览器选择(全局设置 browserAgent / browserCustomPath)。
+type Choice struct {
+	// Agent edge | chrome | 360 | custom; 空值表示自动探测 Edge → Chrome。
+	Agent string
+	// CustomPath 自定义浏览器可执行文件路径(Agent=custom 时生效)。
+	CustomPath string
 }
 
 // Manager 会话浏览器管理器: 管理每个会话的本地代理监听、浏览器进程与远端兼容通道。
@@ -53,9 +62,10 @@ type instance struct {
 	mode        string // direct | exec
 	backend     string // exec 模式下的远端后端: python3 | python | helper
 	browserName string
+	profileMode string // session | global
 	port        int
 	ln          net.Listener
-	dialer      *execDialer
+	dialer      *execproxy.Dialer
 	cmd         *exec.Cmd
 	profileDir  string
 	started     time.Time
@@ -71,10 +81,19 @@ func NewManager(opts Options) *Manager {
 // allowExec=false: 若探测到服务器禁止 TCP 转发, 不启动任何资源, 返回
 // NeedExecConfirm=true 与提示信息, 由前端向用户二次确认;
 // allowExec=true: 允许在禁止转发时启用 exec 兼容模式。
-func (m *Manager) Open(sessionID string, allowExec bool) (model.BrowserOpenResult, error) {
+// profileMode: session(默认, 每会话独立 profile) | global(系统日常浏览器 profile,
+// 启动前检测目标浏览器是否正在运行, 运行中直接返回错误提示先完全退出)。
+func (m *Manager) Open(sessionID string, allowExec bool, profileMode string) (model.BrowserOpenResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return model.BrowserOpenResult{}, errors.New("会话标识为空")
+	}
+	profileMode = strings.ToLower(strings.TrimSpace(profileMode))
+	if profileMode == "" {
+		profileMode = model.BrowserProfileSession
+	}
+	if profileMode != model.BrowserProfileSession && profileMode != model.BrowserProfileGlobal {
+		return model.BrowserOpenResult{}, fmt.Errorf("不支持的浏览器 profile 模式: %q", profileMode)
 	}
 	client := m.getClient(sessionID)
 	if client == nil {
@@ -90,20 +109,26 @@ func (m *Manager) Open(sessionID string, allowExec bool) (model.BrowserOpenResul
 	}
 	m.mu.Unlock()
 
+	// 先定位浏览器(按全局设置选择), 避免找不到浏览器时白建监听/远端通道。
+	bin, browserName, err := findBrowser(m.choice())
+	if err != nil {
+		return model.BrowserOpenResult{}, err
+	}
+
+	// 日常 profile 模式: 目标浏览器已在运行则拦截, 不静默启动(新窗口会复用现有实例导致代理参数不生效)。
+	if profileMode == model.BrowserProfileGlobal && isProcessRunning(filepath.Base(bin)) {
+		return model.BrowserOpenResult{}, fmt.Errorf(
+			"检测到 %s 正在运行，请先完全退出该浏览器再打开，否则新窗口会复用现有实例导致代理参数不生效", browserName)
+	}
+
 	// 探测服务器是否允许 TCP 转发(探测走当前已连接会话, 与 SSH 是否经代理/跳板无关)。
-	allowed, probeMsg := probeForwarding(client)
+	allowed, probeMsg := execproxy.ProbeForwarding(client)
 	if !allowed && !allowExec {
 		return model.BrowserOpenResult{NeedExecConfirm: true, Message: probeMsg}, nil
 	}
 	mode := model.BrowserModeDirect
 	if !allowed {
 		mode = model.BrowserModeExec
-	}
-
-	// 先定位浏览器再建代理, 避免找不到浏览器时白建监听/远端通道。
-	bin, browserName, err := findBrowser()
-	if err != nil {
-		return model.BrowserOpenResult{}, err
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -120,10 +145,10 @@ func (m *Manager) Open(sessionID string, allowExec bool) (model.BrowserOpenResul
 		}
 		return c.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	}
-	var ed *execDialer
+	var ed *execproxy.Dialer
 	backend := ""
 	if mode == model.BrowserModeExec {
-		ed = newExecDialer(func() *ssh.Client { return m.getClient(sessionID) })
+		ed = execproxy.NewDialer(func() *ssh.Client { return m.getClient(sessionID) })
 		backend, err = ed.Prepare()
 		if err != nil {
 			_ = ln.Close()
@@ -134,13 +159,17 @@ func (m *Manager) Open(sessionID string, allowExec bool) (model.BrowserOpenResul
 		}
 	}
 
-	profileDir := filepath.Join(m.opts.DataDir, "browser", "profiles", sanitizeProfileName(sessionID))
-	if err := os.MkdirAll(profileDir, 0o700); err != nil {
-		_ = ln.Close()
-		if ed != nil {
-			ed.Close()
+	// profile 目录: 会话独立模式使用 TermLink 自有目录; 全局模式不传 --user-data-dir。
+	profileDir := ""
+	if profileMode == model.BrowserProfileSession {
+		profileDir = filepath.Join(m.opts.DataDir, "browser", "profiles", sanitizeProfileName(sessionID))
+		if err := os.MkdirAll(profileDir, 0o700); err != nil {
+			_ = ln.Close()
+			if ed != nil {
+				ed.Close()
+			}
+			return model.BrowserOpenResult{}, fmt.Errorf("创建浏览器配置目录失败: %w", err)
 		}
-		return model.BrowserOpenResult{}, fmt.Errorf("创建浏览器配置目录失败: %w", err)
 	}
 
 	inst := &instance{
@@ -148,6 +177,7 @@ func (m *Manager) Open(sessionID string, allowExec bool) (model.BrowserOpenResul
 		mode:        mode,
 		backend:     backend,
 		browserName: browserName,
+		profileMode: profileMode,
 		port:        port,
 		ln:          ln,
 		dialer:      ed,
@@ -163,7 +193,7 @@ func (m *Manager) Open(sessionID string, allowExec bool) (model.BrowserOpenResul
 		}
 	}()
 
-	cmd, err := startBrowser(bin, profileDir, port)
+	cmd, err := startBrowser(bin, profileDir, port, profileMode == model.BrowserProfileGlobal)
 	if err != nil {
 		_ = ln.Close()
 		if ed != nil {
@@ -190,7 +220,7 @@ func (m *Manager) Open(sessionID string, allowExec bool) (model.BrowserOpenResul
 	m.mu.Unlock()
 
 	slog.Info("browserx: 浏览器已启动", "session", sessionID, "mode", mode, "backend", backend,
-		"browser", browserName, "port", port, "pid", cmd.Process.Pid, "profile", profileDir)
+		"browser", browserName, "profileMode", profileMode, "port", port, "pid", cmd.Process.Pid, "profile", profileDir)
 
 	// 浏览器窗口退出(主进程结束)后回收本地监听与远端 exec 通道。
 	go func() {
@@ -267,15 +297,16 @@ func (inst *instance) status() model.BrowserStatus {
 		pid = inst.cmd.Process.Pid
 	}
 	return model.BrowserStatus{
-		SessionID:  inst.sessionID,
-		Running:    true,
-		Mode:       inst.mode,
-		Backend:    inst.backend,
-		Browser:    inst.browserName,
-		PID:        pid,
-		Port:       inst.port,
-		ProfileDir: inst.profileDir,
-		StartTime:  inst.started.Format(time.RFC3339),
+		SessionID:   inst.sessionID,
+		Running:     true,
+		Mode:        inst.mode,
+		Backend:     inst.backend,
+		Browser:     inst.browserName,
+		ProfileMode: inst.profileMode,
+		PID:         pid,
+		Port:        inst.port,
+		ProfileDir:  inst.profileDir,
+		StartTime:   inst.started.Format(time.RFC3339),
 	}
 }
 
@@ -287,20 +318,16 @@ func (m *Manager) getClient(sessionID string) *ssh.Client {
 	return m.opts.GetClient(sessionID)
 }
 
-// probeForwarding 探测服务器是否允许 direct-tcpip 转发。
-// 返回 allowed=false 时 message 为服务器拒绝原因; 其它建连失败(如连接被拒)
-// 说明转发通道本身可用, 按允许处理。
-func probeForwarding(client *ssh.Client) (allowed bool, message string) {
-	conn, err := client.Dial("tcp", probeTarget)
-	if err == nil {
-		_ = conn.Close()
-		return true, ""
+// choice 按当前全局设置解析浏览器选择(未注入 GetSettings 时默认 Edge)。
+func (m *Manager) choice() Choice {
+	if m.opts.GetSettings == nil {
+		return Choice{Agent: model.BrowserAgentEdge}
 	}
-	var oce *ssh.OpenChannelError
-	if errors.As(err, &oce) && oce.Reason == ssh.Prohibited {
-		return false, "服务器禁止 TCP 转发(" + oce.Error() + ")"
+	s := m.opts.GetSettings()
+	return Choice{
+		Agent:      strings.ToLower(strings.TrimSpace(s.BrowserAgent)),
+		CustomPath: strings.TrimSpace(s.BrowserCustomPath),
 	}
-	return true, ""
 }
 
 // sanitizeProfileName 把会话 id 转为安全的目录名(仅保留字母数字/下划线/短横线)。

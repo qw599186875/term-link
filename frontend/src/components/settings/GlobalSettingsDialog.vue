@@ -6,8 +6,8 @@
  */
 import {computed, reactive, ref, watch} from 'vue'
 import {NButton, NCheckbox, NInput, NInputNumber, NModal, NSelect, NSwitch, useMessage} from 'naive-ui'
-import {Activity, KeyRound, Puzzle, Settings, Sparkles, Terminal} from 'lucide-vue-next'
-import {AIProviderList, GetSettings, PickLocalFile, SaveSettings} from '@/bridge'
+import {Activity, Globe, KeyRound, Puzzle, Settings, Sparkles, Terminal} from 'lucide-vue-next'
+import {AIProviderList, BrowserDetect, GetSettings, PickLocalFile, SaveSettings} from '@/bridge'
 import AIProviderDialog from '@/components/settings/AIProviderDialog.vue'
 import {useCredentialStore} from '@/stores/credential'
 import {useUiStore} from '@/stores/ui'
@@ -26,10 +26,11 @@ const message = useMessage()
 const ui = useUiStore()
 const credentialStore = useCredentialStore()
 
-type TabKey = 'ssh' | 'terminal' | 'monitor' | 'ai' | 'plugin'
+type TabKey = 'ssh' | 'terminal' | 'browser' | 'monitor' | 'ai' | 'plugin'
 const tabs: {key: TabKey; label: string; icon: typeof Terminal}[] = [
   {key: 'ssh', label: 'SSH 默认', icon: KeyRound},
   {key: 'terminal', label: '终端', icon: Terminal},
+  {key: 'browser', label: '浏览器', icon: Globe},
   {key: 'monitor', label: '监控', icon: Activity},
   {key: 'ai', label: 'AI 助手', icon: Sparkles},
   {key: 'plugin', label: '插件', icon: Puzzle}
@@ -87,6 +88,62 @@ async function pickPluginPython() {
   if (p && draft.value) draft.value.pluginPythonPath = p
 }
 
+/** 浏览器选择选项(全局设置「浏览器」页签)。 */
+const browserAgentOptions = [
+  {label: 'Microsoft Edge', value: 'edge'},
+  {label: 'Google Chrome', value: 'chrome'},
+  {label: '360 浏览器（极速 / 安全）', value: '360'},
+  {label: '自定义可执行文件', value: 'custom'}
+]
+const browserProfileModeOptions = [
+  {label: '会话独立 profile（推荐）', value: 'session'},
+  {label: '全局（日常浏览器 profile）', value: 'global'}
+]
+/** 浏览器探测结果与请求序号(避免快速切换时旧结果覆盖新结果)。 */
+const browserProbe = ref<{found: boolean; browser?: string; path?: string; message?: string} | null>(null)
+const browserProbing = ref(false)
+let browserProbeSeq = 0
+
+/** 按当前草稿的浏览器选择探测可执行文件路径(供「探测结果」与「重新探测」使用)。 */
+async function probeBrowser() {
+  const d = draft.value
+  if (!d) return
+  const seq = ++browserProbeSeq
+  browserProbing.value = true
+  try {
+    const res = await BrowserDetect(d.browserAgent || 'edge', d.browserCustomPath || '')
+    if (seq === browserProbeSeq) {
+      browserProbe.value = {
+        found: Boolean(res?.found),
+        browser: res?.browser,
+        path: res?.path,
+        message: res?.message
+      }
+    }
+  } catch (e) {
+    if (seq === browserProbeSeq) browserProbe.value = {found: false, message: String(e)}
+  } finally {
+    if (seq === browserProbeSeq) browserProbing.value = false
+  }
+}
+
+/** 选择自定义浏览器可执行文件并立即重新探测。 */
+async function pickBrowser() {
+  const p = await PickLocalFile('选择浏览器可执行文件')
+  if (p && draft.value) {
+    draft.value.browserCustomPath = p
+    await probeBrowser()
+  }
+}
+
+// 切换到「浏览器」页签或修改浏览器选择/自定义路径时自动重新探测当前草稿。
+watch(
+  () => [tab.value, draft.value?.browserAgent, draft.value?.browserCustomPath],
+  () => {
+    if (tab.value === 'browser' && draft.value) void probeBrowser()
+  }
+)
+
 watch(
   () => props.show,
   async (v) => {
@@ -117,6 +174,9 @@ watch(
       if (!draft.value.sftpEditorMaxBytes) draft.value.sftpEditorMaxBytes = 5 << 20
       // AI 助手: 旧配置缺少 SSH 助手最大轮次时补默认 30 轮。
       if (!draft.value.aiSshMaxSteps) draft.value.aiSshMaxSteps = 30
+      // 浏览器代理: 旧配置缺少字段时补默认(Edge / 会话独立 profile)。
+      if (!draft.value.browserAgent) draft.value.browserAgent = 'edge'
+      if (!draft.value.browserProfileMode) draft.value.browserProfileMode = 'session'
     } catch (e) {
       message.error(String(e))
     } finally {
@@ -140,6 +200,10 @@ async function save() {
   s.aiSshMaxSteps = Math.max(1, Math.min(200, Math.round(Number(s.aiSshMaxSteps || 30))))
   // 插件: Python 路径去首尾空白(留空自动探测)。
   s.pluginPythonPath = (s.pluginPythonPath || '').trim()
+  // 浏览器代理: 浏览器选择与自定义路径去空白; profile 模式仅允许 session/global。
+  s.browserAgent = (s.browserAgent || 'edge').trim()
+  s.browserCustomPath = (s.browserCustomPath || '').trim()
+  s.browserProfileMode = s.browserProfileMode === 'global' ? 'global' : 'session'
   // 主题 id 非法时回落默认, 避免保存出无法解析的配色。
   if (!TERMINAL_THEMES.some((t) => t.id === s.terminalTheme)) s.terminalTheme = 'termlink'
   // 高亮规则: 去掉空模式; 正则规则先试编译, 非法时阻断保存(避免运行时静默失效)。
@@ -473,6 +537,64 @@ function endDrag() {
               <n-button size="tiny" secondary @click="pickEditor">选择…</n-button>
             </div>
             <div class="text-[10px] text-text-dim">远程编辑的自动保存/上限同时作用于「内置编辑器」与「用本机编辑器编辑」。</div>
+          </template>
+
+          <!-- 浏览器代理 -->
+          <template v-else-if="tab === 'browser'">
+            <div class="text-[11px] font-semibold text-text-sub">代理浏览器</div>
+            <div class="flex flex-col gap-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="w-[88px] shrink-0 text-[11px] text-text-dim">浏览器选择</span>
+                <NSelect v-model:value="draft.browserAgent" :options="browserAgentOptions" size="small" style="width: 240px"/>
+                <n-button size="tiny" secondary :loading="browserProbing" @click="probeBrowser">重新探测</n-button>
+              </div>
+              <div v-if="draft.browserAgent === 'custom'" class="flex flex-wrap items-center gap-2">
+                <span class="w-[88px] shrink-0 text-[11px] text-text-dim">可执行文件</span>
+                <NInput
+                  v-model:value="draft.browserCustomPath"
+                  size="small"
+                  placeholder="浏览器 exe 完整路径"
+                  style="width: 300px"
+                />
+                <n-button size="tiny" secondary @click="pickBrowser">选择…</n-button>
+                <n-button
+                  v-if="draft.browserCustomPath"
+                  size="tiny"
+                  secondary
+                  @click="draft.browserCustomPath = ''"
+                >清除</n-button>
+              </div>
+              <div class="flex flex-wrap items-start gap-2">
+                <span class="w-[88px] shrink-0 text-[11px] text-text-dim">探测结果</span>
+                <div class="min-w-0 flex-1 text-[11px] leading-4">
+                  <template v-if="browserProbe">
+                    <template v-if="browserProbe.found">
+                      <span class="text-success">{{ browserProbe.browser }}</span>
+                      <span class="ml-1 break-all font-mono text-text-sub">{{ browserProbe.path }}</span>
+                    </template>
+                    <span v-else class="text-warn">{{ browserProbe.message || '未找到可执行文件' }}</span>
+                  </template>
+                  <span v-else class="text-text-dim">点击「重新探测」查看当前选择命中的浏览器路径</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="text-[11px] font-semibold text-text-sub">默认 profile 模式</div>
+            <div class="flex items-center gap-2">
+              <NSelect v-model:value="draft.browserProfileMode" :options="browserProfileModeOptions" size="small" style="width: 240px"/>
+              <span class="text-[10px] text-text-dim">打开代理浏览器弹窗时默认选中，可在弹窗中单次切换</span>
+            </div>
+            <div class="text-[10px] leading-4 text-text-dim">
+              会话独立 profile：每个 SSH 会话使用数据目录下独立配置目录，保留内网系统登录态，不影响日常浏览器。<br/>
+              全局（日常浏览器 profile）：直接使用系统日常浏览器配置，不传 --user-data-dir；启动前会检测目标浏览器进程，必须已完全退出（运行中会被拦截并提示），否则新窗口会复用现有实例导致代理参数不生效。<br/>
+              风险提示：使用日常 profile 时，该浏览器的所有流量（含书签同步、扩展、后台标签）都会经当前 SSH 会话出口；关闭浏览器窗口后本地代理自动回收。
+            </div>
+            <div class="text-[11px] font-semibold text-text-sub">兼容性说明</div>
+            <div class="space-y-0.5 rounded border border-line/60 bg-canvas/40 px-2 py-1.5 text-[10px] leading-4 text-text-dim">
+              <div>· 浏览器通过 <span class="font-mono">--proxy-server=socks5://127.0.0.1:&lt;端口&gt;</span> 走本地代理；SOCKS5 代理不承载 UDP，启动时自动附加 --disable-quic 避免 QUIC 回退。</div>
+              <div>· 360 浏览器（极速/安全）对 --proxy-server 参数的支持需在本机实测；若代理不生效，请改用 Edge/Chrome，或改用自定义浏览器路径。</div>
+              <div>· 自定义路径仅在「浏览器选择」为自定义时生效；路径不存在时打开浏览器会直接提示。</div>
+            </div>
           </template>
 
           <!-- 监控 -->

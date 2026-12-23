@@ -82,12 +82,18 @@ func (a *App) FavoriteReorder(ids []string) error {
 
 func (a *App) TunnelList() ([]model.TunnelConfig, error) { return a.store.Tunnels(), nil }
 func (a *App) TunnelAdd(v model.TunnelConfig) error {
+	if err := tunnelx.ValidateForwardMode(v.ForwardMode); err != nil {
+		return err
+	}
 	if err := tunnelx.ValidateRules(v.ProxyRules); err != nil {
 		return err
 	}
 	return a.store.AddTunnel(v)
 }
 func (a *App) TunnelUpdate(v model.TunnelConfig) error {
+	if err := tunnelx.ValidateForwardMode(v.ForwardMode); err != nil {
+		return err
+	}
 	if err := tunnelx.ValidateRules(v.ProxyRules); err != nil {
 		return err
 	}

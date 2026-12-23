@@ -16,6 +16,7 @@ export {
     AITestResult,
     AIUsage,
     AppSettings,
+    BrowserDetectResult,
     BrowserOpenResult,
     BrowserStatus,
     Command,

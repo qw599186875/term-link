@@ -103,6 +103,50 @@ function targetTitle(t: TunnelConfig): string {
   return '远程目标服务器'
 }
 
+/** exec 后端短名(用于状态徽标)。 */
+function backendShort(b?: string): string {
+  return b === 'helper' ? '小工具' : b || ''
+}
+
+/** 动态隧道转发模式短标签: 运行中优先展示实际承载模式(auto 降级后可看出 exec)。 */
+function forwardModeLabel(t: TunnelConfig): string {
+  if (t.tunnelType !== 'dynamic') return ''
+  const st = tunnel.states[t.id]
+  if (st?.running && st.forwardMode) {
+    if (st.forwardMode === 'exec') {
+      const b = backendShort(st.forwardBackend)
+      return b ? `exec·${b}` : 'exec'
+    }
+    return '直连'
+  }
+  const m = t.forwardMode || 'direct'
+  if (m === 'exec') return 'exec'
+  if (m === 'auto') return '自动'
+  return '直连'
+}
+
+/** 动态隧道转发模式悬停说明(含 auto 自动降级提示)。 */
+function forwardModeTitle(t: TunnelConfig): string {
+  if (t.tunnelType !== 'dynamic') return ''
+  const st = tunnel.states[t.id]
+  const configured = t.forwardMode || 'direct'
+  if (st?.running && st.forwardMode) {
+    if (configured === 'auto' && st.forwardMode === 'exec') {
+      return `转发模式：auto 已自动降级为 exec 兼容模式${st.forwardBackend ? '（' + st.forwardBackend + '）' : ''}`
+    }
+    const actual = st.forwardMode === 'exec'
+      ? `exec 兼容模式${st.forwardBackend ? '（' + st.forwardBackend + '）' : ''}`
+      : '直连转发（direct-tcpip）'
+    return `当前实际转发模式：${actual}；配置模式：${configured}`
+  }
+  const map: Record<string, string> = {
+    auto: '自动：优先直连转发，服务端禁止时降级 exec 兼容模式',
+    direct: '直连转发（direct-tcpip）',
+    exec: 'exec 兼容模式（单通道多路复用）'
+  }
+  return `配置转发模式：${map[configured] || map.direct}`
+}
+
 function dotClass(t: TunnelConfig): string {
   const s = tunnel.states[t.id]
   if (s?.running) return s.error ? 'bg-warn shadow-[0_0_6px_var(--tl-warn)]' : 'bg-success shadow-[0_0_6px_var(--tl-success)]'
@@ -276,6 +320,18 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
             </span>
             <span class="flex flex-wrap items-center gap-1">
               <span
+                v-if="t.tunnelType === 'dynamic'"
+                class="rounded px-1 py-0.5 text-[10px]"
+                :class="
+                  tunnel.states[t.id]?.running && tunnel.states[t.id]?.forwardMode === 'exec'
+                    ? 'bg-warn/15 text-warn'
+                    : 'bg-raised text-text-dim'
+                "
+                :title="forwardModeTitle(t)"
+              >
+                {{ forwardModeLabel(t) }}
+              </span>
+              <span
                 v-if="tunnel.states[t.id]?.running && tunnel.states[t.id]?.error"
                 class="rounded bg-warn/15 px-1 py-0.5 text-[10px] text-warn"
                 :title="'连接中断，正在自动重连：' + tunnel.states[t.id]?.error"
@@ -361,6 +417,7 @@ const countText = computed(() => `${tunnel.runningCount}/${tunnel.list.length} �
       <span>说明：</span>
       <span>自动启动：软件启动后自动连接 SSH 服务器并拉起隧道</span>
       <span>断线重连：SSH 会话断开后自动重连并恢复转发</span>
+      <span>动态 SOCKS5 仅支持 TCP CONNECT（不支持 UDP），默认监听 127.0.0.1 无认证</span>
       <span>按住行首拖动手柄可调整顺序</span>
     </div>
 
