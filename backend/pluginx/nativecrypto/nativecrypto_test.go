@@ -310,6 +310,76 @@ func TestSM4CBCZeroPaddingVector(t *testing.T) {
 	}
 }
 
+// TestDetectInputFormat 验证解密/解码输入格式的自动探测规则(Hex → Base64/URL-safe → 文本)。
+func TestDetectInputFormat(t *testing.T) {
+	raw := []byte{0x14, 0xfb, 0xff, 0xfe, 0xfd, 0x3e, 0x3f, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09}
+	b64 := base64.StdEncoding.EncodeToString(raw)
+	b64url := base64.URLEncoding.EncodeToString(raw)
+	cases := []struct {
+		name, input, want string
+	}{
+		{"空白", "   ", "utf8"},
+		{"小写 hex", "1864b7c93fb74ebf714831e1b86491df", "hex"},
+		{"冒号分隔 hex", "DE:AD:BE:EF", "hex"},
+		{"0x 前缀 hex", "0xDEADBEEF", "hex"},
+		{"标准 base64", b64, "base64"},
+		{"URL-safe base64", b64url, "base64url"},
+		{"普通文本", "你好 TermLink 加解密 hello", "utf8"},
+		{"短英文文本不误判", "test", "utf8"},
+	}
+	for _, c := range cases {
+		if got := detectInputFormat(c.input); got != c.want {
+			t.Fatalf("%s: detectInputFormat(%q) = %q, 期望 %q", c.name, c.input, got, c.want)
+		}
+	}
+}
+
+// TestAutoDetectDecryptInput 验证解密/解码在 auto 输入格式下自动识别 Hex/Base64 并回显识别结果。
+func TestAutoDetectDecryptInput(t *testing.T) {
+	h := NewHandler()
+	host := newFakeHost()
+	params := map[string]any{
+		"key":       "4A65463855397748464F4D6673303033",
+		"keyFormat": "hex",
+		"iv":        "2092603DC7C046DCA20B61E086161C68",
+		"ivFormat":  "hex",
+		"mode":      "CBC",
+		"padding":   "ZeroPadding",
+	}
+	const (
+		plainText = "1864b7c93fb74ebf714831e1b86491df"
+		cipherHex = "bd00b72c87fd1c02a391706d27e741e1b150f0e5986f96cf36b6275d8bb0eb5e"
+	)
+	cipherRaw, err := hex.DecodeString(cipherHex)
+	if err != nil {
+		t.Fatalf("测试向量密文解析失败: %v", err)
+	}
+	cipherB64 := base64.StdEncoding.EncodeToString(cipherRaw)
+	// Hex 输入自动识别
+	st := runCrypto(t, h, host, "decrypt", "sm4", params, cipherHex, "auto", "utf8")
+	if st["output"] != plainText || st["inputFormatUsed"] != "hex" {
+		t.Fatalf("Hex 输入自动识别解密异常: output=%v used=%v", st["output"], st["inputFormatUsed"])
+	}
+	// Base64 输入自动识别
+	st = runCrypto(t, h, host, "decrypt", "sm4", params, cipherB64, "auto", "utf8")
+	if st["output"] != plainText || st["inputFormatUsed"] != "base64" {
+		t.Fatalf("Base64 输入自动识别解密异常: output=%v used=%v", st["output"], st["inputFormatUsed"])
+	}
+	// 手动指定格式时严格按所选格式, 不附加自动识别标记
+	st = runCrypto(t, h, host, "decrypt", "sm4", params, cipherHex, "hex", "utf8")
+	if st["output"] != plainText {
+		t.Fatalf("手动指定 Hex 解密异常: output=%v", st["output"])
+	}
+	if _, ok := st["inputFormatUsed"]; ok {
+		t.Fatalf("手动指定格式不应返回 inputFormatUsed: %v", st["inputFormatUsed"])
+	}
+	// 解码动作同样支持自动识别
+	st = runCrypto(t, h, host, "decode", "codec", nil, hex.EncodeToString([]byte("hello")), "auto", "utf8")
+	if st["output"] != "hello" || st["inputFormatUsed"] != "hex" {
+		t.Fatalf("codec 自动识别解码异常: output=%v used=%v", st["output"], st["inputFormatUsed"])
+	}
+}
+
 func TestSymmetricRoundTrips(t *testing.T) {
 	h := NewHandler()
 	host := newFakeHost()

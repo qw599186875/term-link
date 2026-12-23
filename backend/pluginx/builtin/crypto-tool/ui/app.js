@@ -880,8 +880,8 @@
     };
     ensureAlgorithmParams();
     S.dirty = false;
-    // 新建配置默认输入/输出格式均为 Hex
-    $('input-format').value = 'hex';
+    // 新建配置默认输入格式为 UTF-8 文本(多数输入是文本), 输出格式为 Hex
+    $('input-format').value = 'utf8';
     $('output-format').value = 'hex';
     $('sig-format').value = 'hex';
     hideVerify();
@@ -1197,6 +1197,12 @@
     var inputFmt = $('input-format').value || 'utf8';
     var outputFmt = $('output-format').value || 'hex';
     var inputText = $('input-text').value || '';
+
+    // 解密/解码: 输入多为密文/编码串。保持默认文本或选择自动识别时交由后端探测
+    // Hex / Base64 / Base64 URL-safe / 文本; 手动选择具体格式时严格按所选格式解析。
+    if ((action === 'decrypt' || action === 'decode') && inputFmt === 'utf8') {
+      inputFmt = 'auto';
+    }
 
     // 密钥生成: 密钥参数格式仅支持 hex/base64, 输出格式为 Base64 URL-safe 时按标准 Base64 处理
     if (isGen && outputFmt === 'base64url') {

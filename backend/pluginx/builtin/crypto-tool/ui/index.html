@@ -78,17 +78,18 @@
               <span class="io-title">输入</span>
               <div class="fmt-group">
                 <label>格式</label>
-                <select id="input-format">
-                  <option value="hex" selected>Hex</option>
+                <select id="input-format" title="加密/摘要等输入默认按 UTF-8 文本处理；解密/解码时保持默认或选「自动识别」，会自动探测 Hex / Base64 / Base64 URL-safe / 文本">
+                  <option value="utf8" selected>UTF-8 文本</option>
+                  <option value="auto">自动识别（Hex / Base64 / 文本）</option>
+                  <option value="hex">Hex</option>
                   <option value="base64">Base64</option>
                   <option value="base64url">Base64 URL-safe</option>
-                  <option value="utf8">UTF-8 文本</option>
                 </select>
                 <button class="btn tiny" id="btn-paste" title="粘贴剪贴板文本到输入">粘贴</button>
                 <button class="btn tiny" id="btn-clear-input" title="清空输入">清空</button>
               </div>
             </div>
-            <textarea id="input-text" class="io-text" spellcheck="false" placeholder="输入要处理的文本（支持拖入文本文件）"></textarea>
+            <textarea id="input-text" class="io-text" spellcheck="false" placeholder="输入要处理的文本（解密/解码时直接粘贴密文或编码串，输入格式保持默认即可自动识别）"></textarea>
           </div>
 
           <div class="io-block" id="sig-block" style="display:none">

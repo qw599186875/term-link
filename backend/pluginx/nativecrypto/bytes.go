@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-// normalizeFormat 规范化编码格式名称: hex / base64 / base64url / utf8。
+// normalizeFormat 规范化编码格式名称: hex / base64 / base64url / utf8 / auto。
 func normalizeFormat(raw, def string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "hex":
@@ -21,8 +21,98 @@ func normalizeFormat(raw, def string) string {
 		return "base64url"
 	case "utf8", "utf-8", "text":
 		return "utf8"
+	case "auto", "detect", "autodetect", "auto-detect":
+		return "auto"
 	}
 	return def
+}
+
+// formatDisplayName 返回编码格式的中文显示名(用于状态提示)。
+func formatDisplayName(format string) string {
+	switch format {
+	case "hex":
+		return "Hex"
+	case "base64":
+		return "Base64"
+	case "base64url":
+		return "Base64 URL-safe"
+	default:
+		return "UTF-8 文本"
+	}
+}
+
+// isHexDigits 判断字符串是否仅包含十六进制字符。
+func isHexDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// isBase64Chars 判断字符串是否仅包含 Base64(或 URL-safe Base64)字符集。
+func isBase64Chars(s string, urlSafe bool) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '='
+		if urlSafe {
+			ok = ok || c == '-' || c == '_'
+		} else {
+			ok = ok || c == '+' || c == '/'
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// detectInputFormat 探测输入文本最可能的编码格式(用于解密/解码的输入自动识别)。
+// 判断顺序: Hex → Base64 / Base64 URL-safe → UTF-8 文本。
+// 启发式规则: 纯字母数字且长度不足 8 的文本视为普通文本, 避免把短英文单词误判为 Base64。
+func detectInputFormat(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return "utf8"
+	}
+	// 1) Hex: 允许空白、冒号、短横线分隔与 0x 前缀(不吞掉 Base64 URL-safe 的 '_' 与 '-' 之外字符)。
+	hexText := strings.Join(strings.Fields(trimmed), "")
+	hexText = strings.ReplaceAll(hexText, ":", "")
+	hexText = strings.ReplaceAll(hexText, "-", "")
+	if strings.HasPrefix(hexText, "0x") || strings.HasPrefix(hexText, "0X") {
+		hexText = hexText[2:]
+	}
+	if len(hexText) >= 2 && len(hexText)%2 == 0 && isHexDigits(hexText) {
+		return "hex"
+	}
+	// 2) Base64 / Base64 URL-safe: 去掉空白后按字符集与可解码性判断。
+	b64 := strings.Join(strings.Fields(trimmed), "")
+	hasURLChar := strings.ContainsAny(b64, "-_")
+	hasStdChar := strings.ContainsAny(b64, "+/")
+	hasPad := strings.Contains(b64, "=")
+	if hasURLChar && !hasStdChar {
+		if len(b64) >= 4 && isBase64Chars(b64, true) {
+			if _, err := decodeBase64URLLoose(b64); err == nil {
+				return "base64url"
+			}
+		}
+	} else if hasStdChar || hasPad || (len(b64) >= 8 && len(b64)%4 != 1) {
+		if isBase64Chars(b64, false) {
+			if _, err := decodeBase64Loose(b64); err == nil {
+				return "base64"
+			}
+		}
+	}
+	// 3) 其余按 UTF-8 文本处理。
+	return "utf8"
 }
 
 // cleanHex 去除十六进制文本中的空白、冒号、短横线与 0x 前缀。
@@ -77,9 +167,12 @@ func decodeBase64URLLoose(s string) ([]byte, error) {
 	return nil, errors.New("Base64 URL-safe 文本格式不正确")
 }
 
-// decodeData 按格式解析输入数据(hex / base64 / base64url / utf8)。
+// decodeData 按格式解析输入数据(hex / base64 / base64url / utf8 / auto)。
 func decodeData(text, format, label string) ([]byte, error) {
 	switch normalizeFormat(format, "utf8") {
+	case "auto":
+		// 自动识别: 先探测最可能的格式再按该格式解析(用于解密/解码输入)。
+		return decodeData(text, detectInputFormat(text), label)
 	case "hex":
 		cleaned := cleanHex(text)
 		if cleaned == "" {

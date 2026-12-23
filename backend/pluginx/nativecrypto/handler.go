@@ -37,7 +37,6 @@ func failErr(err error) (map[string]any, error) {
 	return fail(err.Error())
 }
 
-
 // Call 处理插件方法调用。
 func (h *Handler) Call(_ context.Context, method string, params map[string]any, host pluginx.NativeHost) (map[string]any, error) {
 	if params == nil {
@@ -112,14 +111,19 @@ func (h *Handler) cryptoRun(params map[string]any) (map[string]any, error) {
 	inputFormat := normalizeFormat(getString(params, "inputFormat"), "")
 	if inputFormat == "" {
 		if action == "decrypt" || action == "decode" {
-			inputFormat = "hex"
+			// 解密/解码输入多为密文或编码串, 未指定格式时默认自动识别。
+			inputFormat = "auto"
 		} else {
 			inputFormat = "utf8"
 		}
 	}
 	outputFormat := normalizeFormat(getString(params, "outputFormat"), "hex")
 	inputText := getRawString(params, "input")
-	input, err := decodeData(inputText, inputFormat, "输入")
+	resolvedInputFormat := inputFormat
+	if inputFormat == "auto" {
+		resolvedInputFormat = detectInputFormat(inputText)
+	}
+	input, err := decodeData(inputText, resolvedInputFormat, "输入")
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -153,6 +157,11 @@ func (h *Handler) cryptoRun(params map[string]any) (map[string]any, error) {
 	state["action"] = action
 	state["algorithm"] = algorithm
 	message := runMessage(action, alg.Name, data)
+	if inputFormat == "auto" && action != "generateKey" {
+		// 自动识别时回显实际采用的输入格式, 便于用户确认密文/编码是否解析正确。
+		state["inputFormatUsed"] = resolvedInputFormat
+		message += "（输入自动识别为 " + formatDisplayName(resolvedInputFormat) + "）"
+	}
 	return okState(message, state)
 }
 
@@ -903,4 +912,3 @@ func legacyFlatStateParams(st map[string]any, algorithm string) map[string]any {
 	}
 	return out
 }
-
