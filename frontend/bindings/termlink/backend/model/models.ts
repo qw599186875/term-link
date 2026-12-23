@@ -6087,6 +6087,11 @@ export class SessionConfig {
     "keepAliveMethod"?: string;
 
     /**
+     * KeepAliveIdle 空闲连接保活开关: 空闲时每 5 分钟在独立会话执行一次 cat 命令, 避免被服务器空闲断开。
+     */
+    "keepAliveIdle"?: boolean;
+
+    /**
      * 全局凭据引用(未填时仍使用上面会话自身填写的凭据)。
      */
     "passwordCredentialId"?: string;
@@ -6215,14 +6220,14 @@ export class SessionConfig {
         const $$createField17_0 = $$createType0;
         const $$createField18_0 = $$createType1;
         const $$createField19_0 = $$createType1;
-        const $$createField26_0 = $$createType84;
-        const $$createField35_0 = $$createType0;
-        const $$createField36_0 = $$createType86;
-        const $$createField37_0 = $$createType88;
-        const $$createField38_0 = $$createType0;
+        const $$createField27_0 = $$createType84;
+        const $$createField36_0 = $$createType0;
+        const $$createField37_0 = $$createType86;
+        const $$createField38_0 = $$createType88;
         const $$createField39_0 = $$createType0;
-        const $$createField40_0 = $$createType89;
-        const $$createField42_0 = $$createType91;
+        const $$createField40_0 = $$createType0;
+        const $$createField41_0 = $$createType89;
+        const $$createField43_0 = $$createType91;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyChain" in $$parsedSource) {
             $$parsedSource["proxyChain"] = $$createField17_0($$parsedSource["proxyChain"]);
@@ -6234,28 +6239,28 @@ export class SessionConfig {
             $$parsedSource["extraSecrets"] = $$createField19_0($$parsedSource["extraSecrets"]);
         }
         if ("loginScripts" in $$parsedSource) {
-            $$parsedSource["loginScripts"] = $$createField26_0($$parsedSource["loginScripts"]);
+            $$parsedSource["loginScripts"] = $$createField27_0($$parsedSource["loginScripts"]);
         }
         if ("quickFolders" in $$parsedSource) {
-            $$parsedSource["quickFolders"] = $$createField35_0($$parsedSource["quickFolders"]);
+            $$parsedSource["quickFolders"] = $$createField36_0($$parsedSource["quickFolders"]);
         }
         if ("quickItems" in $$parsedSource) {
-            $$parsedSource["quickItems"] = $$createField36_0($$parsedSource["quickItems"]);
+            $$parsedSource["quickItems"] = $$createField37_0($$parsedSource["quickItems"]);
         }
         if ("localMappings" in $$parsedSource) {
-            $$parsedSource["localMappings"] = $$createField37_0($$parsedSource["localMappings"]);
+            $$parsedSource["localMappings"] = $$createField38_0($$parsedSource["localMappings"]);
         }
         if ("monitorPinnedProcesses" in $$parsedSource) {
-            $$parsedSource["monitorPinnedProcesses"] = $$createField38_0($$parsedSource["monitorPinnedProcesses"]);
+            $$parsedSource["monitorPinnedProcesses"] = $$createField39_0($$parsedSource["monitorPinnedProcesses"]);
         }
         if ("monitorPinnedServices" in $$parsedSource) {
-            $$parsedSource["monitorPinnedServices"] = $$createField39_0($$parsedSource["monitorPinnedServices"]);
+            $$parsedSource["monitorPinnedServices"] = $$createField40_0($$parsedSource["monitorPinnedServices"]);
         }
         if ("monitorTablePins" in $$parsedSource) {
-            $$parsedSource["monitorTablePins"] = $$createField40_0($$parsedSource["monitorTablePins"]);
+            $$parsedSource["monitorTablePins"] = $$createField41_0($$parsedSource["monitorTablePins"]);
         }
         if ("accounts" in $$parsedSource) {
-            $$parsedSource["accounts"] = $$createField42_0($$parsedSource["accounts"]);
+            $$parsedSource["accounts"] = $$createField43_0($$parsedSource["accounts"]);
         }
         return new SessionConfig($$parsedSource as Partial<SessionConfig>);
     }

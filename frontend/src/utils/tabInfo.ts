@@ -114,13 +114,15 @@ export function tabHoverData(t: TabItem, pane?: TabPane): TabHoverData | null {
     }
     const rows: {label: string; value: string}[] = [{label: '类型', value: kindLabels[p.kind] || p.kind}]
     if (p.filePath) rows.push({label: '文件', value: p.filePath})
+    rows.push({label: '提示', value: '右键标签可复制 / 重命名 / 设置颜色 / 关闭等操作'})
     return {title: t.title || p.title, rows}
   }
   const rows: {label: string; value: string}[] = [
     {label: '名称', value: info.title},
     {label: 'IP:端口', value: info.addr},
     {label: '用户名', value: info.username || '—'},
-    {label: '所属层级', value: info.path}
+    {label: '所属层级', value: info.path},
+    {label: '提示', value: '右键标签可重连 / 分屏 / 重命名 / 设置颜色 / 关闭等操作'}
   ]
   return {
     title: info.title,

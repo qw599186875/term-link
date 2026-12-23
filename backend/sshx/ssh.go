@@ -33,6 +33,8 @@ type ConnectRequest struct {
 	TimeoutSecs     int    `json:"timeoutSecs"`
 	KeepAliveSecs   int    `json:"keepAliveSecs"`
 	KeepAliveMethod string `json:"keepAliveMethod,omitempty"` // transport(协议层) | nullByte(发送空字符), 空=默认协议层
+	// KeepAliveIdle 空闲连接保活: 空闲时每 5 分钟执行一次 cat 命令, 避免被服务器因空闲断开。
+	KeepAliveIdle bool `json:"keepAliveIdle,omitempty"`
 	// VerifyHostKey 是否校验服务器主机密钥(known_hosts TOFU); 由全局设置下发, 默认 false 表示跳过校验。
 	VerifyHostKey  bool     `json:"verifyHostKey,omitempty"`
 	ProxySessionID string   `json:"proxySessionId,omitempty"` // M8 跳板复用(单代理)
@@ -70,7 +72,11 @@ type ConnHandle struct {
 
 	keepAliveStop   chan struct{}
 	keepAliveMethod string
-	manager         *ConnManager
+	// keepAliveIdle 空闲连接保活开关: 空闲时在独立会话执行 cat 命令。
+	keepAliveIdle bool
+	// lastActivity 最近一次交互活动时间(连接建立/用户输入/终端输出/空闲 cat 成功), 用于空闲保活判定。
+	lastActivity time.Time
+	manager      *ConnManager
 
 	emitter events.Emitter
 
@@ -297,11 +303,23 @@ func (m *ConnManager) Connect(connID, sessionID string, req ConnectRequest) {
 	}()
 }
 
-// startKeepAlive 为连接启动唯一的保活 ticker; secs<=0 时不启动。
+// 空闲连接保活参数: 空闲达到 5 分钟后执行一次 cat 命令, 此后保持每 5 分钟一次。
+const (
+	idleKeepAliveAfter = 5 * time.Minute
+	idleKeepAliveCheck = 15 * time.Second
+	idleCatCommand     = "cat /dev/null"
+	idleCatTimeout     = 10 * time.Second
+)
+
+// startKeepAlive 为连接启动唯一的保活 goroutine:
+//   - keepAliveSecs>0 时按间隔做协议层/空字符保活探测;
+//   - keepAliveIdle=true 时空闲(默认 5 分钟)在独立会话执行一次 cat 命令, 防止服务器空闲断开。
+//
 // 每个连接只创建一个 goroutine, 退出路径统一由 handleDisconnected 关闭 keepAliveStop。
 func (m *ConnManager) startKeepAlive(h *ConnHandle, req ConnectRequest) {
 	secs := req.KeepAliveSecs
-	if secs <= 0 {
+	idle := req.KeepAliveIdle
+	if secs <= 0 && !idle {
 		return
 	}
 	method := req.KeepAliveMethod
@@ -316,16 +334,37 @@ func (m *ConnManager) startKeepAlive(h *ConnHandle, req ConnectRequest) {
 		return
 	}
 	h.keepAliveMethod = method
+	h.keepAliveIdle = idle
+	if h.lastActivity.IsZero() {
+		h.lastActivity = time.Now()
+	}
 	h.keepAliveStop = stopCh
 	h.mu.Unlock()
 
 	go func() {
-		ticker := time.NewTicker(time.Duration(secs) * time.Second)
-		defer ticker.Stop()
+		// 按需创建定时器: nil channel 在 select 中永久阻塞, 不会触发无关分支。
+		var ticker *time.Ticker
+		var tickC <-chan time.Time
+		if secs > 0 {
+			ticker = time.NewTicker(time.Duration(secs) * time.Second)
+			defer ticker.Stop()
+			tickC = ticker.C
+		}
+		var idleTicker *time.Ticker
+		var idleC <-chan time.Time
+		if idle {
+			idleTicker = time.NewTicker(idleKeepAliveCheck)
+			defer idleTicker.Stop()
+			idleC = idleTicker.C
+		}
 		for {
 			select {
-			case <-ticker.C:
+			case <-tickC:
 				sendKeepAliveOnce(h)
+			case <-idleC:
+				if h.idleKeepAliveDue(time.Now()) {
+					sendIdleCat(h)
+				}
 			case <-stopCh:
 				return
 			case <-h.done:
@@ -333,6 +372,61 @@ func (m *ConnManager) startKeepAlive(h *ConnHandle, req ConnectRequest) {
 			}
 		}
 	}()
+}
+
+// idleThresholdReached 判断是否到达空闲保活触发条件(last 为零值视为未初始化, 不触发)。
+func idleThresholdReached(last, now time.Time, after time.Duration) bool {
+	if last.IsZero() {
+		return false
+	}
+	return now.Sub(last) >= after
+}
+
+// idleKeepAliveDue 读取最近活动时间并判断是否已空闲达到触发时长。
+func (h *ConnHandle) idleKeepAliveDue(now time.Time) bool {
+	h.mu.Lock()
+	last := h.lastActivity
+	h.mu.Unlock()
+	return idleThresholdReached(last, now, idleKeepAliveAfter)
+}
+
+// touchActivity 记录一次交互活动, 空闲保活重新计时。
+func (h *ConnHandle) touchActivity() {
+	h.mu.Lock()
+	h.lastActivity = time.Now()
+	h.mu.Unlock()
+}
+
+// sendIdleCat 空闲保活: 在独立会话通道执行一次 cat 命令, 产生会话层活动。
+// 不写入交互 shell 的 stdin(避免污染当前输入); 失败只记调试日志, 由常规保活探测/网络 IO 判定断线。
+func sendIdleCat(h *ConnHandle) {
+	h.mu.Lock()
+	client := h.client
+	closed := h.closed
+	h.mu.Unlock()
+	if client == nil || closed {
+		return
+	}
+	sess, err := client.NewSession()
+	if err != nil {
+		slog.Debug("sshx", "conn", h.id, "idle keepalive cat session unavailable", err)
+		return
+	}
+	done := make(chan error, 1)
+	go func() { done <- sess.Run(idleCatCommand) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			slog.Debug("sshx", "conn", h.id, "idle keepalive cat failed", err)
+		} else {
+			slog.Debug("sshx", "conn", h.id, "msg", "idle keepalive cat sent")
+			// 执行成功后重置计时: 空闲期间恰好每 5 分钟执行一次
+			h.touchActivity()
+		}
+	case <-time.After(idleCatTimeout):
+		slog.Debug("sshx", "conn", h.id, "msg", "idle keepalive cat timeout")
+	}
+	_ = sess.Close()
 }
 
 // sendKeepAliveOnce 执行一次保活。
@@ -590,6 +684,8 @@ func (m *ConnManager) OpenShell(connID string, cols, rows int) error {
 		for {
 			n, rerr := stdout.Read(buf)
 			if n > 0 {
+				// 终端有输出视为交互活动, 重置空闲保活计时
+				h.touchActivity()
 				payload := append([]byte(nil), buf[:n]...)
 				// su 提权等待密码提示: 先观察再转发, 不改变终端输出内容。
 				h.notifyOutput(payload)
@@ -622,11 +718,16 @@ func (m *ConnManager) Write(connID string, data []byte) error {
 		return errors.New("sshx: 连接不存在")
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.stdin == nil {
+		h.mu.Unlock()
 		return errors.New("sshx: 会话尚未开启")
 	}
 	_, err := h.stdin.Write(data)
+	if err == nil {
+		// 用户有输入视为交互活动, 重置空闲保活计时
+		h.lastActivity = time.Now()
+	}
+	h.mu.Unlock()
 	return err
 }
 

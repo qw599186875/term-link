@@ -41,6 +41,15 @@ func (a *App) SshElevate(connectionID string) (model.ElevateResult, error) {
 	return model.ElevateResult{OK: ok, Message: msg}, err
 }
 
+// SshElevateSu 手动按需执行 su 提权(SSH 面板提权开关调用), 无需会话预配置自动提权。
+func (a *App) SshElevateSu(connectionID string, user string, password string) (model.ElevateResult, error) {
+	if a.ssh == nil {
+		return model.ElevateResult{}, errNoService
+	}
+	ok, msg, err := a.ssh.ElevateSu(connectionID, user, password)
+	return model.ElevateResult{OK: ok, Message: msg}, err
+}
+
 // SshTestConnection 同步测试连接(不注册连接、不发状态事件), 返回逐步诊断报告。
 func (a *App) SshTestConnection(req sshx.ConnectRequest) (*model.TestConnReport, error) {
 	if a.ssh == nil {

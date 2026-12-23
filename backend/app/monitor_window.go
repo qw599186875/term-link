@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wailsevents "github.com/wailsapp/wails/v3/pkg/events"
 
+	"termlink/backend/events"
 	"termlink/backend/model"
 )
 
@@ -23,6 +24,8 @@ type monitorWindowManager struct {
 	byConn map[string]*monitorWindow // key = connID, 同一连接只打开一个监控窗口
 	byName map[string]*monitorWindow // key = 窗口唯一名称
 	nextID int
+	// emit 关闭窗口时广播事件通知主窗口清理监控状态(可为空, 如单元测试)。
+	emit events.Func
 }
 
 // monitorWindow 单个独立监控窗口的上下文。
@@ -34,11 +37,15 @@ type monitorWindow struct {
 	window    *application.WebviewWindow
 }
 
-func newMonitorWindowManager() *monitorWindowManager {
-	return &monitorWindowManager{
+func newMonitorWindowManager(emitters ...events.Func) *monitorWindowManager {
+	m := &monitorWindowManager{
 		byConn: make(map[string]*monitorWindow),
 		byName: make(map[string]*monitorWindow),
 	}
+	if len(emitters) > 0 {
+		m.emit = emitters[0]
+	}
+	return m
 }
 
 // Open 打开指定连接的独立监控窗口; 已存在时置前并返回已有窗口名。
@@ -87,7 +94,7 @@ func (m *monitorWindowManager) Open(connID, sessionID, title string) (string, er
 		URL:              "/?monitor=1&win=" + name,
 	})
 	mw.window = w
-	// 窗口关闭后从管理表移除; 不影响主窗口的简版监控条。
+	// 窗口被用户点 X 关闭后从管理表移除并通知主窗口; 不影响主窗口的简版监控条。
 	w.RegisterHook(wailsevents.Common.WindowClosing, func(_ *application.WindowEvent) {
 		m.remove(mw)
 	})
@@ -99,15 +106,30 @@ func (m *monitorWindowManager) Open(connID, sessionID, title string) (string, er
 }
 
 // remove 从管理表移除窗口(只移除当前仍指向该实例的记录)。
-func (m *monitorWindowManager) remove(mw *monitorWindow) {
+// 实际移除成功时广播 MonitorWindowClosed, 让主窗口清理该连接的监控状态。
+func (m *monitorWindowManager) remove(mw *monitorWindow) bool {
+	if mw == nil {
+		return false
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	removed := false
 	if cur := m.byName[mw.name]; cur == mw {
 		delete(m.byName, mw.name)
+		removed = true
 	}
 	if cur := m.byConn[mw.connID]; cur == mw {
 		delete(m.byConn, mw.connID)
+		removed = true
 	}
+	emit := m.emit
+	m.mu.Unlock()
+	if removed && emit != nil {
+		emit(events.MonitorWindowClosed, events.MonitorWindowClosedPayload{
+			ConnID: mw.connID,
+			Window: mw.name,
+		})
+	}
+	return removed
 }
 
 // Info 返回指定监控窗口的上下文信息。
@@ -127,6 +149,7 @@ func (m *monitorWindowManager) Info(windowName string) (model.MonitorWindowInfo,
 }
 
 // Close 关闭指定监控窗口并从管理表移除。
+// 先调用原生窗口 Close 确保窗口真正销毁, 再兜底移除并广播关闭事件(防止钩子未触发时状态残留)。
 func (m *monitorWindowManager) Close(windowName string) error {
 	m.mu.Lock()
 	mw, ok := m.byName[windowName]
@@ -135,11 +158,12 @@ func (m *monitorWindowManager) Close(windowName string) error {
 		return errMonitorWindowMissing
 	}
 	w := mw.window
-	m.remove(mw)
 	m.mu.Unlock()
 	if w != nil {
 		w.Close()
 	}
+	// 若 WindowClosing 钩子已同步移除, 这里不会重复广播。
+	m.remove(mw)
 	slog.Info("monitor-window: 已关闭", "name", windowName)
 	return nil
 }

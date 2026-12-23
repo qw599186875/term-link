@@ -116,6 +116,8 @@ type SessionConfig struct {
 	KeepAliveMode string `json:"keepAliveMode,omitempty"`
 	// KeepAliveMethod 保活方式: 空=跟随全局, transport=SSH协议层, nullByte=发送空字符。
 	KeepAliveMethod string `json:"keepAliveMethod,omitempty"`
+	// KeepAliveIdle 空闲连接保活开关: 空闲时每 5 分钟在独立会话执行一次 cat 命令, 避免被服务器空闲断开。
+	KeepAliveIdle bool `json:"keepAliveIdle,omitempty"`
 	// 全局凭据引用(未填时仍使用上面会话自身填写的凭据)。
 	PasswordCredentialID   string `json:"passwordCredentialId,omitempty"`
 	PrivateKeyCredentialID string `json:"privateKeyCredentialId,omitempty"`

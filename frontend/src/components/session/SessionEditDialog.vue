@@ -335,6 +335,8 @@ interface FormState {
   keepAliveInterval: number
   keepAliveMode: string
   keepAliveMethod: string
+  /** 空闲连接保活开关: 空闲时每 5 分钟执行一次 cat 命令, 避免服务器空闲断开。 */
+  keepAliveIdle: boolean
   passwordCredentialId: string
   privateKeyCredentialId: string
   /** 凭据来源(仅数据库/RDP/VNC 单账号表单使用): manual=手填, global=选择全局凭据库条目。 */
@@ -437,6 +439,7 @@ const form = reactive<FormState>({
   keepAliveInterval: 30,
   keepAliveMode: '',
   keepAliveMethod: '',
+  keepAliveIdle: false,
   passwordCredentialId: '',
   privateKeyCredentialId: '',
   credentialSource: 'manual',
@@ -576,6 +579,7 @@ watch(
       form.keepAliveInterval = s.keepAliveInterval || 30
       form.keepAliveMode = s.keepAliveMode || ''
       form.keepAliveMethod = s.keepAliveMethod || ''
+      form.keepAliveIdle = !!s.keepAliveIdle
       form.passwordCredentialId = s.passwordCredentialId || ''
       form.privateKeyCredentialId = s.privateKeyCredentialId || ''
       // 已有全局凭据引用时默认进入「全局凭据」, 否则手动填写(仅非 SSH 单账号表单使用)。
@@ -654,6 +658,7 @@ watch(
       form.tagColor = ''
       form.keepAliveMode = ''
       form.keepAliveMethod = ''
+      form.keepAliveIdle = false
       form.keepAliveInterval = 30
       form.passwordCredentialId = ''
       form.privateKeyCredentialId = ''
@@ -896,6 +901,7 @@ function buildSession(): Session {
     keepAliveInterval: sshLike && aliveOn ? form.keepAliveInterval : 0,
     keepAliveMode: sshLike && aliveOn ? (form.keepAliveMode || undefined) : undefined,
     keepAliveMethod: sshLike && aliveOn ? (form.keepAliveMethod || undefined) : undefined,
+    keepAliveIdle: sshLike && aliveOn ? form.keepAliveIdle : false,
     passwordCredentialId: sshLike
       ? (defaultAcc?.passwordCredentialId || undefined)
       : (passwordEnabled && useGlobal ? (form.passwordCredentialId || undefined) : undefined),

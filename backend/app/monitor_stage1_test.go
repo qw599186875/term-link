@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"termlink/backend/events"
 	"termlink/backend/model"
 )
 
@@ -125,5 +126,51 @@ func TestMonitorWindowBindingsNeedService(t *testing.T) {
 	}
 	if err := a.MonitorWindowClose("monitor-1"); err != errNoService {
 		t.Fatalf("MonitorWindowClose 应返回 errNoService: %v", err)
+	}
+}
+
+// TestMonitorWindowCloseBroadcast 关闭窗口只广播一次 MonitorWindowClosed, 且带连接标识供主窗口清理监控状态。
+func TestMonitorWindowCloseBroadcast(t *testing.T) {
+	type record struct {
+		name string
+		data any
+	}
+	var got []record
+	emit := events.Func(func(name string, data any) {
+		got = append(got, record{name: name, data: data})
+	})
+	m := newMonitorWindowManager(emit)
+	mw := &monitorWindow{name: "monitor-9", connID: "conn-9"}
+	m.byName[mw.name] = mw
+	m.byConn[mw.connID] = mw
+
+	// 重复移除(例: Close 先移除后 WindowClosing 钩子再移除)只广播一次
+	if !m.remove(mw) {
+		t.Fatal("首次移除应返回 true")
+	}
+	if m.remove(mw) {
+		t.Fatal("重复移除应返回 false")
+	}
+	if len(got) != 1 || got[0].name != events.MonitorWindowClosed {
+		t.Fatalf("应广播一次 monitor-window-closed, 实际 %+v", got)
+	}
+	payload, ok := got[0].data.(events.MonitorWindowClosedPayload)
+	if !ok || payload.ConnID != "conn-9" || payload.Window != "monitor-9" {
+		t.Fatalf("关闭事件负载不匹配: %+v", got[0].data)
+	}
+
+	// 通过 Close 关闭(无原生窗口时走兜底移除)同样应广播并清理索引
+	got = nil
+	mw2 := &monitorWindow{name: "monitor-10", connID: "conn-10"}
+	m.byName[mw2.name] = mw2
+	m.byConn[mw2.connID] = mw2
+	if err := m.Close("monitor-10"); err != nil {
+		t.Fatalf("关闭窗口失败: %v", err)
+	}
+	if len(got) != 1 || got[0].name != events.MonitorWindowClosed {
+		t.Fatalf("Close 应广播一次关闭事件, 实际 %+v", got)
+	}
+	if m.byName["monitor-10"] != nil || m.byConn["conn-10"] != nil {
+		t.Fatal("Close 后应清理窗口与连接索引")
 	}
 }

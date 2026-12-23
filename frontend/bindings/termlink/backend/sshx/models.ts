@@ -46,6 +46,11 @@ export class ConnectRequest {
     "keepAliveMethod"?: string;
 
     /**
+     * KeepAliveIdle 空闲连接保活: 空闲时每 5 分钟执行一次 cat 命令, 避免被服务器因空闲断开。
+     */
+    "keepAliveIdle"?: boolean;
+
+    /**
      * VerifyHostKey 是否校验服务器主机密钥(known_hosts TOFU); 由全局设置下发, 默认 false 表示跳过校验。
      */
     "verifyHostKey"?: boolean;
@@ -108,10 +113,10 @@ export class ConnectRequest {
      * Creates a new ConnectRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): ConnectRequest {
-        const $$createField12_0 = $$createType0;
+        const $$createField13_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("proxyChain" in $$parsedSource) {
-            $$parsedSource["proxyChain"] = $$createField12_0($$parsedSource["proxyChain"]);
+            $$parsedSource["proxyChain"] = $$createField13_0($$parsedSource["proxyChain"]);
         }
         return new ConnectRequest($$parsedSource as Partial<ConnectRequest>);
     }

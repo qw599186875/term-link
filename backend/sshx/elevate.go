@@ -200,6 +200,70 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 	}
 
 	// su: 等 Password 提示后再写密码, 避免固定延时导致密码被原 shell 吞掉或重复提示。
+	ok, msg, err := m.elevateBySu(h, target, h.elevPassword)
+	if ok {
+		slog.Info("sshx elevate", "conn", connID, "mode", h.elevMode, "user", target)
+		m.emitProgress(h, "elevate", "已通过 su 提权到 "+target, true)
+		return true, "已通过 su 提权到 " + target, nil
+	}
+	if msg != "" {
+		m.emitProgress(h, "elevate", msg, false)
+	}
+	return false, msg, err
+}
+
+// ElevateSu 手动按需执行 su 提权(SSH 面板提权开关调用), 不要求会话预先启用自动提权。
+// 仅修改交互终端身份, 不改动连接的自动提权/监控/SFTP 配置。成功时记录操作日志。
+func (m *ConnManager) ElevateSu(connID, user, password string) (bool, string, error) {
+	h := m.get(connID)
+	if h == nil {
+		return false, "", errors.New("sshx: 连接不存在")
+	}
+	target := strings.TrimSpace(user)
+	if target == "" {
+		target = "root"
+	}
+	if err := validateOwnershipToken(target, "提权用户"); err != nil {
+		return false, err.Error(), nil
+	}
+	if password == "" {
+		return false, "su 提权需要输入目标用户密码", nil
+	}
+	// 同一连接同一时刻只允许一个提权流程(自动提权或手动提权)
+	h.suMu.Lock()
+	busy := h.suWait != nil
+	h.suMu.Unlock()
+	if busy {
+		return false, "终端正在执行提权操作, 请稍候再试", nil
+	}
+	slog.Info("sshx elevate: 开始手动 su 提权", "conn", connID, "user", target)
+	m.emitProgress(h, "elevate", "开始手动提权(su → "+target+")…", true)
+	ok, msg, err := m.elevateBySu(h, target, password)
+	if ok {
+		slog.Info("sshx elevate: 手动 su 提权成功", "conn", connID, "user", target)
+		m.emitProgress(h, "elevate", "已通过 su 提权到 "+target, true)
+		return true, "已通过 su 提权到 " + target, nil
+	}
+	if msg != "" {
+		slog.Warn("sshx elevate: 手动 su 提权失败", "conn", connID, "user", target, "msg", msg)
+		m.emitProgress(h, "elevate", msg, false)
+	}
+	return false, msg, err
+}
+
+// elevateBySu 在已就绪的交互终端中执行 su 提权序列: 等 Password 提示后再写密码, 避免盲写被原 shell 吞掉。
+// 返回 ok 表示切换成功; msg 为失败说明; err 仅表示终端写入失败。
+func (m *ConnManager) elevateBySu(h *ConnHandle, target, password string) (bool, string, error) {
+	h.mu.Lock()
+	stdin := h.stdin
+	h.mu.Unlock()
+	if stdin == nil {
+		return false, "终端尚未就绪", nil
+	}
+	write := func(s string) error {
+		_, err := stdin.Write([]byte(s))
+		return err
+	}
 	watch := h.expectSuPrompt()
 	defer h.stopSuPrompt()
 	_ = write("stty -echo\n")
@@ -211,18 +275,16 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 	case <-watch.prompt:
 	case <-watch.fail:
 		_ = write("stty echo\n")
-		m.emitProgress(h, "elevate", "su 切换失败: 目标用户不允许切换或认证被拒绝", false)
 		return false, "su 切换失败: 目标用户不允许切换或认证被拒绝", nil
 	case <-time.After(5 * time.Second):
 		// 未等到提示时 su 可能仍在等待密码, 先 Ctrl+C 结束它, 否则后续命令会被当成密码输入。
 		_ = write("\x03")
 		time.Sleep(120 * time.Millisecond)
 		_ = write("stty echo\n")
-		m.emitProgress(h, "elevate", "未检测到 su 密码提示(5s), 可能已免密切换或 su 不可用", false)
 		return false, "未检测到 su 密码提示(5s), 可能已免密切换或 su 不可用", nil
 	}
-	if h.elevPassword != "" {
-		if err := write(h.elevPassword + "\n"); err != nil {
+	if password != "" {
+		if err := write(password + "\n"); err != nil {
 			return false, "", err
 		}
 	}
@@ -232,20 +294,16 @@ func (m *ConnManager) ElevateShell(connID string) (bool, string, error) {
 		_ = write("\x03")
 		time.Sleep(120 * time.Millisecond)
 		_ = write("stty echo\n")
-		m.emitProgress(h, "elevate", "su 密码错误: 终端再次要求输入密码", false)
 		return false, "su 密码错误: 终端再次要求输入密码", nil
 	case <-watch.fail:
 		_ = write("stty echo\n")
-		m.emitProgress(h, "elevate", "su 认证失败: 密码错误或目标用户不可切换", false)
 		return false, "su 认证失败: 密码错误或目标用户不可切换", nil
 	case <-time.After(1200 * time.Millisecond):
 	}
 	if err := write("stty echo\n"); err != nil {
-		slog.Warn("sshx elevate", "conn", connID, "restore echo failed", err)
+		slog.Warn("sshx elevate", "conn", h.id, "restore echo failed", err)
 	}
-	slog.Info("sshx elevate", "conn", connID, "mode", h.elevMode, "user", target)
-	m.emitProgress(h, "elevate", "已通过 su 提权到 "+target, true)
-	return true, "已通过 su 提权到 " + target, nil
+	return true, "", nil
 }
 
 // suWatch su 提权期间的一次性输出观察信号(由终端输出泵通知)。

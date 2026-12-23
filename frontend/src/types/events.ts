@@ -29,8 +29,14 @@ export const EVT = {
   pluginStatus: 'plugin-status',
   updateProgress: 'update-progress',
   xshellOpen: 'xshell-open',
-  aiSshStream: 'ai-ssh-stream'
+  aiSshStream: 'ai-ssh-stream',
+  monitorWindowClosed: 'monitor-window-closed'
 } as const
+
+export interface MonitorWindowClosedPayload {
+  connId: string
+  window?: string
+}
 
 export interface AuthPromptItem {
   prompt: string

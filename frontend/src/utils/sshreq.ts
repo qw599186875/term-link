@@ -18,6 +18,8 @@ type SessionConfig = {
   keepAliveInterval?: number
   keepAliveMode?: string
   keepAliveMethod?: string
+  /** 空闲连接保活: 空闲时每 5 分钟执行一次 cat 命令, 避免服务器空闲断开。 */
+  keepAliveIdle?: boolean
   passwordCredentialId?: string
   privateKeyCredentialId?: string
   /** SSH/SFTP 多账号列表(第一个为默认账号)。 */
@@ -107,6 +109,7 @@ export function buildSSHRequest(s?: SessionConfig | null, accountIndex = 0): ssh
     timeoutSecs: 15,
     keepAliveSecs: keepAlive.secs,
     keepAliveMethod: keepAlive.method,
+    keepAliveIdle: Boolean(s?.keepAliveIdle),
     // 主机密钥校验跟随全局设置(默认关闭): 关闭时不弹指纹确认, 也不读写 known_hosts。
     verifyHostKey: settings?.verifySshHostKey === true,
     clientVersion: resolveClientVersion(settings),

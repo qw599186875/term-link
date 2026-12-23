@@ -5,7 +5,7 @@
  * 会话断开/采集失败时保留窗口并展示错误提示, 由用户手动关闭。
  */
 import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
-import {NButton} from 'naive-ui'
+import {NButton, useDialog} from 'naive-ui'
 import {MonitorWindowClose, MonitorWindowInfo} from '@/bridge'
 import {model} from '@/bridge/models'
 import {useMonitorStore} from '@/stores/monitor'
@@ -14,6 +14,7 @@ import MonitorPanelBody from './MonitorPanelBody.vue'
 
 const monitor = useMonitorStore()
 const sessionStore = useSessionStore()
+const dialog = useDialog()
 /** 当前窗口名(后端生成并写入窗口 URL)。 */
 const win = new URLSearchParams(window.location.search).get('win') || ''
 const info = ref<model.MonitorWindowInfo | null>(null)
@@ -50,11 +51,28 @@ async function init() {
   }
 }
 
-async function closeWindow() {
+/** 关闭窗口前二次确认(防误关闭), 确认按钮文案固定为「关闭窗口」。 */
+function closeWindow() {
+  if (!win || closing.value) return
+  dialog.warning({
+    title: '关闭窗口',
+    content: '确认关闭该监控窗口? 关闭后主窗口对应连接的监控状态也会一并停止。',
+    positiveText: '关闭窗口',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      void doCloseWindow()
+    }
+  })
+}
+
+/** 真正关闭原生窗口: 停止本窗口采样并通知后端关闭, 后端广播事件让主窗口清理「监控中」。 */
+async function doCloseWindow() {
   if (!win || closing.value) return
   closing.value = true
   try {
     await MonitorWindowClose(win)
+    // 窗口销毁时可能立即卸载组件, 这里与 onBeforeUnmount 双重兜底清理定时器
+    if (info.value) monitor.stopMonitor(info.value.connId)
   } catch (e) {
     error.value = '关闭窗口失败: ' + String(e)
     closing.value = false
@@ -86,7 +104,7 @@ onBeforeUnmount(() => {
       :title="sampleError"
     >
       监控采集失败或会话已断开: {{ sampleError }}
-      <span class="text-text-dim">（窗口保持打开，可点击面板内刷新重试或手动关闭窗口）</span>
+      <span class="text-text-dim">（窗口保持打开，可点击面板内刷新重试或点击底部「关闭窗口」）</span>
     </div>
 
     <div class="min-h-0 flex-1 p-2">
@@ -104,6 +122,12 @@ onBeforeUnmount(() => {
         <div class="max-w-[460px] break-all text-[11px] leading-4 text-text-sub">{{ error || '监控窗口上下文不存在' }}</div>
         <div class="text-[11px] text-text-dim">请关闭本窗口后从主窗口重新打开监控</div>
       </div>
+    </div>
+
+    <!-- 底部固定操作栏: 容器等长列表滚动时无需回到顶部, 醒目文字「关闭窗口」随时可点 -->
+    <div class="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-canvas px-2 py-1.5">
+      <span class="mr-auto truncate text-[10px] text-text-dim">关闭窗口会停止该连接的监控并清理主窗口「监控中」状态</span>
+      <NButton type="error" size="small" :disabled="closing" @click="closeWindow">关闭窗口</NButton>
     </div>
   </div>
 </template>

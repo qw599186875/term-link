@@ -2,6 +2,7 @@
 import {onBeforeUnmount, onMounted, ref} from 'vue'
 import {useDialog, useMessage} from 'naive-ui'
 import {CygwinDetect, ExportAllDataToFile, GitBashDetect, ImportAllDataFromFile, Quit, SaveFolders} from '@/bridge'
+import {onMonitorWindowClosed} from '@/bridge'
 import TitleBar from './TitleBar.vue'
 import MenuBar from './MenuBar.vue'
 import FavoriteToolbar from './FavoriteToolbar.vue'
@@ -29,6 +30,7 @@ import AboutDialog from '@/components/settings/AboutDialog.vue'
 import UpdateDialog from '@/components/settings/UpdateDialog.vue'
 import {useUiStore} from '@/stores/ui'
 import {useCredentialStore} from '@/stores/credential'
+import {useMonitorStore} from '@/stores/monitor'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
 import {useMultiExecStore} from '@/stores/multiExec'
@@ -41,6 +43,7 @@ import {promptForInput} from '@/utils/prompt'
 import {matchShortcut} from '@/utils/shortcuts'
 import {hasOpenModal, isEditingFocus, isTypingFocus} from '@/utils/focusGuard'
 import {useTabClose} from '@/composables/useTabClose'
+import {createSessionOpener} from '@/utils/sessionOpen'
 import {useMultiPaste} from '@/composables/useMultiPaste'
 import {useXshellLaunch} from '@/composables/useXshellLaunch'
 import {registerTarget} from '@/utils/transient'
@@ -52,6 +55,9 @@ type Folder = model.SessionFolder
 
 const ui = useUiStore()
 const session = useSessionStore()
+const monitorStore = useMonitorStore()
+/** 独立监控窗口关闭事件订阅的取消函数 */
+let offMonitorWindowClosed: (() => void) | null = null
 const tabStore = useTabStore()
 const multi = useMultiExecStore()
 const {pasteToGroup: pasteToMultiGroup} = useMultiPaste()
@@ -62,6 +68,7 @@ const credentialStore = useCredentialStore()
 const dialog = useDialog()
 const message = useMessage()
 const {closeTab: closeTabWithConfirm} = useTabClose()
+const sessionOpener = createSessionOpener(message)
 
 // .xsh 临时会话支持(兼容 xshell.exe xxx.xsh 调用): 挂载时取走待处理队列并监听后续推送。
 useXshellLaunch()
@@ -88,6 +95,12 @@ const helpOpen = ref(false)
 function openNewSession() {
   editSession.value = null
   newSessionOpen.value = true
+}
+
+/** 新建会话保存后自动打开连接(弹窗内已完成 refreshSessions, 这里直接按新会话 id 打开)。 */
+function onNewSessionSaved(s: Session) {
+  const id = s?.id || editSession.value?.id
+  if (id) void sessionOpener.openSession(id)
 }
 
 /** 打开本地终端标签(cmd / PowerShell / WSL / Git Bash / Cygwin)。 */
@@ -326,6 +339,10 @@ function onGlobalKey(ev: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKey)
+  // 独立监控窗口关闭(按钮或标题栏 X)后清理主窗口该连接的监控状态, 避免按钮残留「监控中」
+  offMonitorWindowClosed = onMonitorWindowClosed((p) => {
+    if (p?.connId) monitorStore.stopMonitor(p.connId)
+  })
   void ui.init()
   void session.loadAll().catch(() => undefined)
   void credentialStore.load().catch(() => undefined)
@@ -343,6 +360,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKey)
+  offMonitorWindowClosed?.()
+  offMonitorWindowClosed = null
 })
 </script>
 
@@ -393,7 +412,7 @@ onBeforeUnmount(() => {
       v-model:show="newSessionOpen"
       :session="editSession"
       parent-folder-id=""
-      @saved="void session.refreshSessions()"
+      @saved="onNewSessionSaved"
     />
     <SessionEditDialog
       v-model:show="quickOpen"

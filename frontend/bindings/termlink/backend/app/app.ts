@@ -2522,6 +2522,15 @@ export function SshElevate(connectionID: string): $CancellablePromise<model$0.El
 }
 
 /**
+ * SshElevateSu 手动按需执行 su 提权(SSH 面板提权开关调用), 无需会话预配置自动提权。
+ */
+export function SshElevateSu(connectionID: string, user: string, password: string): $CancellablePromise<model$0.ElevateResult> {
+    return $Call.ByID(462365817, connectionID, user, password).then(($result: any) => {
+        return $$createType149($result);
+    });
+}
+
+/**
  * SshOpenShell 开启交互 shell(幂等)。
  */
 export function SshOpenShell(connectionID: string, cols: number, rows: number): $CancellablePromise<void> {
@@ -2711,7 +2720,7 @@ export function TransferUploadPaths(connID: string, sessionID: string, localPath
 }
 
 /**
- * TrashEmpty 清空回收站。
+ * TrashEmpty 清空回收站, 并清理所有被彻底删除会话的 AI 对话目录。
  */
 export function TrashEmpty(): $CancellablePromise<void> {
     return $Call.ByID(727511646);
@@ -2727,7 +2736,7 @@ export function TrashList(): $CancellablePromise<model$0.TrashEntry[]> {
 }
 
 /**
- * TrashPurge 彻底删除某条目(丢弃快照并清理收藏)。
+ * TrashPurge 彻底删除某条目(丢弃快照并清理收藏); 若包含会话, 同步清理其 AI 对话目录。
  */
 export function TrashPurge(id: string): $CancellablePromise<void> {
     return $Call.ByID(3891849652, id);

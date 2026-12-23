@@ -430,9 +430,10 @@ function extraRootMenu(): MenuItem[] {
   ]
 }
 
-function onSaved() {
-  const id = dialog.session?.id
-  if (id) connect(id)
+/** 保存会话后自动连接: 编辑已有会话用其 id, 新建会话用 AddSession 回传的新 id。 */
+function onSaved(s: Session) {
+  const id = s?.id || dialog.session?.id
+  if (id) void connect(id)
 }
 </script>
 

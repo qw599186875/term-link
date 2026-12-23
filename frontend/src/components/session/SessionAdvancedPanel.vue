@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import {computed, reactive, ref} from 'vue'
-import {NButton, NInput, NInputNumber, NModal, NSelect} from 'naive-ui'
+import {NButton, NInput, NInputNumber, NModal, NSelect, NSwitch} from 'naive-ui'
 import {ArrowDown, ArrowUp, Code2, FileCode2, Pencil, Play, Plus, Trash2} from 'lucide-vue-next'
 import {useSessionStore} from '@/stores/session'
 import TreePickerDialog from '@/components/common/TreePickerDialog.vue'
@@ -17,6 +17,8 @@ const props = defineProps<{
     keepAliveMode: string
     keepAliveMethod: string
     keepAliveInterval: number
+    /** 空闲连接保活开关: 空闲时每 5 分钟执行一次 cat 命令。 */
+    keepAliveIdle: boolean
     loginScripts: model.LoginScriptRef[]
     /** 未启用的属性 key 列表(与 extra._disabled 对应, 缺省=全启用)。 */
     propDisabled: string[]
@@ -196,6 +198,12 @@ function moveScript(id: string, delta: number) {
           title="空字符方式会向 shell 输入写 NUL 模拟按键, 并同时发送 keepalive@openssh.com 探测; 探测失败(或无 shell 的连接)也会判定断线, 不会静默空转。"
         >
           空字符方式会向 shell 输入写 NUL 模拟按键, 并同时发送 keepalive@openssh.com 探测。
+        </div>
+        <!-- 空闲连接保活: 空闲时每 5 分钟执行一次 cat 命令, 防止服务器空闲超时断线 -->
+        <div class="mt-1 flex flex-wrap items-center gap-2">
+          <span class="text-[11px] text-text-sub">空闲连接保活</span>
+          <n-switch v-model:value="form.keepAliveIdle" size="small"/>
+          <span class="text-[10px] text-text-dim" title="空闲时每 5 分钟在独立会话执行一次 cat 命令, 不写入当前终端输入">空闲时每 5 分钟执行一次 cat 命令, 避免被服务器空闲断开</span>
         </div>
       </PropSwitchRow>
 

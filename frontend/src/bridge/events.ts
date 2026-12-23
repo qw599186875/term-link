@@ -7,6 +7,7 @@ import type {
   DockerStreamExitPayload,
   LocalTermDataPayload,
   LocalTermStatusPayload,
+  MonitorWindowClosedPayload,
   MqMessagePayload,
   PluginStatusPayload,
   SerialStatusPayload,
@@ -74,3 +75,6 @@ export const onUpdateProgress = (cb: (p: UpdateProgressPayload) => void) =>
 export const onXshellOpen = (cb: () => void) => on<unknown>(EVT.xshellOpen, () => cb())
 /** SSH AI 助手流式过程事件(文本增量/步骤更新/进入确认节点)。 */
 export const onAISshStream = (cb: (p: AISshStreamPayload) => void) => on(EVT.aiSshStream, cb)
+/** 独立监控窗口已关闭: 主窗口据此清理该连接的监控状态(退出「监控中」)。 */
+export const onMonitorWindowClosed = (cb: (p: MonitorWindowClosedPayload) => void) =>
+  on(EVT.monitorWindowClosed, cb)

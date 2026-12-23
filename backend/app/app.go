@@ -142,7 +142,7 @@ func New(st *store.Store, mgr *crypto.Manager) *App {
 	// 独立编辑窗口: 单进程原生多窗口, 共享同一套连接/文本读写与全局设置。
 	a.editorWin = newEditorWindowManager()
 	// 独立监控窗口管理: 与主窗口简版监控条互不干涉。
-	a.monitorWin = newMonitorWindowManager()
+	a.monitorWin = newMonitorWindowManager(a.emit)
 	a.forwards = newNetForwardManager()
 	a.sql = sqlx.NewManager()
 	a.nosql = nosqlx.NewManager()

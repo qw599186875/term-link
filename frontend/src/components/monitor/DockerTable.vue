@@ -94,11 +94,14 @@ const rows = computed(() => {
       return sortAsc.value ? d : -d
     })
   }
-  // 置顶项始终靠前, 置顶组内保持当前排序
+  // 置顶项始终靠前; 置顶组内运行中(running)容器优先, 其余保持当前排序
   return [...list].sort((a, b) => {
     const pa = pinSet.value.has(a.id)
     const pb = pinSet.value.has(b.id)
-    return pa === pb ? 0 : (pa ? -1 : 1)
+    if (pa !== pb) return pa ? -1 : 1
+    const ra = a.state === 'running' ? 0 : 1
+    const rb = b.state === 'running' ? 0 : 1
+    return ra - rb
   })
 })
 
@@ -611,7 +614,7 @@ onBeforeUnmount(() => {
         <span v-if="rows.length !== containers.length">· 筛选后 <span class="font-semibold text-primary">{{ rows.length }}</span> 个</span>
         <span>· 运行中 <span class="font-semibold text-success">{{ runningCount }}</span></span>
         <span v-if="pins?.length">· 置顶 <span class="font-semibold text-primary">{{ pins.length }}</span> 项</span>
-        <span class="ml-auto">点击表头排序(名称/状态/重启策略/重启次数)</span>
+        <span class="ml-auto">运行中容器优先置顶; 点击表头排序(名称/状态/重启策略/重启次数)</span>
       </div>
 
       <!-- 表头 -->
@@ -623,7 +626,7 @@ onBeforeUnmount(() => {
         <span class="w-[104px] shrink-0 cursor-pointer text-center hover:text-text-main" @click="toggleSort('restartPolicy')">重启策略 {{ sortIcon('restartPolicy') }}</span>
         <span class="w-12 shrink-0 cursor-pointer text-right hover:text-text-main" @click="toggleSort('restartCount')">重启 {{ sortIcon('restartCount') }}</span>
         <span class="w-[112px] shrink-0 truncate">运行信息</span>
-        <span class="w-[264px] shrink-0 text-center">操作</span>
+        <span class="w-[284px] shrink-0 text-center">操作</span>
       </div>
 
       <!-- 容器行 -->
@@ -649,7 +652,7 @@ onBeforeUnmount(() => {
           <span class="w-[104px] shrink-0 truncate text-center text-text-sub" :title="`重启策略: ${c.restartPolicy || '-'}`">{{ c.restartPolicy || '-' }}</span>
           <span class="w-12 shrink-0 text-right font-mono" :class="(c.restartCount || 0) > 0 ? 'text-warn' : 'text-text-dim'">{{ c.restartCount || 0 }}</span>
           <span class="w-[112px] shrink-0 truncate text-text-dim" :title="`${c.status || '-'} · 端口 ${c.ports || '-'}`">{{ c.status || '-' }}</span>
-          <span class="flex w-[264px] shrink-0 items-center justify-center gap-0.5">
+          <span class="flex w-[284px] shrink-0 items-center justify-center gap-0.5">
             <button
               v-if="c.state !== 'running' && c.state !== 'paused'"
               class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[10px] text-primary hover:bg-primary/10 disabled:opacity-40"
@@ -679,26 +682,26 @@ onBeforeUnmount(() => {
             ><RotateCw :size="10"/>重启</button>
             <button
               v-if="c.state === 'running'"
-              class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-sub hover:bg-warn/10 hover:text-warn disabled:opacity-40"
+              class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[10px] text-text-sub hover:bg-warn/10 hover:text-warn disabled:opacity-40"
               :disabled="!!busyId"
               title="暂停容器(确认)"
               @click="act('pause', c)"
-            ><Pause :size="10"/></button>
+            ><Pause :size="10"/>暂停</button>
             <button
-              class="flex h-5 items-center gap-0.5 rounded px-1 text-[10px] text-text-sub hover:bg-white/5 hover:text-text-main"
+              class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[10px] text-text-sub hover:bg-white/5 hover:text-text-main"
               title="容器详情(环境变量/挂载/网络/命令)"
               @click="openDetail(c)"
             ><Eye :size="10"/>详情</button>
             <button
-              class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/5 hover:text-text-main"
+              class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[10px] text-text-sub hover:bg-white/5 hover:text-text-main"
               title="实时跟踪日志(docker logs -f --tail 500)"
               @click="openLogs(c)"
-            ><ScrollText :size="10"/></button>
+            ><ScrollText :size="10"/>日志</button>
             <button
-              class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-sub hover:bg-white/5 hover:text-text-main"
+              class="flex h-5 shrink-0 items-center gap-0.5 rounded px-1 text-[10px] text-text-sub hover:bg-white/5 hover:text-text-main"
               title="进入容器终端(docker exec -it)"
               @click="enterExec(c)"
-            ><Terminal :size="10"/></button>
+            ><Terminal :size="10"/>终端</button>
           </span>
         </div>
         <div v-if="!rows.length" class="py-6 text-center text-xs text-text-dim">

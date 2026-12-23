@@ -61,7 +61,17 @@ const (
 
 	// AISshStream SSH AI 助手流式过程事件(负载 model.AISshStreamPayload)。
 	AISshStream = "ai-ssh-stream"
+
+	// MonitorWindowClosed 独立监控窗口已关闭(负载 MonitorWindowClosedPayload),
+	// 主窗口收到后清理该连接的监控状态, 避免残留「监控中」。
+	MonitorWindowClosed = "monitor-window-closed"
 )
+
+// MonitorWindowClosedPayload 独立监控窗口关闭事件负载。
+type MonitorWindowClosedPayload struct {
+	ConnID string `json:"connId"`
+	Window string `json:"window,omitempty"`
+}
 
 // UpdateProgressPayload 更新包下载进度负载。
 // Total 未知时(服务端未返回 Content-Length)为 -1; Percent 0-100(未知时按已下载字节估算前为 0)。

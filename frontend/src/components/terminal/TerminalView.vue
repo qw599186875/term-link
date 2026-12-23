@@ -9,7 +9,7 @@ import '@xterm/xterm/css/xterm.css'
 import {NButton, NInput, NModal, NSelect, useMessage} from 'naive-ui'
 import {
   Activity, ArrowDownToLine, ArrowLeftRight, CaseSensitive, ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser,
-  Globe, KeyRound, LoaderCircle, PlugZap, RotateCw, Save, Search, TextSelect, X
+  Globe, KeyRound, LoaderCircle, PlugZap, RotateCw, Save, Search, ShieldCheck, TextSelect, X
 } from 'lucide-vue-next'
 import {useSessionStore} from '@/stores/session'
 import {useTabStore} from '@/stores/tab'
@@ -34,7 +34,7 @@ import {
   LocalTermClose, LocalTermResize, LocalTermSpawn, LocalTermWrite,
   PickSaveFile, SaveTextFile,
   MonitorWindowOpen,
-  SshAuthRespond, SshConnect, SshDisconnect, SshElevate, SshOpenShell, SshResize, SshWrite,
+  SshAuthRespond, SshConnect, SshDisconnect, SshElevate, SshElevateSu, SshOpenShell, SshResize, SshWrite,
   SerialClose, SerialConnect, SerialWrite,
   TelnetClose, TelnetConnect, TelnetWrite,
   onLocalTermData, onLocalTermStatus, onSerialData, onSshAuthRequest, onSshData, onSshProgress,
@@ -484,8 +484,72 @@ function serialOpt() {
   }
 }
 
+/* ---- SSH 面板手动提权(su): 未启用会话自动提权时也可点击开关临时切换到 root/指定用户 ---- */
+const suPromptOpen = ref(false)
+const suPromptUser = ref('root')
+const suPromptPassword = ref('')
+const suElevating = ref(false)
+/** 最近一次提权(自动或手动)成功的 su 目标用户, 用于面板开关显示已提权状态; 重连/断开清空。 */
+const suElevatedUser = ref('')
+
+/** 点击「提权 (su)」开关: 已提权时提示, 否则弹出目标用户与密码输入框。 */
+function openSuPrompt() {
+  if (suElevating.value) return
+  if (suElevatedUser.value) {
+    message.info(`当前终端已通过 su 提权为 ${suElevatedUser.value}`)
+    return
+  }
+  const s = sessionStore.sessionById(groupId)
+  suPromptUser.value = (s?.elevateUser || '').trim() || 'root'
+  suPromptPassword.value = ''
+  suPromptOpen.value = true
+}
+
+/** 提交手动 su 提权: 终端写入醒目成功/失败提示, 并记录连接操作日志。 */
+async function submitSuPrompt() {
+  if (suElevating.value) return
+  const user = (suPromptUser.value || '').trim() || 'root'
+  const pwd = suPromptPassword.value
+  if (!pwd) {
+    message.warning('请输入 su 目标用户的密码')
+    return
+  }
+  suPromptOpen.value = false
+  suElevating.value = true
+  elevateBusy = true
+  try {
+    const r = await SshElevateSu(connId, user, pwd)
+    const msg = String(r?.message || '').trim()
+    if (r?.ok) {
+      suElevatedUser.value = user
+      const text = `[提权成功] ${msg || `已通过 su 切换到 ${user}`}`
+      term?.write(`\r\n\x1b[1;32m${text}\x1b[0m\r\n`)
+      pushConnLog({stage: 'elevate', message: text, ok: true})
+      message.success(text)
+    } else {
+      const text = `[提权失败] ${msg || 'su 提权未成功'}`
+      term?.write(`\r\n\x1b[1;33m${text}\x1b[0m\r\n`)
+      pushConnLog({stage: 'elevate', message: text, ok: false})
+      message.warning(text)
+    }
+  } catch (e) {
+    const text = `[提权失败] ${String((e as Error)?.message || e || '提权执行异常')}`
+    term?.write(`\r\n\x1b[1;33m${text}\x1b[0m\r\n`)
+    pushConnLog({stage: 'elevate', message: text, ok: false})
+    message.error('su 提权执行失败, 请查看连接日志')
+  } finally {
+    suElevating.value = false
+    elevateBusy = false
+    suPromptPassword.value = ''
+    void nextTick(() => term?.focus())
+  }
+}
+
 async function start() {
-  if (engine() === 'ssh') connLogs.value = []
+  if (engine() === 'ssh') {
+    connLogs.value = []
+    suElevatedUser.value = ''
+  }
   patchStatus('connecting')
   if (engine() === 'local') {
     const {cols, rows} = currentDim()
@@ -629,6 +693,7 @@ function subscribe() {
       state.value = 'disconnected'
       stopReason.value = p.message || '连接已断开'
       stoppedAt.value = p.disconnectedAt || ''
+      suElevatedUser.value = ''
       patchStatus('disconnected')
     }
   }))
@@ -684,23 +749,31 @@ function writeElevateFailureNotice(msg: string) {
 }
 
 async function afterShellReady() {
-  // 提权会向终端写入密码: 期间关闭输入提示, 避免候选层抢输入
-  elevateBusy = true
-  try {
-    const r = await SshElevate(connId)
-    const msg = String(r?.message || '').trim()
-    if (r?.ok) {
-      if (msg) message.success(msg)
-    } else {
-      if (msg) message.warning(msg)
-      writeElevateFailureNotice(msg)
+  const s = sessionStore.sessionById(groupId)
+  // 仅会话启用了自动提权时才执行; 未启用时静默跳过(避免误报“自动提权失败”)
+  const autoElevate = Boolean(s?.elevateEnabled) && s?.elevateTerminal !== false
+  if (autoElevate) {
+    // 提权会向终端写入密码: 期间关闭输入提示, 避免候选层抢输入
+    elevateBusy = true
+    try {
+      const r = await SshElevate(connId)
+      const msg = String(r?.message || '').trim()
+      if (r?.ok) {
+        if (s?.elevateMode !== 'sudo') {
+          suElevatedUser.value = (s?.elevateUser || 'root').trim() || 'root'
+        }
+        if (msg) message.success(msg)
+      } else {
+        if (msg) message.warning(msg)
+        writeElevateFailureNotice(msg)
+      }
+    } catch (e) {
+      console.error('提权执行失败', e)
+      message.error('提权执行失败, 请查看日志')
+      writeElevateFailureNotice(String((e as Error)?.message || e || '提权执行异常'))
+    } finally {
+      elevateBusy = false
     }
-  } catch (e) {
-    console.error('提权执行失败', e)
-    message.error('提权执行失败, 请查看日志')
-    writeElevateFailureNotice(String((e as Error)?.message || e || '提权执行异常'))
-  } finally {
-    elevateBusy = false
   }
   void runLoginScripts(props.pane, groupId)
 }
@@ -886,6 +959,7 @@ function openTermMenu(ev: MouseEvent) {
       {divider: true},
       {label: 'rz/sz 文件传输…', icon: ArrowLeftRight, onClick: () => { rzszOpen.value = true }},
       {label: '部署公钥到服务器…', icon: KeyRound, onClick: () => { deployKeyOpen.value = true }},
+      {label: suElevatedUser.value ? `已通过 su 提权为 ${suElevatedUser.value}` : '提权（su）…', icon: ShieldCheck, onClick: openSuPrompt},
       {label: '打开代理浏览器…', icon: Globe, onClick: () => { browserOpen.value = true }}
     )
   }
@@ -1240,6 +1314,19 @@ if (typeof ResizeObserver !== 'undefined') {
             <KeyRound :size="11"/> 部署公钥
           </button>
           <button
+            class="flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] shadow transition disabled:opacity-50"
+            :class="suElevatedUser
+              ? 'border-success/70 bg-success/20 text-success hover:bg-success/30'
+              : 'border-primary/40 bg-primary/15 text-primary hover:bg-primary/25'"
+            :disabled="suElevating"
+            :title="suElevatedUser
+              ? `当前终端已通过 su 提权为 ${suElevatedUser}`
+              : '手动执行 su 提权到 root(或指定用户), 点击后输入该用户密码'"
+            @click="openSuPrompt"
+          >
+            <ShieldCheck :size="11"/> {{ suElevatedUser ? `已提权 ${suElevatedUser}` : (suElevating ? '提权中…' : '提权 (su)') }}
+          </button>
+          <button
             class="flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] shadow transition"
             :class="monitorOn
               ? 'border-primary/70 bg-primary/25 text-primary hover:bg-primary/35'
@@ -1490,6 +1577,42 @@ if (typeof ResizeObserver !== 'undefined') {
         <NButton size="small" @click="cancelPwdPrompt">取消</NButton>
         <NButton size="small" type="primary" :disabled="!pwdPromptValue" @click="submitPwdPrompt">
           {{ pwdPromptMode === 'auth' ? '重新连接' : '连接' }}
+        </NButton>
+      </template>
+    </ModalFrame>
+
+    <!-- SSH 面板提权(su): 输入目标用户与密码后由后端向终端发送 su 并自动输入密码 -->
+    <ModalFrame
+      :show="suPromptOpen"
+      title="SSH 提权（su）"
+      :width="420"
+      max-height="60vh"
+      @update:show="(v: boolean) => { if (!v) suPromptOpen = false }"
+    >
+      <div class="rounded border border-primary/30 bg-primary/10 px-2 py-1.5 text-[11px] leading-4 text-text-sub">
+        将向当前终端发送 <span class="font-mono text-primary">su - 目标用户</span>, 检测到密码提示后自动输入密码。
+        密码仅用于本次提权, 不会保存到会话。
+      </div>
+      <div class="mt-2 flex items-center gap-2">
+        <span class="w-16 shrink-0 text-[11px] text-text-dim">目标用户</span>
+        <NInput v-model:value="suPromptUser" size="small" placeholder="root" @keydown.enter="submitSuPrompt"/>
+      </div>
+      <div class="mt-2 flex items-center gap-2">
+        <span class="w-16 shrink-0 text-[11px] text-text-dim">目标密码</span>
+        <NInput
+          v-model:value="suPromptPassword"
+          type="password"
+          show-password-on="click"
+          size="small"
+          placeholder="输入 su 目标用户的密码"
+          autofocus
+          @keydown.enter="submitSuPrompt"
+        />
+      </div>
+      <template #footer>
+        <NButton size="small" @click="suPromptOpen = false">取消</NButton>
+        <NButton size="small" type="primary" :disabled="!suPromptPassword || suElevating" @click="submitSuPrompt">
+          {{ suElevating ? '提权中…' : '确认提权' }}
         </NButton>
       </template>
     </ModalFrame>
