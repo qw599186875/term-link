@@ -20,9 +20,7 @@
     showSecrets: false, // 是否显示敏感参数明文
     formFields: {},     // 字段 key -> {def, wrap, control}
     busy: false,        // 运算中标记
-    dirty: false,       // 编辑区是否有未保存修改
-    inputFmtTouched: false,  // 用户是否手动选择过输入格式(手动选择后不再自动切换)
-    outputFmtTouched: false  // 用户是否手动选择过输出格式(手动选择后不再自动切换)
+    dirty: false        // 编辑区是否有未保存修改
   };
 
   var FAMILY_LABEL = {
@@ -882,6 +880,10 @@
     };
     ensureAlgorithmParams();
     S.dirty = false;
+    // 新建配置默认输入/输出格式均为 Hex
+    $('input-format').value = 'hex';
+    $('output-format').value = 'hex';
+    $('sig-format').value = 'hex';
     hideVerify();
     renderEditor();
     renderTree();
@@ -1196,31 +1198,6 @@
     var outputFmt = $('output-format').value || 'hex';
     var inputText = $('input-text').value || '';
 
-    // 按动作智能调整默认格式(仅当用户未手动选择且仍为默认值时切换, 避免覆盖用户显式选择)
-    var fmtNotes = [];
-    if (action === 'decrypt' || action === 'decode') {
-      if (!S.inputFmtTouched && inputFmt === 'utf8' && inputText) {
-        inputFmt = 'hex';
-        $('input-format').value = 'hex';
-        fmtNotes.push('输入→Hex');
-      }
-      if (!S.outputFmtTouched && outputFmt === 'hex') {
-        outputFmt = 'utf8';
-        $('output-format').value = 'utf8';
-        fmtNotes.push('输出→UTF-8');
-      }
-    } else {
-      if (!S.inputFmtTouched && inputFmt === 'hex') {
-        inputFmt = 'utf8';
-        $('input-format').value = 'utf8';
-        fmtNotes.push('输入→UTF-8');
-      }
-      if (!S.outputFmtTouched && outputFmt === 'utf8') {
-        outputFmt = 'hex';
-        $('output-format').value = 'hex';
-        fmtNotes.push('输出→Hex');
-      }
-    }
     // 密钥生成: 密钥参数格式仅支持 hex/base64, 输出格式为 Base64 URL-safe 时按标准 Base64 处理
     if (isGen && outputFmt === 'base64url') {
       outputFmt = 'base64';
@@ -1248,7 +1225,7 @@
     setStatus('处理中…', '');
 
     callPlugin('crypto.run', req).then(function (res) {
-      handleRunResult(res, action, alg, fmtNotes);
+      handleRunResult(res, action, alg);
     }).catch(function (e) {
       hideVerify();
       setStatus(errText(e), 'err');
@@ -1263,8 +1240,7 @@
     for (var i = 0; i < btns.length; i++) btns[i].disabled = busy;
   }
 
-  function handleRunResult(res, action, alg, fmtNotes) {
-    var note = (fmtNotes && fmtNotes.length) ? '（自动调整格式: ' + fmtNotes.join('、') + '）' : '';
+  function handleRunResult(res, action, alg) {
     var st = res.state || {};
     if (action === 'verify') {
       var valid = st.valid === true;
@@ -1274,7 +1250,7 @@
         ? '✔ 验签通过'
         : '✘ 验签失败：签名与数据或公钥不匹配';
       $('output-text').value = '';
-      setStatus((res.message || (valid ? '验签通过' : '验签失败')) + note, valid ? 'ok' : 'err');
+      setStatus(res.message || (valid ? '验签通过' : '验签失败'), valid ? 'ok' : 'err');
       return;
     }
     hideVerify();
@@ -1303,12 +1279,12 @@
       $('output-text').value = outText;
       updateVisibility();
       S.dirty = true;
-      setStatus((res.message || '密钥生成完成') + (filled ? '，已回填到配置参数' : '') + note, 'ok');
+      setStatus((res.message || '密钥生成完成') + (filled ? '，已回填到配置参数' : ''), 'ok');
       return;
     }
     var out = typeof st.output === 'string' ? st.output : '';
     $('output-text').value = out;
-    setStatus((res.message || '运算完成') + note, 'ok');
+    setStatus(res.message || '运算完成', 'ok');
   }
 
   /* ---------------- 输入输出区操作 ---------------- */
@@ -1391,13 +1367,6 @@
       S.draft.params = collectParams();
       S.showSecrets = !!this.checked;
       renderForm();
-    });
-    // 记录用户手动选择过输入/输出格式, 后续点击加解密/签名等操作时不再自动覆盖
-    $('input-format').addEventListener('change', function () {
-      S.inputFmtTouched = true;
-    });
-    $('output-format').addEventListener('change', function () {
-      S.outputFmtTouched = true;
     });
 
     $('btn-save').addEventListener('click', function () { saveConfig(false); });
