@@ -124,4 +124,5 @@ go test ./backend/...
 - `build/` Wails v3 三端构建配置与资源（Windows NSIS、macOS Info.plist、Linux nfpm 等）
 - `scripts/` 发布脚本（`bump_version.py` 版本同步、`release_gitee.py` Gitee Release 发布 / 同步）
 - `site/` 官网静态页源文件
+- `third_party/zmodem/` 内嵌的 ZMODEM 协议库（上游仓库已下线，通过 `go.mod` 的 `replace` 引用）
 - `.github/workflows/release.yml` 三端构建与发布流水线

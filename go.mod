@@ -75,3 +75,7 @@ require (
 	gopkg.in/natefinch/lumberjack.v2 v2.0.0 // indirect
 	stathat.com/c/consistent v1.0.0 // indirect
 )
+
+// zmodem 上游仓库 github.com/xiwh/zmodem 已从 GitHub 删除, 各 Go 代理也不再提供,
+// 这里把源码内嵌到仓库, 避免 CI 与离线环境拉不到依赖。
+replace github.com/xiwh/zmodem => ./third_party/zmodem
