@@ -10,9 +10,11 @@
 - build/windows/info.json                     Windows 文件/产品版本(PE 资源)
 - build/darwin/Info.plist、Info.dev.plist     CFBundleShortVersionString / CFBundleVersion
 - build/linux/nfpm/nfpm.yaml                  Linux deb/rpm 包版本
+- backend/update/update.go                    开发默认版本 update.Version
+- build/{windows,darwin,linux}/Taskfile.yml   VERSION 默认值
 
 说明:
-- 应用内显示的版本号来自 Go 变量 update.Version, 构建时由 -ldflags 注入, 不在这里改。
+- 应用内显示的版本号来自 Go 变量 update.Version, 正式构建时由 -ldflags 注入覆盖。
 - NSIS 安装包的 INFO_PRODUCTVERSION 由 build/windows/Taskfile.yml 通过 -D 传入 VERSION。
 """
 
@@ -92,6 +94,35 @@ def update_nfpm_yaml(version: str) -> None:
     path.write_text(new_text, encoding="utf-8", newline="\n")
 
 
+def update_source_defaults(version: str) -> None:
+    """更新开发默认版本号: 后端 update.Version 与三端 Taskfile 的 VERSION 默认值。"""
+    # 后端默认版本(正式构建会被 -ldflags 注入覆盖, 这里同步开发态默认值)
+    update_go = ROOT / "backend" / "update" / "update.go"
+    text = update_go.read_text(encoding="utf-8")
+    new_text, n = re.subn(
+        r'(?m)^(var Version = ")[^"]*(")',
+        lambda m: m.group(1) + version + m.group(2),
+        text,
+        count=1,
+    )
+    if n != 1:
+        raise SystemExit(f"未在 {update_go} 找到 var Version")
+    update_go.write_text(new_text, encoding="utf-8", newline="\n")
+
+    # 三端 Taskfile 的 VERSION 默认值
+    for rel in ("windows", "darwin", "linux"):
+        path = ROOT / "build" / rel / "Taskfile.yml"
+        text = path.read_text(encoding="utf-8")
+        new_text, n = re.subn(
+            r'(VERSION:\s*\'?\{\{\.VERSION \| default ")[^"]*(")\}\}',
+            lambda m: m.group(1) + version + m.group(2) + "}}",
+            text,
+        )
+        if n == 0:
+            raise SystemExit(f"未在 {path} 找到 VERSION 默认值")
+        path.write_text(new_text, encoding="utf-8", newline="\n")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("用法: python scripts/bump_version.py <版本号, 如 0.1.1>")
@@ -102,7 +133,8 @@ def main() -> None:
     update_windows_info_json(version)
     update_plist(version)
     update_nfpm_yaml(version)
-    print(f"[bump_version] 已同步版本号 {version} 到 build/ 下各平台配置")
+    update_source_defaults(version)
+    print(f"[bump_version] 已同步版本号 {version} 到 build/ 下各平台配置与源码默认值")
 
 
 if __name__ == "__main__":

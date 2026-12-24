@@ -20,7 +20,7 @@ import (
 
 // Version 当前应用版本号(语义化版本, 不带 v 前缀)。
 // 发布构建可通过 -ldflags "-X termlink/backend/update.Version=x.y.z" 覆盖。
-var Version = "0.1.0"
+var Version = "0.1.1"
 
 // 发布仓库常量: 前端展示与文档引用保持一致。
 const (
